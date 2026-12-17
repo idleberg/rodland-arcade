@@ -18,6 +18,10 @@ run = "cmake -B build -G Ninja && cmake --build build"
 depends = ["build"]
 run = "ctest --test-dir build --output-on-failure"
 
+[tasks.extract]
+depends = ["build"]
+run = 'build/extract "${RODLAND_ROMSET:?set it in mise.local.toml, see ticket 02}" out'
+
 [tasks.play]
 depends = ["build"]
 run = "build/rodland"

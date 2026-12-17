@@ -32,9 +32,24 @@ else()
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
+# The romset loader: the port reads the romset at launch (ADR 0002), and
+# the extract tool writes it out for the RE tools.
+add_library(romset STATIC src/romset.c)
+target_include_directories(romset PUBLIC src)
+target_link_libraries(romset PUBLIC SDL3::SDL3-static)
+
 add_executable(rodland src/main.c)
 target_link_libraries(rodland PRIVATE SDL3::SDL3-static)
+
+add_executable(extract tools/extract.c)
+target_link_libraries(extract PRIVATE romset)
 
 enable_testing()
 add_executable(test_smoke tests/test_smoke.c)
 add_test(NAME smoke COMMAND test_smoke)
+add_executable(test_romset tests/test_romset.c)
+target_link_libraries(test_romset PRIVATE romset)
+add_test(NAME romset COMMAND test_romset)
+add_test(NAME romset_data COMMAND test_romset data)
+# 77: no RODLAND_ROMSET, as in CI (ADR 0002)
+set_tests_properties(romset_data PROPERTIES SKIP_RETURN_CODE 77)
