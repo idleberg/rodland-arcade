@@ -25,6 +25,7 @@ Milestone 1 is fully planned: every architectural decision is made (with an ADR 
 
 - [How the main program schedules its frame](01-how-the-main-program-schedules-its-frame.md): logic runs in per-scene loops outside interrupts, ticking after `wait_vblank`. IRQ 2 does all the per-frame work. A tick that overruns takes two frames, and IRQ 2 lands mid-tick.
 - [Sound chip cores](02-sound-chip-cores.md): ymfm (MAME's own core, C++ behind a C wrapper) for the YM2151, our own small C model for the OKI M6295s.
+- [Hybrid dev build](03-hybrid-dev-build.md): build it. Musashi runs the untranslated routines over the port's `mem`, traps hand the translated ones to C, and IRQ 2 is taken by the hybrid onto the supervisor stack. The frontend is called at line 240. C needs cycle charges from the first routine, and the parity mask covers memory below each stack pointer.
 
 ## Not yet specified
 
