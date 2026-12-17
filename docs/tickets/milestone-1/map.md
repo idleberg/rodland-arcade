@@ -23,10 +23,13 @@ Milestone 1 is fully planned: every architectural decision is made (with an ADR 
 
 <!-- one line per closed ticket: [title](file): gist -->
 
+- [How the main program schedules its frame](01-how-the-main-program-schedules-its-frame.md): logic runs in per-scene loops outside interrupts, ticking after `wait_vblank`. IRQ 2 does all the per-frame work. A tick that overruns takes two frames, and IRQ 2 lands mid-tick.
+- [Sound chip cores](02-sound-chip-cores.md): ymfm (MAME's own core, C++ behind a C wrapper) for the YM2151, our own small C model for the OKI M6295s.
+
 ## Not yet specified
 
 - **The video model's details:** which layer modes and tile sizes the game actually sets, the priority PROM, sprite flipping and colour banks, all within ADR 0004.
-- **The sound program:** its structure, how it's driven from the main CPU's latch, and what sound parity compares, once the chip cores are chosen.
+- **The sound program:** its structure, how it's driven from the main CPU's latch, and what sound parity compares. The tempo comes from polling the YM2151's timer flags, so the sound CPU needs a time model of its own. OKI status reads return 0, as in MAME.
 - **DIP switches and test mode:** which settings change game logic, and how the test mode's screens are reached and checked.
 - **The shell:** control mapping, the config file, packaging per platform, CI with and without the ROM.
 - **Slicing milestone 1:** the feature tickets themselves, in the order the master runs reach the code.
