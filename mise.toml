@@ -26,6 +26,47 @@ run = 'build/extract "${RODLAND_ROMSET:?set it in mise.local.toml, see ticket 02
 depends = ["build"]
 run = "build/rodland"
 
+# Ghidra (ticket 05). The project is work/ghidra/Rodland, with main.bin and sound.bin.
+# Each program's names live in its own file: re/symbols.txt and re/symbols-sound.txt.
+[tasks.import]
+description = "Rebuild work/ghidra/Rodland from out/ and re/symbols*.txt; drops any name not yet exported"
+depends = ["extract"]
+run = '''
+rm -rf work/ghidra && mkdir -p work/ghidra
+for p in main:symbols sound:symbols-sound; do
+  "$GHIDRA_HOME/support/analyzeHeadless" work/ghidra Rodland -import "out/${p%%:*}.bin" \
+    -processor 68000:BE:32:default -loader BinaryLoader -loader-baseAddr 0 \
+    -scriptPath tools -preScript SymbolsImport.java "re/${p#*:}.txt" || exit
+done
+'''
+
+[tasks.symbols-export]
+description = "Write the Ghidra project's names back to re/symbols*.txt (save and close Ghidra first)"
+run = '''
+for p in main:symbols sound:symbols-sound; do
+  "$GHIDRA_HOME/support/analyzeHeadless" work/ghidra Rodland -process "${p%%:*}.bin" -noanalysis \
+    -scriptPath tools -postScript SymbolsExport.java "re/${p#*:}.txt" || exit
+done
+'''
+
+[tasks.ghidra]
+description = "Open work/ghidra/Rodland in Ghidra; ReVa serves it to agents on localhost:8080"
+run = '"$GHIDRA_HOME/ghidraRun" "$PWD/work/ghidra/Rodland.gpr"'
+
+[tasks.reva]
+description = "Install the ReVa 7.3.2 Ghidra extension into this user's Ghidra 12.2 settings"
+run = '''
+v="$(sed -n 's/^application.version=//p' "$GHIDRA_HOME/Ghidra/application.properties")"
+[ "$v" = 12.2 ] || { echo "reva: the pinned build is for Ghidra 12.2, not $v" >&2; exit 1; }
+case "$(uname)" in Darwin) ext="$HOME/Library/ghidra" ;; *) ext="${XDG_CONFIG_HOME:-$HOME/.config}/ghidra" ;; esac
+ext="$ext/ghidra_${v}_PUBLIC/Extensions"
+zip="$(mktemp)"
+curl -fsSL -o "$zip" https://github.com/cyberkaida/reverse-engineering-assistant/releases/download/v7.3.2/ghidra_12.2_PUBLIC_20261113_reverse-engineering-assistant.zip
+echo "6ed8e3ac49e7cf7d5e3e019c18865f000e68c33f4f4fdd77182d59f2d3c508b6  $zip" | shasum -a 256 -c - >/dev/null || { echo "reva: checksum mismatch" >&2; exit 1; }
+mkdir -p "$ext" && rm -rf "$ext/reverse-engineering-assistant" && unzip -q "$zip" -d "$ext" && rm "$zip"
+echo "reva: installed in $ext"
+'''
+
 # MAME reference runs (ADR 0005). MAME runs inside work/mame, so its cfg,
 # nvram and inp folders stay there. record and capture skip any mame.ini and
 # keep each run's cfg (DIP switches) in cfg/<run>, so a replay matches its recording.
