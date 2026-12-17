@@ -114,3 +114,8 @@ CAPTURE_DIR="$out" CAPTURE_LAST="${usage_last_frame}" "${MAME_BIN:-mame}" rodlan
   -video none -sound none -nothrottle -autoboot_script ../../tools/capture.lua
 [ -e "$out/${usage_last_frame}.bin" ] || { echo "capture: no dump of frame ${usage_last_frame}; the recording may end before it" >&2; exit 1; }
 '''
+
+[tasks.dis]
+description = "Disassemble: dis <file> <load addr> <start> <end>, all hex, e.g. out/main.bin 0 400 480"
+depends = ["build"]
+run = "build/dis"
