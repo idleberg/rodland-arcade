@@ -2,7 +2,7 @@
 
 Type: wayfinder:grilling
 Status: open
-Assignee:
+Assignee: Jan (grilling)
 Blocked by: None
 
 ## Question
