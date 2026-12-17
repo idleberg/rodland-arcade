@@ -18,6 +18,10 @@ _Avoid_: frame, step
 When a tick doesn't finish within its frame, so it takes two frames and the game runs at half speed until the load drops.
 _Avoid_: lag, frame drop
 
+**Charge**:
+The original's cycles for one basic block, added to the clock by the translated code when it enters the block. Code still on Musashi is timed by Musashi instead.
+_Avoid_: cost, tick
+
 ### Verification
 
 **Master run**:
@@ -43,3 +47,11 @@ _Avoid_: ignore list, exclusions
 **Settled frame**:
 A frame at whose line 240 the main program was waiting for the frame, not in the middle of a tick. Only settled frames are compared for parity.
 _Avoid_: stable frame, clean frame
+
+**Sync**:
+In parity, the reference's trace overriding the cycle model on where a frame ends: at `wait_vblank` in a settled frame, at the PC and USP where the original took the level 2 interrupt in an overrun one.
+_Avoid_: sync point (the Amiga port's term, for fixed addresses only)
+
+**Model miss**:
+A tick whose length the cycle model got wrong, or a level 2 interrupt it placed out of sync's window, as parity reports it. Misses don't fail parity.
+_Avoid_: desync, drift
