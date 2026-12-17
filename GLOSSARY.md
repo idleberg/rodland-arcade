@@ -7,8 +7,8 @@ A native port of the arcade Rod-Land, translated routine by routine from the ori
 ### Time
 
 **Frame**:
-One vertical blank, about 56 per second, marked by the main CPU's level 2 interrupt. Frames always advance, whether or not the game logic keeps up.
-_Avoid_: tick, vblank count
+One pass of line 240, the start of vertical blank: 106,778 main-CPU cycles, about 56.19 per second, counted from 1 at power-on. Frames always advance, whether or not the game logic keeps up, and the main CPU's level 2 interrupt comes once per frame except during the power-on test, which runs with it masked.
+_Avoid_: tick, vblank count, IRQ count
 
 **Tick**:
 One pass of a scene loop: wait for the next frame, update the sound, run one step of game logic. Normally one per frame.
@@ -17,3 +17,29 @@ _Avoid_: frame, step
 **Slowdown**:
 When a tick doesn't finish within its frame, so it takes two frames and the game runs at half speed until the load drops.
 _Avoid_: lag, frame drop
+
+### Verification
+
+**Master run**:
+A recorded play of the original in MAME, plain play without cheats, replayed to produce an input log and its reference dumps. Each one is named `masterN`.
+_Avoid_: recording, session, playthrough
+
+**Input log**:
+The port's own record of a master run's inputs: the DIP switches once, then the raw input port words for each frame. Converted from MAME's `.inp`, which the port never reads.
+_Avoid_: recording, inp, replay file
+
+**Reference dump**:
+The original's memory at line 240 of one frame, before that frame's level 2 interrupt, taken in MAME and used as ground truth.
+_Avoid_: RAM dump, snapshot
+
+**Parity**:
+The port's state matches the reference for the same input log, frame for frame.
+_Avoid_: accuracy, correctness
+
+**Parity mask**:
+Memory left out of a parity compare because the port can't match it, such as the dead stack below each stack pointer.
+_Avoid_: ignore list, exclusions
+
+**Settled frame**:
+A frame at whose line 240 the main program was waiting for the frame, not in the middle of a tick. Only settled frames are compared for parity.
+_Avoid_: stable frame, clean frame
