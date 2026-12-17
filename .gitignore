@@ -1,0 +1,18 @@
+# Game bytes and local workspaces (ADR 0002)
+rom/
+out/
+work/
+build/
+mise.local.toml
+# Game bytes wherever they land: romsets, single ROMs, MAME input recordings and states
+*.zip
+*.bin
+*.rom
+*.inp
+*.sta
+
+# Machine-local
+.DS_Store
+.claude/
+.reva/
+*.log

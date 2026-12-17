@@ -1,0 +1,23 @@
+## Agent skills
+
+### Issue tracker
+
+Tickets live as local markdown files under `docs/tickets/<feature>/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default labels (needs-triage, needs-info, ready-for-agent, ready-for-human, wontfix), recorded as a `Status:` line in each ticket file. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: root `GLOSSARY.md` + `docs/adr/`, created lazily. See `docs/agents/domain.md`.
+
+## Conventions
+
+These are easy to reverse, so they aren't ADRs. The hard-to-reverse decisions are in `docs/adr/`.
+
+- **No Python.** Tools are C in the CMake build, or shell in `mise.toml` tasks. Scripts that run inside a host tool are in that tool's language: Java for Ghidra, Lua for MAME. Third-party dev tools that happen to be written in Python, such as ReVa, are fine.
+- **mise runs everything, hk runs the git hooks.** Tool versions are pinned in `mise.toml`. Machine-local paths (`GHIDRA_HOME`, `JAVA_HOME`, the romset) go in the gitignored `mise.local.toml`.
+- **Dependencies come through FetchContent.** Pin each one to an exact tag, or to a commit hash where there's no tag, with the archive's `URL_HASH`. Add one only when it's first needed.
+- **Names live in `re/symbols.txt`** (address, name, kind). It's the single source of truth and round-trips with Ghidra. Agents may rename in Ghidra through ReVa, but a rename counts only once it's exported back to `re/symbols.txt`.
+- **A romset is accepted by each ROM file's SHA-1**, as MAME's `megasys1.cpp` lists them. Any dump with the same ROM contents works, whatever the files are named or however they're zipped.
