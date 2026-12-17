@@ -56,7 +56,8 @@ void sha1(const void *data, size_t size, char hex[41])
 }
 
 /* --- Program decryption and graphics unmangling ---
-   Ported from MAME (license:BSD-3-Clause):
+   SPDX-License-Identifier: BSD-3-Clause (this section; see THIRD-PARTY-NOTICES.txt)
+   Ported from MAME:
    src/mame/jaleco/ms1_gatearray.cpp, rom_decode() of the GS-88000 and
    "unkarray" gate arrays (copyright-holders: Angelo Salese, David Haywood);
    src/mame/jaleco/megasys1.cpp, rodland_gfx_unmangle() (copyright-holders:

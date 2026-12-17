@@ -6,6 +6,10 @@ No game data is included. The port needs the game's ROM.
 
 Work in progress: see `docs/tickets/`.
 
+## Licence
+
+CC0 1.0 (`LICENSE.md`). The licence covers this repo's own work. Rod-Land and its program are Jaleco's. Code ported from MAME stays BSD-3-Clause and says so in its file; `THIRD-PARTY-NOTICES.txt` lists it with the other third-party code that release builds include.
+
 ## Building
 
 With [mise](https://mise.jdx.dev): `mise install`, then `mise run test` to build and test, and `mise run play` to run. `hk install --mise` sets up the git hooks.
