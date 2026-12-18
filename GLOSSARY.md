@@ -22,6 +22,14 @@ _Avoid_: lag, frame drop
 The original's cycles for one basic block, added to the clock by the translated code when it enters the block. Code still on Musashi is timed by Musashi instead.
 _Avoid_: cost, tick
 
+**Timer-A tick**:
+One pass of the sound program's work, once per period of the YM2151's timer A (10,240 sound-CPU cycles, about 12 per frame): read main's command, echo it, advance every active sound. A long one, such as a song start, outlasts several periods, and those periods are lost.
+_Avoid_: tick (the main program's), sound frame
+
+**Echo**:
+The sound program's copy of main's command, written back at its next timer-A tick, which main polls for to know the command arrived.
+_Avoid_: ack, reply
+
 ### Verification
 
 **Master run**:
@@ -45,13 +53,13 @@ Memory left out of a parity compare because the port can't match it, such as the
 _Avoid_: ignore list, exclusions
 
 **Settled frame**:
-A frame at whose line 240 the main program was waiting for the frame, not in the middle of a tick. Only settled frames are compared for parity.
+A frame at whose line 240 the main program was waiting for the frame, not in the middle of a tick. Only settled frames are compared for parity. Sound parity has its own settled frames: those at whose line 240 the sound program was waiting for its next timer-A tick.
 _Avoid_: stable frame, clean frame
 
 **Sync**:
-In parity, the reference's trace overriding the cycle model on where a frame ends: at `wait_vblank` in a settled frame, at the PC and USP where the original took the level 2 interrupt in an overrun one.
+In parity, the reference's trace overriding the cycle model on where a frame ends: at `wait_vblank` in a settled frame, at the PC and USP where the original took the level 2 interrupt in an overrun one. It also feeds both sides of the sound handshake: main's echo reads, and the sound program's command reads and resets.
 _Avoid_: sync point (the Amiga port's term, for fixed addresses only)
 
 **Model miss**:
-A tick whose length the cycle model got wrong, or a level 2 interrupt it placed out of sync's window, as parity reports it. Misses don't fail parity.
+A tick whose length the cycle model got wrong, or a level 2 interrupt it placed out of sync's window, as parity reports it. On the sound side, a frame where only one of the two sound programs was waiting for its next timer-A tick, or a command, echo or reset that sync overrode. Misses don't fail parity.
 _Avoid_: desync, drift
