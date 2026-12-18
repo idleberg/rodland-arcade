@@ -50,8 +50,9 @@ target_link_libraries(rodland PRIVATE SDL3::SDL3-static)
 add_executable(extract tools/extract.c)
 target_link_libraries(extract PRIVATE romset)
 
-# Musashi (ADR 0005), for the differential tests and RE tools only; nothing
-# that ships links it. Upstream has no tags, so it's pinned to a commit.
+# Musashi (ADR 0005, 0009), for the differential tests, the hybrid dev build
+# and the tools; nothing that ships links it. Upstream has no tags, so it's
+# pinned to a commit.
 FetchContent_Declare(musashi
   URL https://github.com/kstenerud/Musashi/archive/313ebf1bd9f4d0d93341eb5ce21fd8a119e9dbdd.tar.gz
   URL_HASH SHA256=8bed9e28e7e5377256d41aff80a99c9e917a24e7392d9219e1c45c40ad4000e5)
@@ -74,9 +75,26 @@ else()
   target_compile_options(musashi PRIVATE -w)
   target_link_libraries(musashi PUBLIC m)
 endif()
+# m68k_execute setjmps for bus errors on every call, and Apple's setjmp saves
+# the signal mask, two syscalls per instruction: 4 times slower hybrid
+if(APPLE)
+  target_compile_definitions(musashi PRIVATE setjmp=_setjmp longjmp=_longjmp)
+endif()
 
 add_executable(dis tools/dis.c)
 target_link_libraries(dis PRIVATE musashi)
+
+# MAME-matched cycles (ADR 0008), the block-charge generator, the hybrid dev
+# build (ADR 0009) and the parity runner. Never shipped.
+add_library(timing STATIC src/timing.c)
+target_include_directories(timing PUBLIC src)
+target_link_libraries(timing PUBLIC musashi)
+add_executable(charges tools/charges.c)
+target_link_libraries(charges PRIVATE timing)
+add_library(hybrid STATIC src/hybrid.c)
+target_link_libraries(hybrid PUBLIC game timing)
+add_executable(parity tools/parity.c)
+target_link_libraries(parity PRIVATE hybrid romset)
 
 enable_testing()
 add_executable(test_smoke tests/test_smoke.c)
@@ -87,7 +105,13 @@ add_test(NAME romset COMMAND test_romset)
 add_test(NAME romset_data COMMAND test_romset data)
 # 77: no RODLAND_ROMSET, as in CI (ADR 0002)
 set_tests_properties(romset_data PROPERTIES SKIP_RETURN_CODE 77)
+add_executable(test_timing tests/test_timing.c)
+target_link_libraries(test_timing PRIVATE timing)
+add_test(NAME timing COMMAND test_timing)
 add_executable(test_diff tests/test_diff.c)
-target_link_libraries(test_diff PRIVATE game romset musashi)
+target_link_libraries(test_diff PRIVATE game romset timing)
 add_test(NAME diff COMMAND test_diff)
 set_tests_properties(diff PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME parity COMMAND parity tests/fixtures/attract.log work/ref/attract
+  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(parity PROPERTIES SKIP_RETURN_CODE 77)

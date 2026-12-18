@@ -12,6 +12,7 @@
 #include "m68k.h"
 #include "mem.h"
 #include "romset.h"
+#include "timing.h"
 
 #define SENTINEL 0xFFFFF0u /* return address past the 20-bit bus: never real code */
 #define MAX_STEPS 10000000L
@@ -40,6 +41,9 @@ void m68k_write_memory_8(unsigned int a, unsigned int v) { orig_write(a, v, 1); 
 void m68k_write_memory_16(unsigned int a, unsigned int v) { orig_write(a, v, 2); }
 void m68k_write_memory_32(unsigned int a, unsigned int v) { orig_write(a, v, 4); }
 
+/* The port's host: test_diff has no frames or interrupts. */
+void at_block(uint32_t block) { (void)block; }
+
 static unsigned reg(int r) { return m68k_get_reg(NULL, (m68k_register_t)r); }
 
 /* Both copies: noise, so a missed write shows, then the program at 0. */
@@ -55,23 +59,27 @@ static void setup(void)
 }
 
 /* Calls the original at entry with D0-A6 from regs[0..14] and the reset
-   stack, until it returns. Leaves the registers in Musashi. */
-static void orig_call(uint32_t entry, const uint32_t regs[15])
+   stack, until it returns. Leaves the registers in Musashi, and returns the
+   cycles it took, timed as MAME times them. */
+static int64_t orig_call(uint32_t entry, const uint32_t regs[15])
 {
     m68k_pulse_reset(); /* supervisor, A7 from the reset vector */
+    m68k_execute(1);    /* only takes the reset exception's cycles */
     for (int r = 0; r < 15; r++)
         m68k_set_reg((m68k_register_t)(M68K_REG_D0 + r), regs[r]);
     unsigned sp = reg(M68K_REG_A7) - 4;
     orig_write(sp, SENTINEL, 4);
     m68k_set_reg(M68K_REG_A7, sp);
     m68k_set_reg(M68K_REG_PC, entry);
+    int64_t cycles = 0;
     for (long n = 0; reg(M68K_REG_PC) != SENTINEL; n++) {
         if (n == MAX_STEPS) {
             fprintf(stderr, "diff: $%06X doesn't return, pc $%06X\n", entry, reg(M68K_REG_PC));
             exit(1);
         }
-        m68k_execute(1); /* any count below an instruction's cycles runs exactly one */
+        cycles += timing_step();
     }
+    return cycles;
 }
 
 /* True if [start, end) is the same in both copies; else names the first difference. */
@@ -101,7 +109,18 @@ static bool same_regs(const uint32_t port[16])
     return true;
 }
 
-/* Fills the sprite table from a template in ROM; keeps every register. */
+/* True if the port charged what the original took; else says how far off. */
+static bool same_cycles(int64_t orig)
+{
+    if (Clock == orig)
+        return true;
+    fprintf(stderr, "diff: original %lld cycles, port charged %lld\n", (long long)orig,
+            (long long)Clock);
+    return false;
+}
+
+/* Fills the sprite table from a template in ROM; keeps every register, and
+   charges what the original takes. */
 static bool test_clear_sprites(void)
 {
     setup();
@@ -110,9 +129,11 @@ static bool test_clear_sprites(void)
         regs[r] = 0x11111111u * (uint32_t)(r + 1);
     regs[15] = orig_read(0, 4); /* A7 back at the reset stack */
     /* the port keeps every register too, so regs is what it returns */
-    orig_call(0x016ED2, regs);
+    int64_t orig = orig_call(0x016ED2, regs);
+    Clock = 0;
     clear_sprites();
-    return same_mem(SPRITE_TABLE, SPRITE_TABLE + SPRITE_TABLE_LEN) && same_regs(regs);
+    return same_mem(SPRITE_TABLE, SPRITE_TABLE + SPRITE_TABLE_LEN) && same_regs(regs) &&
+           same_cycles(orig);
 }
 
 int main(void)
@@ -125,8 +146,7 @@ int main(void)
         fprintf(stderr, "diff: %s\n", err);
         return 1;
     }
-    m68k_init();
-    m68k_set_cpu_type(M68K_CPU_TYPE_68000);
+    timing_init();
     bool ok = true;
     ok &= test_clear_sprites();
     return ok ? 0 : 1;

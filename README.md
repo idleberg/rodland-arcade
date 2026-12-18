@@ -16,7 +16,9 @@ With [mise](https://mise.jdx.dev): `mise install`, then `mise run test` to build
 
 ## Reference runs
 
-These need MAME (`brew install mame`; set `MAME_BIN` if it's somewhere other than `mame` on the `PATH`). `mise run mame` plays the set. `mise run record <run>` plays it and records the inputs, and `mise run capture <run> <last frame>` replays them headless and dumps RAM after every frame to `work/ref/<run>/`. `tools/capture.lua` documents the dump layout.
+These need MAME (`brew install mame`; set `MAME_BIN` if it's somewhere other than `mame` on the `PATH`). `mise run mame` plays the set. `mise run record <run>` plays it and records the inputs. `mise run capture <run> <last frame>` replays them headless, or runs with no input if there's no recording. It writes the run's reference to `work/ref/<run>/` and its input log to `tests/fixtures/<run>.log`, which is committed. `tools/capture.lua` documents both. Add a `SHOT <frame>` line to the log for a screenshot at that frame in the next capture.
+
+`mise run parity <run>` replays the input log on the hybrid dev build, from reset, and compares it with the reference (`tools/parity.c`). `mise run test` runs it on `attract` when that reference is there. `mise run charges <start> <end>` prints the cycle charges for the basic blocks of a routine in `out/main.bin`, for its translation.
 
 ## Ghidra and ReVa
 

@@ -16,3 +16,5 @@ mise.local.toml
 .claude/
 .reva/
 *.log
+# ...except the port's own input logs (ADR 0007)
+!tests/fixtures/*.log

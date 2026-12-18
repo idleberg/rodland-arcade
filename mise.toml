@@ -98,7 +98,7 @@ inp="inp/${usage_run}.inp"
 '''
 
 [tasks.capture]
-description = "Replay <run>'s input log headless, dumping RAM after each frame to work/ref/<run>/<n>.bin (layout in tools/capture.lua)"
+description = "Replay <run>'s recording headless (with no input if there's none) to frame <last_frame>: the reference in work/ref/<run>, the input log in tests/fixtures/<run>.log (layout in tools/capture.lua)"
 usage = '''
 arg "<run>"
 arg "<last_frame>"
@@ -106,16 +106,37 @@ arg "<last_frame>"
 depends = ["mame-roms"]
 dir = "{{config_root}}/work/mame"
 run = '''
-[ -e "inp/${usage_run}.inp" ] || { echo "capture: no recording work/mame/inp/${usage_run}.inp" >&2; exit 1; }
 out="../ref/${usage_run}"
-rm -rf "$out" && mkdir -p "$out"
-CAPTURE_DIR="$out" CAPTURE_LAST="${usage_last_frame}" "${MAME_BIN:-mame}" rodlanda -rompath roms \
-  -noreadconfig -cfg_directory "cfg/${usage_run}" -skip_gameinfo -playback "${usage_run}.inp" -exit_after_playback \
-  -video none -sound none -nothrottle -autoboot_script ../../tools/capture.lua
-[ -e "$out/${usage_last_frame}.bin" ] || { echo "capture: no dump of frame ${usage_last_frame}; the recording may end before it" >&2; exit 1; }
+rm -rf "$out" && mkdir -p "$out" ../../tests/fixtures
+if [ -e "inp/${usage_run}.inp" ]; then
+  set -- -playback "${usage_run}.inp" -exit_after_playback
+else
+  echo "capture: no recording work/mame/inp/${usage_run}.inp, so no input" >&2
+  set --
+fi
+CAPTURE_DIR="$out" CAPTURE_LAST="${usage_last_frame}" CAPTURE_RUN="${usage_run}" CAPTURE_LOG="../../tests/fixtures/${usage_run}.log" \
+  "${MAME_BIN:-mame}" rodlanda -rompath roms -noreadconfig -cfg_directory "cfg/${usage_run}" -skip_gameinfo "$@" \
+  -video none -sound none -nothrottle -keyboardprovider none -mouseprovider none -joystickprovider none -snapshot_directory "$out" -snapname shot -autoboot_script ../../tools/capture.lua
+[ ! -e "$out/error.txt" ] || { cat "$out/error.txt" >&2; exit 1; }
+[ "$(wc -c < "$out/ram.bin")" -eq $((usage_last_frame * 0x1E800)) ] && [ "$(grep -vc '^#' "$out/trace.txt")" -eq "${usage_last_frame}" ] ||
+  { echo "capture: frame ${usage_last_frame} wasn't reached; the recording may end before it" >&2; exit 1; }
 '''
 
 [tasks.dis]
 description = "Disassemble: dis <file> <load addr> <start> <end>, all hex, e.g. out/main.bin 0 400 480"
 depends = ["build"]
 run = "build/dis"
+
+[tasks.parity]
+description = "Replay tests/fixtures/<run>.log on the hybrid from reset and compare with work/ref/<run> (--untrapped: no translations)"
+usage = '''
+flag "--untrapped"
+arg "<run>"
+'''
+depends = ["build"]
+run = 'build/parity $([ "${usage_untrapped:-false}" = true ] && echo --untrapped) "tests/fixtures/${usage_run}.log" "work/ref/${usage_run}"'
+
+[tasks.charges]
+description = "Cycle charges per basic block of [start, end) in out/main.bin, all hex, e.g. 16ED2 16EFA (ADR 0008)"
+depends = ["build"]
+run = "build/charges out/main.bin"

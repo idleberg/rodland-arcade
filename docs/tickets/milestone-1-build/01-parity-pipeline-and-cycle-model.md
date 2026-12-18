@@ -1,6 +1,6 @@
 # 01: Parity pipeline and cycle model
 
-Status: ready-for-agent
+Status: done
 
 **What to build:** `clear_sprites` (`$16ED2`, already in C in `src/game.c`) runs translated inside the hybrid dev build, and a master run passes parity against MAME's reference from reset, with the original's slowdown reproduced. This is the frame that every later translation slots into. The design is settled in milestone 1's tickets 03, 04 and 05 and in ADRs 0007, 0008 and 0009. Read those first. Ticket 03's prototype is `tests/proto_hybrid.c` on branch `prototype/hybrid-dev-build`. Read it with `git show`, never check it out, and copy what fits. `docs/research/cpu-timing.md` lists the setup details the prototype got wrong.
 
@@ -29,9 +29,21 @@ Status: ready-for-agent
 
 **Blocked by:** None. The first run is attract with no input. That needs no recording, and `capture` runs it without a `.inp`. The first played master run follows once the developer records one (bootstrap 04's `record smoke`).
 
-- [ ] `mise run capture <run> <last>` writes `ram.bin`, `snd.bin`, `trace.txt` and the input log, and the read-tap check passes.
-- [ ] The hybrid with nothing trapped passes parity on that run from reset to its last frame.
-- [ ] With `clear_sprites` trapped to C, parity still passes. With its charges removed, parity fails or reports model misses.
-- [ ] A test per Musashi correction checks that the generator's count for that opcode equals the corrected Musashi's.
-- [ ] Over 8,000 attract frames, the model alone makes no misses, matching `docs/research/cpu-timing.md`.
-- [ ] `mise run test` passes, and parity is skipped cleanly without the romset.
+- [x] `mise run capture <run> <last>` writes `ram.bin`, `snd.bin`, `trace.txt` and the input log, and the read-tap check passes.
+- [x] The hybrid with nothing trapped passes parity on that run from reset to its last frame.
+- [x] With `clear_sprites` trapped to C, parity still passes. With its charges removed, parity fails or reports model misses.
+- [x] A test per Musashi correction checks that the generator's count for that opcode equals the corrected Musashi's.
+- [x] Over 8,000 attract frames, the model alone makes no misses, matching `docs/research/cpu-timing.md`.
+- [x] `mise run test` passes, and parity is skipped cleanly without the romset.
+
+## Comments
+
+**2026-12-18, implementation:** the hybrid is `src/hybrid.c`, the cycle model `src/timing.c` with `charge()` in `src/game.c`, the generator `tools/charges.c` (`mise run charges <start> <end>`), parity `tools/parity.c` (`mise run parity [--untrapped] <run>`, and `mise run test` runs it on attract). The first run is `tests/fixtures/attract.log`, 8,000 frames with no input.
+
+- Verified on attract, 8,000 frames: capture passes its read tap. Parity passes from reset to frame 8000 in all 7,442 settled frames, untrapped and with `clear_sprites` trapped, with 0 model misses, in about 2 s. With `clear_sprites`' charges removed, memory still matches and parity reports 12 model misses. A log with one P1 word changed at frame 3000 fails at frame 3001 on `WORK_RAM+$1`. `SHOT` lines were checked on a 100-frame run; the attract log has none.
+- `trace.txt` gained a column: each frame's `$80008` reads, as runs `VVVV*count`. After the sound reset, MAME's echo handshake times out (frames 1727–1731 and 5469–5473 of attract), which the stub can't reproduce, so parity replays the reference's reads, and past them the stub echoes the last command. ADR 0007 and ticket 04 don't mention the column.
+- Re-anchoring (ADR 0008): the clock snaps to the trace's IRQ 2 flag-write cycle in settled frames only. In an overrun frame, the PC and USP match inside a loop (boot's `fill_words`, `$866`/`$868`) fires on an earlier iteration than the reference's, and snapping there lost up to 256 cycles of the loop per frame, 10 misses over attract. A tick whose `wait_vblank` entry is more than 256 cycles off the trace's also counts as a miss. Over attract the offsets run from −64 to +129.
+- Not built: the `sound_update` echo interface, ticket 05's "the sound side reports the main-CPU cycle the echo appears at". `sound_update` is still on Musashi, which polls `$80008` itself, so nothing would call it yet. It belongs with `sound_update`'s translation. There's no C `wait_vblank` yet either, so the no-slowdown flag is read only in `charge()`.
+- Sprite RAM is dumped and compared at `$08E000`, where the game writes it. MAME's `$08C000` is a mirror of the same bytes, so bootstrap 04's note is out of date, and references captured before still compare.
+- On macOS, Musashi is built with `_setjmp`: it calls `setjmp` on every `m68k_execute`, and macOS's saves the signal mask, which made parity take 17 s instead of 2.
+- Not run here: clang-format and typos (mise couldn't install them offline; lines were wrapped to 100 columns by hand), and CI on Linux and Windows.
