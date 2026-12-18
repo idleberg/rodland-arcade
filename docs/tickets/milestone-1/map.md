@@ -12,7 +12,7 @@ Milestone 1 is fully planned: every architectural decision is made (with an ADR 
 - ADRs 0001–0007 hold. Divergence from the original (including removing the slowdown) comes only after parity, behind a flag.
 - Copy and adapt the Amiga port's verification shapes and vocabulary (`../rodland-port`: master run, reference dump, parity, parity mask, frame, the oracle, ADR 0009's sync points). Copy code where it fits; don't share it as a library.
 - Translation runs top-down along the master runs, from reset through boot, attract and round 1 onward, with differential tests for leaf routines.
-- Master runs are plain play in MAME, no cheats, recorded by the developer and added as translation reaches further.
+- Master runs are plain play in MAME, no cheats, recorded by the developer. Continuing with a coin is plain play. All six are recorded early (ticket 12).
 - Sound is translated like the main program and drives chip models; it's checked by sound-CPU RAM parity and by ear, not sample-exact.
 - The shell: macOS, Windows and Linux; keyboard and gamepad; coin and start keys; DIP settings from a config file; fullscreen toggle.
 - Wording: speak of the game's ROM without framing where it comes from (see bootstrap ticket 08).
@@ -34,10 +34,11 @@ Milestone 1 is fully planned: every architectural decision is made (with an ADR 
 - [DIP switches and test mode](09-dip-switches-and-test-mode.md): every `DSW` bit matches MAME's except the difficulty labels and the "unused" SW2 1–2, which shift lives and difficulty through a carry. Most settings are read once, at boot or at a new game. Test mode is entered only by powering on with the service switch on, and left only by a reset. Master runs need test mode, free play and episode 2; differential tests cover the rest.
 - [The sound CPU's time model and sound parity](10-the-sound-cpus-time-model-and-sound-parity.md): the sound CPU gets ADR 0008's model on its own 7 MHz clock, on a second Musashi in the hybrid, with ymfm's timer and busy as deadlines on it. It runs behind main and is caught up at every latch access, reset write and line 240, so the echo is read through the bus. In parity, the trace feeds both sides of the handshake. Sound RAM is compared on settled sound frames, where the sound CPU waits in its timer poll, and the misses are reported against a 1-in-10,000 bar (ADR 0011). Audio output goes to ticket 11.
 - [The shell](11-the-shell.md): SDL3 in C, with settings, remapping and the DIP switches in a menu drawn in the game window (ADR 0012). The game always runs at 56.19 Hz, paced by the audio device with VSync on (ADR 0013), and SDL mixes the chips' three streams. MAME's cabinet keys, player 1 on arrows with Z and X, gamepads by SDL's standard layout, a `key = value` config in SDL's preferences folder. The ROM comes from the command line, `RODLAND_ROMSET`, the config or a folder dialog, with zips read through miniz. A tag builds unsigned archives per platform, the first once the release build plays; nothing in CI runs with the ROM.
+- [Slicing milestone 1](12-slicing-milestone-1.md): feature tickets 02–28 in `../milestone-1-build/`, with 02 (boot) ready for an agent. A translation slice is "C-only through frame N of a run", the run's C frontier, translated top-down, and it passes parity on every run. Six master runs (`attract`, `smoke`, `episode1`, `episode2`, `freeplay`, `testmode`) are recorded early, continuing with coins to both endings, and their reference is compressed. Differential tests cover leaves and paths no run reaches. Feature-complete means no calls from C into Musashi remain, every charged block was run by a master run or a differential test, and the dead blocks are listed with reasons.
 
 ## Not yet specified
 
-Nothing: every patch is now a ticket (07–12) or the first feature ticket.
+Nothing: milestone 1's work is feature tickets 01–28 in `../milestone-1-build/`.
 
 ## Out of scope
 

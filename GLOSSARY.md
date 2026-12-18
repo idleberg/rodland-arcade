@@ -33,7 +33,7 @@ _Avoid_: ack, reply
 ### Verification
 
 **Master run**:
-A recorded play of the original in MAME, plain play without cheats, replayed to produce an input log and its reference dumps. Each one is named `masterN`.
+A recorded play of the original in MAME, plain play without cheats, replayed to produce an input log and its reference dumps. Continuing with a coin after a game over is plain play. Each one is named for what it covers: `attract`, `smoke`, `episode1`, `episode2`, `freeplay`, `testmode`.
 _Avoid_: recording, session, playthrough
 
 **Input log**:
@@ -59,6 +59,10 @@ _Avoid_: stable frame, clean frame
 **Sync**:
 In parity, the reference's trace overriding the cycle model on where a frame ends: at `wait_vblank` in a settled frame, at the PC and USP where the original took the level 2 interrupt in an overrun one. It also feeds both sides of the sound handshake: main's echo reads, and the sound program's command reads and resets.
 _Avoid_: sync point (the Amiga port's term, for fixed addresses only)
+
+**C frontier**:
+The last frame of a master run through which Musashi ran none of the main program, from power-on and interrupt handlers included: everything up to it ran as translated C. `parity` reports it per run, and each translation slice moves it to its own frame N. The sound program has its own, counted the same way.
+_Avoid_: progress, coverage
 
 **Model miss**:
 A tick whose length the cycle model got wrong, or a level 2 interrupt it placed out of sync's window, as parity reports it. On the sound side, a frame where only one of the two sound programs was waiting for its next timer-A tick, or a command, echo or reset that sync overrode. Misses don't fail parity.
