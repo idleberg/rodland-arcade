@@ -63,3 +63,25 @@ _Avoid_: sync point (the Amiga port's term, for fixed addresses only)
 **Model miss**:
 A tick whose length the cycle model got wrong, or a level 2 interrupt it placed out of sync's window, as parity reports it. On the sound side, a frame where only one of the two sound programs was waiting for its next timer-A tick, or a command, echo or reset that sync overrode. Misses don't fail parity.
 _Avoid_: desync, drift
+
+### Shell
+
+**Shell**:
+The program around the game that the player sees: the window, input, audio, the config, the menu, and the call the game makes at each line 240. The hybrid's dev play and the release build share it. Parity has its own line-240 call.
+_Avoid_: frontend
+
+**Menu**:
+The shell's settings menu, drawn in the game window over the paused game, so it works in fullscreen from a gamepad.
+_Avoid_: OSD, overlay, settings screen
+
+**Config**:
+The shell's settings file, in `key = value` lines: the bindings, the DIP switches, the video and audio settings, and the ROM's path.
+_Avoid_: ini, settings file
+
+**Service switch**:
+DIP switch SW1 8. On at power-on, it puts the game in test mode, which only a reset leaves. Turned on during play, it freezes the game until it's off.
+_Avoid_: test switch
+
+**Service coin**:
+SYSTEM bit 5: a button that adds one credit per press, whatever the coinage.
+_Avoid_: service button

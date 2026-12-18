@@ -1,0 +1,5 @@
+# The game runs at its own 56.19 Hz, paced by the audio device
+
+The shell never changes the game's speed. A frame is 106,778 main-CPU cycles, about 56.19 a second, on every display. The audio device is the clock. At line 240 the shell queues the frame's audio from the chips' three streams, then waits while more than a set number of frames is queued: 3 by default, a config key because devices differ. VSync stays on. A fixed 60 Hz display then shows about 4 frames a second twice, which judders but doesn't tear. A variable-refresh display in fullscreen shows each frame for its own time. With no audio device, SDL's timer paces instead.
+
+We rejected running at the display's rate. At 60 Hz the game plays 6.8% fast, which changes it before parity, against ADR 0001, and audio drift correction can't absorb 6.8%. We rejected VSync off, which trades judder for tearing in fullscreen. We rejected a timer as the clock with the audio corrected to it: that needs drift correction, while the audio clock gives unbroken sound for free.
