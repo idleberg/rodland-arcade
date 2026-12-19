@@ -9,6 +9,21 @@
 #define MEM_SIZE 0x100000u
 extern uint8_t mem[MEM_SIZE];
 
+/* The board, named as in re/symbols.txt. The inputs and DIPs are in mem at
+   their addresses, put there by the host. */
+#define IO_SYSTEM 0x080000u
+#define IO_P1 0x080002u
+#define IO_DSW 0x080006u /* active low: high byte SW1, low byte SW2 */
+#define VREG_ACTIVE_LAYERS 0x084000u
+#define VREG_SCREEN_FLAG 0x084300u
+#define PALETTE_RAM 0x088000u
+#define OBJ_RAM 0x08E000u
+#define SCROLL1_RAM 0x090000u
+#define WORK_RAM 0x0F0000u
+#define VBLANK_FLAG 0x0F0010u
+#define FLIP_SCREEN 0x0F0D60u
+#define EPISODE 0x0F3046u
+
 /* In ROM: what each sprite table entry starts as, off screen at $180, $180. */
 #define SPRITE_TEMPLATE 0x016EFAu
 #define SPRITE_TABLE 0x0F8000u /* 128 sprites of 16 bytes, before they go to OBJ_RAM */
@@ -16,13 +31,26 @@ extern uint8_t mem[MEM_SIZE];
 
 static inline uint16_t rd16(uint32_t a)
 {
+    a &= MEM_SIZE - 1;
     return (uint16_t)(mem[a] << 8 | mem[a + 1]);
 }
 
 static inline void wr16(uint32_t a, uint16_t v)
 {
+    a &= MEM_SIZE - 1;
     mem[a] = (uint8_t)(v >> 8);
     mem[a + 1] = (uint8_t)v;
+}
+
+static inline uint32_t rd32(uint32_t a)
+{
+    return (uint32_t)rd16(a) << 16 | rd16(a + 2);
+}
+
+static inline void wr32(uint32_t a, uint32_t v)
+{
+    wr16(a, (uint16_t)(v >> 16));
+    wr16(a + 2, (uint16_t)v);
 }
 
 #endif

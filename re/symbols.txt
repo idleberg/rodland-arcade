@@ -53,6 +53,7 @@
 000008A6 scroll_upload_xy code
 00000D5A obj_ram_build code
 0000130A bookkeeping_call code
+0000136E bookkeeping_clear code
 00001B2C bookkeeping_tick code
 00001C8E text_screen_init code
 000022FA main code
@@ -94,6 +95,7 @@
 00017200 palette_fade_out_step code
 000172B6 palette_blink_step code
 000173A2 palette_cycle_step code
+0001EDC0 hiscore_init code
 00020DBC test_mode code
 00020FD8 test_loop code
 00021012 TEST_INIT_TABLE data
@@ -171,4 +173,6 @@
 000F306E ROUND_TICKS data
 000F4230 EXTRA_LETTERS_P1 data
 000F4232 EXTRA_LETTERS_P2 data
+000F496C PALETTE_BANKS data
+000F60FC HISCORE_TABLE data
 000F8000 SPRITE_TABLE data

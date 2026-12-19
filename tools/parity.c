@@ -4,8 +4,9 @@
    from the reference's trace.txt, and the frames where it had to override
    the model are reported as model misses (ADR 0008). Stops at the first
    difference outside the parity mask, which is 512 bytes below each stack
-   pointer. --untrapped runs every routine on Musashi. Run from the repo root,
-   for re/symbols.txt. Never shipped.
+   pointer, and the user stack between the port's and the original's. It
+   prints the C frontier. --untrapped runs every routine on Musashi. Run from
+   the repo root, for re/symbols.txt. Never shipped.
 
    Exits 0 on parity, 1 on a difference, 77 (skip) without the romset or the
    reference. */
@@ -169,16 +170,19 @@ static void sync_for(long n)
 }
 
 /* True if mem matches dump n, in Dump, outside the dead stacks; else names
-   the first difference. */
+   the first difference. The user stack between the port's pointer and the
+   original's is masked too: it holds the frames of callers running in C,
+   which keeps none. */
 static bool compare(long n)
 {
     uint32_t usp = m68k_get_reg(NULL, M68K_REG_USP), isp = m68k_get_reg(NULL, M68K_REG_ISP);
+    uint32_t top = usp;
     if (Frames[n].usp && Frames[n].usp < usp)
         usp = Frames[n].usp; /* the original's, in wait_vblank */
     const uint8_t *d = Dump;
     for (size_t r = 0; r < sizeof Ranges / sizeof *Ranges; r++)
         for (uint32_t a = Ranges[r][0]; a < Ranges[r][1]; a++, d++) {
-            if (mem[a] == *d || (a < usp && a >= usp - STACK_DEAD) ||
+            if (mem[a] == *d || (a < top && a >= usp - STACK_DEAD) ||
                 (a < isp && a >= isp - STACK_DEAD))
                 continue;
             int s = symbol(a);
@@ -193,6 +197,8 @@ static bool compare(long n)
 static void frontend(void)
 {
     long n = Frame;
+    if (n > Last)
+        return; /* C runs on past a short run, to boot's hand-off early in frame 73 */
     frame *fr = &Frames[n];
     /* every frame's, in order: no seeking, so a 32-bit long can't overflow */
     if (fread(Dump, 1, DUMP_SIZE, Ram) != DUMP_SIZE)
@@ -264,5 +270,9 @@ int main(int argc, char **argv)
            Traps ? "" : ", untrapped", s);
     printf("parity: model misses: %ld; the bar is 1 in 10,000 ticks%s\n", Misses,
            Misses * 10000 > Compared ? ", and this run is over it" : "");
+    if (Frontier > 0)
+        printf("parity: C frontier: frame %ld\n", Frontier < Last ? Frontier : Last);
+    else
+        puts("parity: C frontier: none");
     return 0;
 }

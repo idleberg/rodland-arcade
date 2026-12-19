@@ -20,7 +20,59 @@ void charge(uint32_t block, unsigned cycles);
    interrupts that are. */
 void at_block(uint32_t block);
 
-/* Translated routines, each named as in re/symbols.txt. */
+/* Also the host's: the 68000's registers and modes, which translated code
+   leaves alone, and the code still on the original. The call sites of
+   call_original and jump_original are what's left to translate, and the
+   release build can't link while any remain (milestone 1's ticket 12). */
+
+/* Runs the original routine at addr on the registers as they stand, as its
+   jsr would, and returns when it does. */
+void call_original(uint32_t addr);
+
+/* Goes on in the original at addr, never to come back, with D0-D7 and A0-A6
+   as the original has them there. The C returns straight up to the host. */
+void jump_original(uint32_t addr, const uint32_t regs[15]);
+
+/* enter_user_mode's switch: user mode on the stack at usp, every interrupt
+   unmasked, and those pending taken. */
+void user_mode(uint32_t usp);
+
+/* Translated routines, each named as in re/symbols.txt, except main, which
+   is C's. Partly translated ones say so where they're defined. */
+void reset(void);
+void power_on_test(void);
+void ram_error(unsigned test, uint32_t addr, unsigned pos, unsigned stride);
+void enter_user_mode(void);
+void game_main(void); /* main, $22FA */
+void irq1_handler(void);
+void irq1_nop(void);
+void irq2_handler(void);
+void irq3_handler(void);
+void vblank(void);
+void wait_vblank(void);
+void read_system_inputs(void);
+void read_player_inputs(void);
+void coinage_read(void);
+void coin_switches(void);
+void credits_update(void);
+void rng_step(void);
+void bookkeeping_call(unsigned service);
+void bookkeeping_clear(void);
+void bookkeeping_tick(void);
+void sound_reset(void);
+void hiscore_init(void);
+void fill_words(uint32_t start, uint32_t end, uint16_t value);
+void clear_scroll1(void);
+void clear_scroll2(void);
+void clear_scroll3(void);
+void sprites_init(void);
+void obj_ram_build(uint32_t layout);
 void clear_sprites(void);
+void palette_load_banks(void);
+void palette_upload(void);
+void palette_fade_step(void);
+void palette_fade_out_step(void);
+void palette_blink_step(void);
+void palette_cycle_step(void);
 
 #endif

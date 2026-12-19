@@ -72,7 +72,7 @@ timing_insn timing_count(uint32_t pc)
             in.dyn = true; /* count in a register */
         else
             in.cycles += 2 * (int)((op >> 9 & 7) ? (op >> 9 & 7) : 8);
-    } else if ((op & 0xFB80) == 0x4880) { /* movem: per register */
+    } else if ((op & 0xFB80) == 0x4880 && (op & 0x38)) { /* movem, not ext: per register */
         unsigned mask = m68k_read_memory_16(pc + 2), n = 0;
         for (; mask; mask &= mask - 1)
             n++;

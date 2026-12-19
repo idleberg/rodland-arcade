@@ -32,6 +32,9 @@ typedef struct {
 extern hybrid_sync Sync;
 extern long Frame;         /* line-240 passes since power-on */
 extern long Misses;        /* frames where sync overrode the model (model misses) */
+extern long Frontier;      /* the C frontier: the last frame Musashi ran none of the main
+                              program through, frame n being from line 240 n to the next;
+                              0 if it ran from the start */
 extern bool Traps;         /* run the translations; else Musashi runs everything */
 extern void (*Frontend)(void); /* called at each line 240, before IRQ 2 is taken */
 

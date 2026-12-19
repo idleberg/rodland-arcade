@@ -1,6 +1,7 @@
 /* Musashi's cycle corrections (ADR 0008): for each, the block-charge
    generator's count, the corrected Musashi's and MAME 0.289's agree. MAME's
-   numbers are from docs/research/cpu-timing.md. No romset needed. */
+   numbers are from docs/research/cpu-timing.md. Also opcodes the generator
+   could take for one another. No romset needed. */
 #include <stdint.h>
 #include <stdio.h>
 
@@ -64,6 +65,10 @@ int main(void)
     fails += check("bclr #3,D1", (uint16_t[]){0x0881, 3}, 2, 12);
     fails += check("bset #3,D1", (uint16_t[]){0x08C1, 3}, 2, 10);
     fails += check("bclr #20,D1", (uint16_t[]){0x0881, 20}, 2, 14);
+    /* ext shares movem's opcode pattern, with a data register: no register list */
+    fails += check("ext.w D1", (uint16_t[]){0x4881, 0xFFFF}, 2, 4);
+    fails += check("ext.l D1", (uint16_t[]){0x48C1, 0xFFFF}, 2, 4);
+    fails += check("movem.l D0-D1,-(A7)", (uint16_t[]){0x48E7, 0xC000}, 2, 24);
     /* with the bit number in D0 the generator can't know it: only Musashi */
     int lo, hi;
     Mem[AT] = 0x01, Mem[AT + 1] = 0x81; /* bclr D0,D1 */
