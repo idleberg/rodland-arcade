@@ -20,6 +20,7 @@
 #include "hybrid.h"
 #include "m68k.h"
 #include "mem.h"
+#include "ref.h"
 #include "romset.h"
 #include "timing.h"
 
@@ -33,8 +34,8 @@ static const uint32_t Ranges[][2] = {
     {0x088000, 0x088800}, {0x08E000, 0x090000}, {0x090000, 0x09C000}, {0x0F0000, 0x100000}};
 
 typedef struct {
-    uint16_t in[3];      /* SYSTEM, P1, P2 */
-    uint32_t pc;         /* where IRQ 2 interrupted the original after line 240, 0 if none */
+    uint16_t in[3]; /* SYSTEM, P1, P2 */
+    uint32_t pc;    /* where IRQ 2 interrupted the original after line 240, 0 if none */
     uint32_t usp;
     uint32_t irq_cycle;  /* its flag write, in cycles from line 240, 0 if none */
     uint32_t wait_cycle; /* the wait_vblank entry after it, likewise */
@@ -46,8 +47,8 @@ static frame *Frames; /* [1..Last] */
 static long Last, LogFrames, TraceFrames, Compared, Missed;
 static uint16_t *Echo;
 static size_t EchoLen, EchoCap;
-static FILE *Ram;
-static uint8_t Dump[DUMP_SIZE];
+static ref_reader *Ram;
+static const uint8_t *Dump;
 static struct {
     uint32_t addr;
     char name[64];
@@ -200,9 +201,9 @@ static void frontend(void)
     if (n > Last)
         return; /* C runs on past a short run, to boot's hand-off early in frame 73 */
     frame *fr = &Frames[n];
-    /* every frame's, in order: no seeking, so a 32-bit long can't overflow */
-    if (fread(Dump, 1, DUMP_SIZE, Ram) != DUMP_SIZE)
-        die("ram.bin ends before this frame's dump", "");
+    /* every frame's, in order: the stream is packed */
+    if (!(Dump = ref_next(Ram)))
+        die("ram.bin ends before this frame's dump, or is damaged", "");
     if (Misses > Missed) {
         printf("parity: model miss by frame %ld's line 240\n", n);
         Missed = Misses;
@@ -238,7 +239,7 @@ int main(int argc, char **argv)
     }
     char path[4096];
     snprintf(path, sizeof path, "%s/ram.bin", ref);
-    if (!(Ram = fopen(path, "rb"))) {
+    if (!(Ram = ref_open(path, DUMP_SIZE))) {
         printf("parity: skipped, no reference %s; `mise run capture` writes it\n", path);
         return 77;
     }

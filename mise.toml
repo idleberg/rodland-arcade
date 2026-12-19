@@ -98,28 +98,39 @@ inp="inp/${usage_run}.inp"
 '''
 
 [tasks.capture]
-description = "Replay <run>'s recording headless (with no input if there's none) to frame <last_frame>: the reference in work/ref/<run>, the input log in tests/fixtures/<run>.log (layout in tools/capture.lua)"
+description = "Replay <run>'s recording headless (with no input if there's none) to frame [last_frame], or to the recording's end: the packed reference in work/ref/<run>, the input log in tests/fixtures/<run>.log (layout in tools/capture.lua)"
 usage = '''
 arg "<run>"
-arg "<last_frame>"
+arg "[last_frame]"
 '''
-depends = ["mame-roms"]
+depends = ["build", "mame-roms"]
 dir = "{{config_root}}/work/mame"
 run = '''
-out="../ref/${usage_run}"
-rm -rf "$out" && mkdir -p "$out" ../../tests/fixtures
+out="../ref/${usage_run}" log="../../tests/fixtures/${usage_run}.log" last="${usage_last_frame:-}"
+# a recording replays only on the MAME that recorded it, and the log names the one that captured it
+if [ -e "$log" ]; then
+  want="$(sed -n 's/^mame //p' "$log")" have="$("${MAME_BIN:-mame}" -version)"
+  [ "${have%% *}" = "$want" ] ||
+    { echo "capture: MAME is ${have%% *}, but tests/fixtures/${usage_run}.log was captured on $want" >&2; exit 1; }
+fi
 if [ -e "inp/${usage_run}.inp" ]; then
   set -- -playback "${usage_run}.inp" -exit_after_playback
-else
+elif [ -n "$last" ]; then
   echo "capture: no recording work/mame/inp/${usage_run}.inp, so no input" >&2
   set --
+else
+  echo "capture: no recording work/mame/inp/${usage_run}.inp, so give a last frame" >&2
+  exit 1
 fi
-CAPTURE_DIR="$out" CAPTURE_LAST="${usage_last_frame}" CAPTURE_RUN="${usage_run}" CAPTURE_LOG="../../tests/fixtures/${usage_run}.log" \
+rm -rf "$out" && mkdir -p "$out" ../../tests/fixtures
+CAPTURE_DIR="$out" CAPTURE_LAST="$last" CAPTURE_RUN="${usage_run}" CAPTURE_LOG="$log" CAPTURE_PACK=../../build/pack \
   "${MAME_BIN:-mame}" rodlanda -rompath roms -noreadconfig -cfg_directory "cfg/${usage_run}" -skip_gameinfo "$@" \
   -video none -sound none -nothrottle -keyboardprovider none -mouseprovider none -joystickprovider none -snapshot_directory "$out" -snapname shot -autoboot_script ../../tools/capture.lua
 [ ! -e "$out/error.txt" ] || { cat "$out/error.txt" >&2; exit 1; }
-[ "$(wc -c < "$out/ram.bin")" -eq $((usage_last_frame * 0x1E800)) ] && [ "$(grep -vc '^#' "$out/trace.txt")" -eq "${usage_last_frame}" ] ||
-  { echo "capture: frame ${usage_last_frame} wasn't reached; the recording may end before it" >&2; exit 1; }
+frames="$(grep -vc '^#' "$out/trace.txt")"
+[ -z "$last" ] || [ "$frames" -eq "$last" ] ||
+  { echo "capture: frame $last wasn't reached; the recording may end before it" >&2; exit 1; }
+echo "capture: ${usage_run}: $frames frames traced, ram.bin $(wc -c < "$out/ram.bin") bytes, snd.bin $(wc -c < "$out/snd.bin") bytes"
 '''
 
 [tasks.dis]

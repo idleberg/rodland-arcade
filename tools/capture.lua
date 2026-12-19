@@ -4,13 +4,19 @@
 --
 -- Environment:
 --   CAPTURE_DIR   the reference directory; must exist
---   CAPTURE_LAST  last frame to dump
+--   CAPTURE_LAST  last frame to dump; empty runs to the recording's end
 --   CAPTURE_RUN   the run's name, for the log's header
 --   CAPTURE_LOG   the input log to write; its SHOT lines are kept
+--   CAPTURE_PACK  the pack tool (tools/pack.c)
 --
 -- A frame is one pass of line 240, counted from 1 at power-on. MAME's frame
 -- notifier fires there, before IRQ 2, and that's where frame n is dumped.
 -- Frame n's events are those between its dump and the next.
+--
+-- ram.bin and snd.bin are packed (tools/ref.h): each frame XORed with the one
+-- before it, frame 1 with zeros, deflated as one zlib stream. The dumps go
+-- through the pack tool on a pipe, so the raw stream never lands on disk.
+-- Below, "frame n starts at" is in the unpacked stream.
 --
 -- ram.bin: per frame, these ranges of the main 68000's address space, back to
 -- back. Frame n starts at (n - 1) * 0x1E800. Each byte is at its 68000
@@ -24,6 +30,9 @@
 --   total    0x1E800
 --
 -- snd.bin: per frame, the sound 68000's RAM, $0E0000-$0EFFFF, 0x10000 bytes.
+--
+-- Run to the recording's end, the last frame's dump is in ram.bin, snd.bin and
+-- the log, but not in trace.txt: its events never finished.
 --
 -- trace.txt: one line per frame, "-" where there's nothing:
 --   frame irq_pc irq_usp irq_cycle wait_cycle wait_caller echo...
@@ -50,9 +59,11 @@ local ranges = {
 }
 
 local dir = assert(os.getenv("CAPTURE_DIR"), "CAPTURE_DIR not set")
-local last = assert(tonumber(os.getenv("CAPTURE_LAST")), "CAPTURE_LAST not a number")
+local last_env = os.getenv("CAPTURE_LAST") or ""
+local last = last_env ~= "" and assert(tonumber(last_env), "CAPTURE_LAST not a number") or nil
 local run = assert(os.getenv("CAPTURE_RUN"), "CAPTURE_RUN not set")
 local logpath = assert(os.getenv("CAPTURE_LOG"), "CAPTURE_LOG not set")
+local pack = assert(os.getenv("CAPTURE_PACK"), "CAPTURE_PACK not set")
 
 local machine = manager.machine
 local cpu = machine.devices[":maincpu"]
@@ -74,8 +85,12 @@ if old then
 	old:close()
 end
 
-local ram = assert(io.open(dir .. "/ram.bin", "wb"))
-local snd = assert(io.open(dir .. "/snd.bin", "wb"))
+local function packed(name, size)
+	return assert(io.popen(string.format('"%s" %d "%s/%s"', pack, size, dir, name), "w"))
+end
+
+local ram = packed("ram.bin", 0x1e800)
+local snd = packed("snd.bin", 0x10000)
 local trace = assert(io.open(dir .. "/trace.txt", "w"))
 local log = assert(io.open(logpath, "w"))
 trace:write("# frame irq_pc irq_usp irq_cycle wait_cycle wait_caller echo...\n")
@@ -119,6 +134,22 @@ local function flush()
 		#echo > 0 and " " .. table.concat(echo, " ") or ""))
 end
 
+-- closing a pack pipe waits for the pack tool to finish its file
+local done = false
+local function finish()
+	if done then
+		return
+	end
+	done = true
+	for name, f in pairs({ ["ram.bin"] = ram, ["snd.bin"] = snd }) do
+		if not f:close() then
+			fail("capture: packing " .. name .. " failed")
+		end
+	end
+	trace:close()
+	log:close()
+end
+
 -- taps and the notifier must stay referenced, or they're collected and unhooked;
 -- an error inside a tap unhooks it silently, so taps only record
 
@@ -158,15 +189,18 @@ capture_echo_tap = space:install_read_tap(0x080008, 0x080009, "echo", function(o
 	end
 end)
 
+-- the recording's end exits MAME before a last frame comes
+capture_stop = emu.add_machine_stop_notifier(finish)
+
 capture_hook = emu.add_machine_frame_notifier(function()
+	if done then
+		return
+	end
 	if ev then
 		flush()
 	end
 	if failed or frame == last then
-		ram:close()
-		snd:close()
-		trace:close()
-		log:close()
+		finish()
 		machine:exit()
 		return
 	end
