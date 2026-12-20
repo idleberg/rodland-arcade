@@ -30,6 +30,12 @@ _Avoid_: tick (the main program's), sound frame
 The sound program's copy of main's command, written back at its next timer-A tick, which main polls for to know the command arrived.
 _Avoid_: ack, reply
 
+### Game
+
+**Episode**:
+One of the game's two paths from round 1 to an ending: episode 1 or episode 2. It's chosen when a game starts, by a DIP switch's default or a code on the start screen, and stays the same until that game ends.
+_Avoid_: chapter, campaign, mode
+
 ### Verification
 
 **Master run**:
