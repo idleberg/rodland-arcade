@@ -1,6 +1,6 @@
 # 04: Record smoke
 
-Status: ready-for-human
+Status: done
 
 **What to build:** The `smoke` master run, the first played one. Insert a coin, press 1P START, play round 1 and into round 2, then lose every life. Let the game over and any continue offer run out without a coin, and stop once attract is back. It also finishes bootstrap 04.
 
@@ -10,10 +10,10 @@ Status: ready-for-human
 
 **Blocked by:** 03 (Compressed reference), for the capture only.
 
-- [ ] `work/mame/inp/smoke.inp` is recorded and backed up.
+- [x] `work/mame/inp/smoke.inp` is recorded and backed up.
 - [x] `mise run capture smoke` passes its read tap, and `tests/fixtures/smoke.log` is committed.
 - [x] Bootstrap 04's first box is ticked, and that ticket is done.
 
 ## Comments
 
-**2026-12-20:** `work/mame/inp/smoke.inp` is recorded (dsw `BFFF`, MAME 0.289) and `mise run capture smoke` passed with no `error.txt`. The first box waits on the `.inp`'s backup.
+**2026-12-20:** `work/mame/inp/smoke.inp` is recorded (dsw `BFFF`, MAME 0.289) and `mise run capture smoke` passed with no `error.txt`. The `.inp` and its `cfg/smoke/` are backed up, checksums verified.
