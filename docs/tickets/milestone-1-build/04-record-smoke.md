@@ -11,5 +11,9 @@ Status: ready-for-human
 **Blocked by:** 03 (Compressed reference), for the capture only.
 
 - [ ] `work/mame/inp/smoke.inp` is recorded and backed up.
-- [ ] `mise run capture smoke` passes its read tap, and `tests/fixtures/smoke.log` is committed.
-- [ ] Bootstrap 04's first box is ticked, and that ticket is done.
+- [x] `mise run capture smoke` passes its read tap, and `tests/fixtures/smoke.log` is committed.
+- [x] Bootstrap 04's first box is ticked, and that ticket is done.
+
+## Comments
+
+**2026-12-20:** `work/mame/inp/smoke.inp` is recorded (dsw `BFFF`, MAME 0.289) and `mise run capture smoke` passed with no `error.txt`. The first box waits on the `.inp`'s backup.
