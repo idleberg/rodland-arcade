@@ -84,7 +84,7 @@ ln -sfn "$set/rodlanda" work/mame/roms/rodlanda
 description = "Play rodlanda in MAME ($MAME_BIN, default mame)"
 depends = ["mame-roms"]
 dir = "{{config_root}}/work/mame"
-run = '"${MAME_BIN:-mame}" rodlanda -rompath roms'
+run = '"${MAME_BIN:-mame}" rodlanda -rompath roms -nofilter'
 
 [tasks.record]
 description = "Play rodlanda and record MAME's input log to work/mame/inp/<run>.inp"
@@ -94,7 +94,7 @@ dir = "{{config_root}}/work/mame"
 run = '''
 inp="inp/${usage_run}.inp"
 [ ! -e "$inp" ] || { echo "record: work/mame/$inp exists" >&2; exit 1; }
-"${MAME_BIN:-mame}" rodlanda -rompath roms -noreadconfig -cfg_directory "cfg/${usage_run}" -skip_gameinfo -record "${usage_run}.inp"
+"${MAME_BIN:-mame}" rodlanda -rompath roms -noreadconfig -cfg_directory "cfg/${usage_run}" -skip_gameinfo -nofilter -record "${usage_run}.inp"
 '''
 
 [tasks.capture]
