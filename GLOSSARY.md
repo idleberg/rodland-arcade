@@ -85,7 +85,7 @@ The shell's settings menu, drawn in the game window over the paused game, so it 
 _Avoid_: OSD, overlay, settings screen
 
 **Config**:
-The shell's settings file, in `key = value` lines: the bindings, the DIP switches, the video and audio settings, and the ROM's path.
+The shell's settings file, in `key = value` lines: the bindings, the video and audio settings, and the ROM's path.
 _Avoid_: ini, settings file
 
 **Service switch**:

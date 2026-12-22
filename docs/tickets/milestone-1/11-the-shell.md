@@ -60,3 +60,10 @@ What does the player-facing shell around the game look like on macOS, Windows an
   3. **Config and menu.** The config, the menu, remapping, the DIP switches and the pause on losing focus. Needs piece 1.
   4. **Audio.** The three streams, MAME's gains and pacing on the audio device. Needs piece 1 and ticket 10's audio piece.
   5. **Packaging.** The release workflow. It comes last, because nothing ships until the release build plays the game.
+
+**2026-12-22, amended:** the port needs no coins and no operator settings, so the DIP switches leave the menu.
+
+- The game always runs on free play. The coin, service coin and service switch keys are dropped, and so is COIN1 on a gamepad's Back.
+- Difficulty stays at Normal, and service mode can't be reached. Both may come back in a launch menu, an upcoming feature with no ticket yet (see the map).
+- `DSW` is fixed at `$B8FF`. Lives, the default episode and demo sounds stay at their defaults, and screen flip isn't supported (milestone 1 build, ticket 12).
+- The program's own code for all the switches stays, and parity still feeds it each run's `DSW` word.

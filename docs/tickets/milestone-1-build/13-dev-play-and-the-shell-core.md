@@ -6,7 +6,8 @@ Status: needs-triage
 
 - The plain `main`, and the one line-240 call in `src/shell.c`: present, poll input, pace.
 - The display: square pixels, integer scale, nearest-neighbour, black bars, 3× window, desktop fullscreen on F11 and Alt+Enter.
-- The keyboard and gamepad defaults, and the cabinet keys.
+- The keyboard and gamepad defaults, and the cabinet keys: 1 and 2 for START, F3 for reset. There are no coin, service coin or service switch keys, and a gamepad's Back does nothing.
+- The game always runs on free play: `DSW` is `$B8FF`, MAME's defaults with coin A at 0.
 - Pacing by SDL's timer at 56.19 Hz, with VSync on. The audio device takes over in ticket 20.
 - The ROM lookup: the command line, `RODLAND_ROMSET`, the config's path, then the box and the folder dialog, with ticket 11's wording.
 - Reset and quit back to `main` through `longjmp`.

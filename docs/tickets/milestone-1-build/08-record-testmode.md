@@ -1,6 +1,6 @@
 # 08: Record testmode
 
-Status: ready-for-human
+Status: deferred
 
 **What to build:** The `testmode` master run: power on with the service switch on and go through test mode (`docs/research/dip-switches-and-test-mode.md`, section 2).
 
@@ -15,3 +15,7 @@ Status: ready-for-human
 - [ ] `work/mame/inp/testmode.inp` is recorded and backed up.
 - [ ] `mise run capture testmode` passes its read tap, and `tests/fixtures/testmode.log` is committed.
 - [ ] The run shows all four screens twice, several sound codes, and every input.
+
+## Comments
+
+**2026-12-22:** Deferred: the port has no DIP switch features for now, so test mode can't be reached in it. Service mode is meant to come back with the launch menu, an upcoming feature (milestone 1's map).

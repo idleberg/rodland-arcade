@@ -70,6 +70,11 @@ Free play also shows outside IRQ 2:
 - `attract_loop` (`$23F8`) starts a game on a start button rather than on credits.
 - Attract state 2 (`$2C58`) and the start screen call `draw_credits` (`$78F2`), which prints "FREEGAME" instead of "CREDIT" and the count.
 
+Continuing has no free-play code of its own. It tests `CREDITS`, which free play holds at 99, so continues never run out (read from the code, not measured):
+
+- **One player out:** `$E60C` lets them rejoin on their START at any time while the other plays.
+- **Both out:** `$7514` counts down from 9 in `$F307C`, 60 ticks a count. START (`$758A` for player 1, `$75FC` for player 2) takes a credit, gives new lives, clears that player's score and goes on in the same round. BUTTON1 skips to the next count. After the last one comes the game over.
+
 ### Lives
 
 ```
