@@ -2,9 +2,9 @@
 
 Status: ready-for-human
 
-**What to build:** The `freeplay` master run, which covers three needs with one `DSW` word: free play (ticket 09), a flipped screen (ticket 07's flipped screenshot), and player 2's code (`player2_init`, `extra_bonus_p2`), which no other run reaches.
+**What to build:** The `freeplay` master run, which covers two needs: free play (ticket 09) and player 2's code (`player2_init`, `extra_bonus_p2`), which no other run reaches.
 
-- DIP switches: Coin A on free play, flip screen on, the rest at their defaults.
+- DIP switches: Coin A on free play, the rest at their defaults. Flip screen stays off: the port doesn't support it (ticket 12).
 - The DIP switches must hold from power-on. Run `mise run record freeplay` once, set them in MAME's DIP switch menu and quit, which saves them in `work/mame/cfg/freeplay/`. Delete that first `work/mame/inp/freeplay.inp`, then record for real, checking the menu shows the switches before playing.
 - Play: a 2P start, a few rounds with both players, and a game over for both. Then a 1P start, with player 2 joining mid-game on 2P START, played on to a game over and back to attract. An EXTRA bonus for player 2 is welcome but not required.
 - `mise run record freeplay`. Once ticket 03 is done, `mise run capture freeplay`, then commit `tests/fixtures/freeplay.log`.
@@ -14,4 +14,4 @@ Status: ready-for-human
 
 - [ ] `work/mame/inp/freeplay.inp` is recorded and backed up.
 - [ ] `mise run capture freeplay` passes its read tap, and `tests/fixtures/freeplay.log` is committed.
-- [ ] The run has a 2P start, player 2 joining mid-game, and the screen flipped from power-on.
+- [ ] The run has a 2P start, player 2 joining mid-game, and free play on from power-on.

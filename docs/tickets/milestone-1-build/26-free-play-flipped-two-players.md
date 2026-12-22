@@ -1,8 +1,8 @@
-# 26: Free play, flipped, two players
+# 26: Free play, two players
 
 Status: needs-triage
 
-**What to build:** `freeplay` runs in C to its last frame: player 2's code (`player2_init`, `extra_bonus_p2` `$6694`, its trails), free play wherever the program tests it, and the program's side of flip.
+**What to build:** `freeplay` runs in C to its last frame: player 2's code (`player2_init`, `extra_bonus_p2` `$6694`, its trails) and free play wherever the program tests it.
 
 - From ticket 09: the free-play test is live, so a mid-run change to Coin A gets a differential test.
 
