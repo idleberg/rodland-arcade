@@ -59,6 +59,15 @@ int main(void)
     int fails = 0;
     fails += check("adda.w #imm,A0", (uint16_t[]){0xD0FC, 0x1234}, 2, 12);
     fails += check("adda.l D1,A2", (uint16_t[]){0xD5C1}, 1, 8);
+    fails += check("add.l D6,D7", (uint16_t[]){0xDE86}, 1, 8);
+    fails += check("add.l A1,D0", (uint16_t[]){0xD089}, 1, 8);
+    fails += check("adda.l A1,A0", (uint16_t[]){0xD1C9}, 1, 8);
+    fails += check("sub.l D1,D0", (uint16_t[]){0x9081}, 1, 8);
+    fails += check("suba.l D0,A1", (uint16_t[]){0x93C0}, 1, 8);
+    fails += check("suba.w #imm,A0", (uint16_t[]){0x90FC, 0x1234}, 2, 12);
+    fails += check("and.l D1,D0", (uint16_t[]){0xC081}, 1, 8);
+    fails += check("or.l D1,D0", (uint16_t[]){0x8081}, 1, 8);
+    fails += check("cmp.l D1,D0", (uint16_t[]){0xB081}, 1, 6);
     fails += check("andi.l #imm,D3", (uint16_t[]){0x0283, 0x0000, 0xFFFF}, 3, 16);
     /* bit numbers below 16 take 2 fewer than the maximum */
     fails += check("bchg #3,D1", (uint16_t[]){0x0841, 3}, 2, 10);

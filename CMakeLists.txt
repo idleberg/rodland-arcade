@@ -41,7 +41,8 @@ target_include_directories(romset PUBLIC src)
 target_link_libraries(romset PUBLIC SDL3::SDL3-static)
 
 # The translated game, on flat memory (ADR 0003).
-add_library(game STATIC src/game.c src/boot.c src/vblank.c)
+add_library(game STATIC src/game.c src/boot.c src/vblank.c
+  src/sound.c src/attract.c)
 target_include_directories(game PUBLIC src)
 
 add_executable(rodland src/main.c)

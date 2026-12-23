@@ -65,4 +65,14 @@ With the interrupt handlers and the wait spin cut out, the instruction streams o
 ## Open
 
 - **MAME's late interrupt recognition and the E-clock phase aren't modelled.** A run whose margin falls inside them will show a model miss. In parity, sync covers it.
-- **Only attract was measured.** Rounds, and the instructions they use, haven't been compared instruction by instruction.
+- **Only attract was measured instruction by instruction.** Rounds, and the instructions they use, haven't been. The master runs check them by tick length, which is how the fixes below were found.
+
+## Later: the rest of the register-source family (2026-12-23)
+
+The `episode2` run left the model from frame 65318 on: every tick came out 300–400 cycles short, and at 70387 one missed an overrun. The error followed the number of `add.l D6,D7`, at 2 cycles each. On a 68000, a long `add`, `sub`, `and` or `or` to a register takes 8 cycles from a register, where Musashi's table has 6. `adda.l Dn,An` above is one of that family, and the only one attract runs often enough to show.
+
+- **Now 8 in `src/timing.c`:** `add.l` and `sub.l` from Dn or An, `adda.l` and `suba.l` from Dn or An, and `and.l` and `or.l` from Dn. `cmp.l` and `cmpa.l` stay at 6.
+- **`suba.w #imm,An`** is 12, like `adda.w #imm,An`.
+- The master runs back `add.l Dn,Dn`. The others are from the 68000 manual's timing tables, not measured against MAME.
+- With them, all five master runs match to their last frame, with 0, 0, 1, 1 and 2 model misses (`attract`, `smoke`, `freeplay`, `episode1`, `episode2`).
+- **Not corrected:** `addq.w #imm,An`, where Musashi has 4 and other tables 8. No run points at it.

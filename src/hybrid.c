@@ -2,6 +2,7 @@
    clock and sync. Never shipped. */
 #include "hybrid.h"
 
+#include <setjmp.h>
 #include <string.h>
 
 #include "game.h"
@@ -11,15 +12,14 @@
 
 #define SENTINEL 0xFFFFF0u /* return address past the 20-bit bus: never real code */
 #define ROM_END 0x060000u
-#define IO_SOUND_ECHO 0x080008u /* the sound CPU's reply... */
-#define IO_SOUND_CMD 0x084308u  /* ...to main's command */
+#define IO_SOUND_ECHO 0x080008u /* the sound CPU's echo of VREG_SOUND_LATCH */
 #define IRQ_ENTRY (44 + 9)      /* MAME's is 44 + 6..15 (docs/research/cpu-timing.md) */
 #define IRQ3_AT (39 * 406)      /* line 16, from line 240 */
 #define IRQ1_AT (119 * 406)     /* line 96 */
-#define WAIT_VBLANK 0x00071Eu /* its first instruction clears VBLANK_FLAG */
-#define IRQ2_HANDLER 0x000420u /* its first instruction writes VBLANK_FLAG */
-#define IRQ2_JSR 20            /* the C charges the jsr after that write with it */
-#define STAMP_SKEW 2 /* the hybrid stamps that write later than MAME's tap: the median */
+#define WAIT_VBLANK 0x00071Eu   /* its first instruction clears VBLANK_FLAG */
+#define IRQ2_HANDLER 0x000420u  /* its first instruction writes VBLANK_FLAG */
+#define IRQ2_JSR 20             /* the C charges the jsr after that write with it */
+#define STAMP_SKEW 2            /* the hybrid stamps that write later than MAME's tap: the median */
 
 hybrid_sync Sync;
 long Frame, Misses, Frontier;
@@ -35,9 +35,15 @@ static void fill_words_regs(void)
     fill_words(reg(M68K_REG_A0), reg(M68K_REG_A1), (uint16_t)reg(M68K_REG_D0));
 }
 static void obj_ram_build_regs(void) { obj_ram_build(reg(M68K_REG_A0)); }
+static void match_input_code_regs(void) { match_input_code(reg(M68K_REG_A0)); }
+
+/* Three longs on the stack above the return address. */
+static uint32_t arg(unsigned n) { return rd32(reg(M68K_REG_A7) + 4 + 4 * n); }
+static void draw_map16_args(void) { draw_map16(arg(0), arg(1), (uint16_t)arg(2)); }
+static void draw_map32_args(void) { draw_map32(arg(0), arg(1), (uint16_t)arg(2)); }
 
 /* Whole translations, which Musashi's calls and interrupts are trapped to.
-   Those only part translated, called from C alone, aren't here. */
+   Those only part translated or called from C alone aren't here. */
 static const struct {
     uint32_t addr;
     void (*fn)(void);
@@ -53,10 +59,16 @@ static const struct {
     {0x000D5A, obj_ram_build_regs, false},
     {0x00136E, bookkeeping_clear, false},
     {0x0022FA, game_main, false},
+    {0x002B00, match_input_code_regs, false},
+    {0x0039EC, sound_update, false},
     {0x003CBE, sound_reset, false},
+    {0x00E49E, player1_clear, false},
+    {0x00E5AA, player2_clear, false},
     {0x016B20, clear_scroll1, false},
     {0x016B40, clear_scroll2, false},
     {0x016B60, clear_scroll3, false},
+    {0x016B80, draw_map16_args, false},
+    {0x016C98, draw_map32_args, false},
     {0x016E74, sprites_init, false},
     {0x016ED2, clear_sprites, false},
     {0x016F0A, palette_load_banks, false},
@@ -64,32 +76,24 @@ static const struct {
     {0x0215E2, power_on_test, false},
 };
 
-static int64_t Line240;  /* when frame Frame's line 240 came; the next is a frame on */
-static unsigned Pending; /* bit n: IRQ n raised and not yet taken (MAME's HOLD_LINE) */
-static unsigned Raised;  /* bit n: this frame's IRQ n was raised */
-static bool Late;        /* this frame is already a model miss */
-static size_t EchoRead;  /* of Sync.echo */
-static bool Ran;         /* Musashi has run some of the main program */
-static bool Jumped;      /* the C has gone on in the original: no rts for it */
+static int64_t Line240;          /* when frame Frame's line 240 came; the next is a frame on */
+static unsigned Pending;         /* bit n: IRQ n raised and not yet taken (MAME's HOLD_LINE) */
+static unsigned Raised;          /* bit n: this frame's IRQ n was raised */
+static bool Late;                /* this frame is already a model miss */
+static size_t EchoRead;          /* of Sync.echo */
+static bool Ran;                 /* Musashi has run some of the main program */
+static bool Jumped;              /* the C has gone on in the original: no rts for it */
+static long Last;                /* the frame hybrid_run runs to... */
+static jmp_buf Reached;          /* ...and its way out: attract_loop never returns */
+static int8_t Trap[ROM_END / 2]; /* 1 + the translation of each address, or 0 */
 
-static int translated(uint32_t addr)
-{
-    for (int i = 0; i < (int)(sizeof Translated / sizeof *Translated); i++)
-        if (Translated[i].addr == addr)
-            return i;
-    return -1;
-}
+static int translated(uint32_t addr) { return addr < ROM_END ? Trap[addr / 2] - 1 : -1; }
 
-void (*hybrid_translation(uint32_t addr))(void)
-{
-    int i = translated(addr);
-    return i < 0 ? NULL : Translated[i].fn;
-}
 /* The sound echo stub: the reference's reads while there are any, else the
    last command, at once. The sound program's own timing is ticket 10's. */
-static unsigned echo(void)
+uint16_t sound_echo(void)
 {
-    return EchoRead < Sync.echo_len ? Sync.echo[EchoRead++] : rd16(IO_SOUND_CMD);
+    return EchoRead < Sync.echo_len ? Sync.echo[EchoRead++] : rd16(VREG_SOUND_LATCH);
 }
 
 /* The bus: mem, with ROM writes dropped and the echo stubbed. The inputs and
@@ -98,7 +102,7 @@ static unsigned bus_read(unsigned a, int n)
 {
     a &= MEM_SIZE - 1;
     if (a - IO_SOUND_ECHO < 2) {
-        unsigned w = echo();
+        unsigned w = sound_echo();
         return n == 2 ? w : a & 1 ? w & 0xFF : w >> 8;
     }
     unsigned v = 0;
@@ -122,7 +126,6 @@ unsigned int m68k_read_memory_32(unsigned int a) { return bus_read(a, 4); }
 void m68k_write_memory_8(unsigned int a, unsigned int v) { bus_write(a, v, 1); }
 void m68k_write_memory_16(unsigned int a, unsigned int v) { bus_write(a, v, 2); }
 void m68k_write_memory_32(unsigned int a, unsigned int v) { bus_write(a, v, 4); }
-
 
 /* Musashi's set_reg(SR) leaves A7 alone; this swaps stacks as the 68000 does. */
 static void set_sr(unsigned sr)
@@ -243,6 +246,8 @@ static void line240(void)
         Frontier = Frame;
     if (Frontend)
         Frontend();
+    if (Frame >= Last)
+        longjmp(Reached, 1);
 }
 
 static void step(void);
@@ -307,12 +312,13 @@ void at_block(uint32_t block)
     interrupts();
 }
 
-void call_original(uint32_t addr)
+void call_original(uint32_t addr, uint32_t ret)
 {
-    unsigned pc = reg(M68K_REG_PC);
-    push(SENTINEL, 4);
+    unsigned pc = reg(M68K_REG_PC), sp = reg(M68K_REG_A7);
+    push(ret, 4);
     set_reg(M68K_REG_PC, addr);
-    run_to_sentinel();
+    while (reg(M68K_REG_PC) != ret || reg(M68K_REG_A7) != sp)
+        step();
     set_reg(M68K_REG_PC, pc);
 }
 
@@ -341,6 +347,8 @@ void hybrid_init(const uint8_t *program, size_t size, uint16_t dsw)
     Frame = Misses = Frontier = 0;
     Pending = Raised = 0;
     Late = Ran = Jumped = false;
+    for (int i = 0; i < (int)(sizeof Translated / sizeof *Translated); i++)
+        Trap[Translated[i].addr / 2] = (int8_t)(i + 1);
     timing_init();
     m68k_pulse_reset();
     Clock = timing_step(); /* the reset exception's cycles: no instruction runs */
@@ -348,6 +356,8 @@ void hybrid_init(const uint8_t *program, size_t size, uint16_t dsw)
 
 void hybrid_run(long last)
 {
-    while (Frame < last)
-        step();
+    Last = last;
+    if (!setjmp(Reached))
+        for (;;)
+            step();
 }

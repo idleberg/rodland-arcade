@@ -70,8 +70,16 @@ void at_block(uint32_t block)
         longjmp(Out, 1);
 }
 
-void call_original(uint32_t addr)
+uint16_t sound_echo(void) { return rd16(0x080008); }
+
+/* A test may put a bare rts where a routine still on the original starts. */
+void call_original(uint32_t addr, uint32_t ret)
 {
+    (void)ret;
+    if (rd16(addr) == 0x4E75) {
+        Clock += 16;
+        return;
+    }
     fprintf(stderr, "diff: the port calls the original at $%06X\n", addr);
     exit(1);
 }
@@ -188,8 +196,8 @@ static bool test_leaves(void)
     bool ok = true;
     setup();
     ok &= run("clear_sprites", 0x016ED2, clear_sprites, 0, false);
-    static const uint32_t Fill[][2] = {{0x090000, 0x090100}, {0x090000, 0x090002},
-                                       {0x090000, 0x090000}};
+    static const uint32_t Fill[][2] = {
+        {0x090000, 0x090100}, {0x090000, 0x090002}, {0x090000, 0x090000}};
     for (int i = 0; i < 3; i++) {
         setup();
         In[0] = 0x1234ABCD, In[8] = Fill[i][0], In[9] = Fill[i][1];
@@ -359,9 +367,366 @@ static bool test_waits(void)
     return ok;
 }
 
+static void port_draw_map16(void) { draw_map16(0x04A9BA, In[1], (uint16_t)In[2]); }
+static void port_draw_map32(void) { draw_map32(0x0491BA, SCROLL3_RAM, (uint16_t)In[2]); }
+static void port_match_input_code(void) { match_input_code(In[8]); }
+
+/* The original's arguments: longs where orig_call's return address leaves A7,
+   the top of the stack. Both copies of memory get them. */
+static void args(uint32_t a, uint32_t b, uint32_t c)
+{
+    uint32_t sp = rd32(0) - 12;
+    wr32(0, sp);
+    wr32(sp, a);
+    wr32(sp + 4, b);
+    wr32(sp + 8, c);
+}
+
+/* What attract draws with: the maps, the players and the palette cycle. */
+static bool test_attract_leaves(void)
+{
+    bool ok = true;
+    static const uint32_t Dst[] = {SCROLL1_RAM, SCROLL1_RAM + 0x3FF0}; /* wraps at 16 KB */
+    static const uint16_t Base[] = {0, 0xC00};
+    for (int d = 0; d < 2; d++)
+        for (int b = 0; b < 2; b++) {
+            setup();
+            In[1] = Dst[d], In[2] = Base[b];
+            args(0x04A9BA, In[1], In[2]);
+            ok &= run("draw_map16", 0x016B80, port_draw_map16, 0, false);
+            setup();
+            In[2] = Base[b];
+            args(0x0491BA, SCROLL3_RAM, In[2]);
+            ok &= run("draw_map32", 0x016C98, port_draw_map32, 0, false);
+        }
+    setup();
+    ok &= run("player1_clear", 0x00E49E, player1_clear, 0, false);
+    setup();
+    ok &= run("player2_clear", 0x00E5AA, player2_clear, 0, false);
+    static const uint16_t Flag[] = {0, 1, 0xFFFF}, Wait[] = {0, 1, 8};
+    for (int f = 0; f < 3; f++)
+        for (int w = 0; w < 3; w++)
+            for (uint16_t set = 0; set < 7; set++) {
+                setup();
+                wr16(0x0F0D7A, 1);
+                wr16(0x0F3016, 0);
+                wr16(0x0F519C, Flag[f]);
+                wr16(0x0F519E, Wait[w]);
+                wr16(0x0F51A0, set);
+                ok &= run("palette_cycle_step", 0x0173A2, palette_cycle_step, 0, false);
+            }
+    return ok;
+}
+
+/* The sound CPU echoes at the poll EchoAt, or never. Where the first poll
+   finds it, the test has it in place. */
+static int EchoAt;
+static bool board_echo(bool port, uint32_t at)
+{
+    if (at == 0x003B78 || at == 0x003BDA || at == 0x003C2C || at == 0x003C7E)
+        if (++Visits[port] == EchoAt)
+            memcpy(side(port) + 0x080008, side(port) + 0x084308, 2);
+    return false;
+}
+
+static bool sound_case(uint16_t request, int playing, int expires, int echo, bool demo, bool game)
+{
+    static const uint16_t Code[4] = {0, 0x01, 0x18, 0xFF}; /* nothing, or a code */
+    setup();
+    mem[IO_DSW] = demo ? 0xBF : 0xFF;
+    wr16(GAME_ACTIVE, game ? 0xFFFF : 0);
+    wr16(SOUND_REQUEST, request);
+    wr16(0x0F3020, playing & 1 ? request & 0xFFF : 0x12);
+    for (uint32_t c = 0; c < 3; c++) {
+        /* the last is the request itself */
+        uint16_t group = (uint16_t)(0x200 + 0x100 * c);
+        bool same = playing == 3 && (request & 0xFF00) == group;
+        wr16(0x0F3024 + 4 * c, same ? request : group | Code[playing]);
+        wr16(0x0F3026 + 4 * c, expires == (int)c ? 1 : 9);
+    }
+    wr16(0x080008, echo == 1 ? request & 0xFFF : 0xFFFF);
+    EchoAt = echo;
+    Board = board_echo;
+    char name[80];
+    snprintf(name, sizeof name, "sound_update, $%03X, playing %d, expires %d, echo %d", request,
+             playing, expires, echo);
+    return run(name, 0x0039EC, sound_update, 0, false);
+}
+
+/* sound_update for each group, at and beside each code it singles out, over
+   nothing, lower, higher and the same code, with each channel's hold running
+   out or none, and the echo at once, after three polls and never. */
+static bool test_sound(void)
+{
+    bool ok = true;
+    static const uint16_t Request[] = {0x000, 0x007, 0x00F, 0x011, 0x012, 0x200, 0x210,
+                                       0x216, 0x21B, 0x21C, 0x21F, 0x225, 0x226, 0x300,
+                                       0x310, 0x329, 0x400, 0x410, 0x41F, 0x600};
+    static const int Echo[] = {1, 3, 0};
+    for (int r = 0; r < 20; r++)
+        for (int playing = 0; playing < 4; playing++)
+            for (int expires = -1; expires < (Request[r] & 0xF00 ? 3 : 0); expires++)
+                for (int e = 0; e < 3; e++)
+                    ok &= sound_case(Request[r], playing, expires, Echo[e], true, false);
+    /* demo sounds off: only the coin's, unless a game is on */
+    static const uint16_t Off[] = {0x012, 0x210, 0x41F};
+    for (int r = 0; r < 3; r++)
+        for (int game = 0; game < 2; game++)
+            ok &= sound_case(Off[r], 0, -1, 1, false, game);
+    return ok;
+}
+
+/* The two screens that take start in D7, and return their end there. */
+static bool Done;
+static void port_story_step(void) { Done = story_step(In[7] != 0); }
+static void port_hiscore_screen_step(void) { Done = hiscore_screen_step(In[7] != 0); }
+
+static bool ends_alike(const char *name)
+{
+    if (((reg(M68K_REG_D7) & 0xFFFF) != 0) == Done)
+        return true;
+    fprintf(stderr, "diff: %s: original D7 $%08X, port %d\n", name, reg(M68K_REG_D7), Done);
+    return false;
+}
+
+/* The version flags as main leaves them: attract.c has only that way. */
+static void setup_attract(void)
+{
+    setup();
+    wr16(0x0F0D7A, 1);
+    wr32(0x0F3012, 0);
+    wr16(0x0F3016, 0);
+    wr16(EPISODE, 1);
+    wr32(IO_P1, 0xFFFFFFFF);
+}
+
+static bool story_case(const char *name, uint32_t start)
+{
+    In[7] = start;
+    /* D0, D1, D6, D7, A0-A2 */
+    return run(name, 0x0217DC, port_story_step, 0xC3 | 7 << 8, false) && ends_alike(name);
+}
+
+/* A page of the story, with nothing going on. */
+static void setup_story(uint16_t page)
+{
+    setup_attract();
+    static const uint32_t Zero[] = {0x0F638C, 0x0F638E, 0x0F6390, 0x0F6394};
+    for (int i = 0; i < 4; i++)
+        wr16(Zero[i], 0);
+    wr16(0x0F6386, 0x20); /* ticks */
+    wr16(0x0F6388, page);
+    wr16(0x0F638A, 1); /* drawn */
+}
+
+static bool test_story(void)
+{
+    bool ok = true;
+    setup_attract();
+    ok &= story_case("story_step, start", 0xFFFF);
+    for (uint16_t page = 0; page < 4; page++) {
+        setup_story(page);
+        wr16(0x0F638A, 0);
+        ok &= story_case("story_step, new page", 0);
+        for (uint16_t hold = 1; hold < 3; hold++) {
+            setup_story(page);
+            wr16(0x0F6390, hold);
+            ok &= story_case("story_step, hold", 0);
+        }
+        /* every character, up to the 0 that sets the hold */
+        for (uint16_t ticks = 7;; ticks += 8) {
+            setup_story(page);
+            wr16(0x0F6386, ticks);
+            ok &= story_case("story_step, typing", 0);
+            if (rd16(0x0F6390) || !ok)
+                break;
+        }
+    }
+    /* button 1, for each player, up to the tick that skips the page */
+    for (uint16_t down = 0; down < 4; down++)
+        for (int p = 0; p < 2; p++)
+            for (uint16_t wait = 0; wait < 2; wait++) {
+                setup_story(down);
+                wr16(IO_P1 + 2u * p, 0xFFEF);
+                wr16(0x0F638E, down);
+                wr16(0x0F6394, wait);
+                ok &= story_case("story_step, button", 0);
+            }
+    /* the animation, which only later scenes start: each step of it, in each
+       of their two rates */
+    for (uint16_t ticks = 0; ticks < 16; ticks++)
+        for (int k = 0; k < 6; k++) {
+            setup_story(1);
+            wr16(0x0F6386, ticks);
+            wr16(0x0F638C, 1);
+            wr32(0x0F639A, k & 1 ? 0x00060001 : 0x000C0000);
+            wr16(0x0F638A, k / 2 == 1);
+            wr16(0x0F6390, k / 2 == 2 ? 5 : 0);
+            ok &= story_case("story_step, animation", 0);
+        }
+    return ok;
+}
+
+/* A code's inputs, right and wrong, for each player, at each step; the tenth
+   on the title brings up the bookkeeping, a bare rts here. */
+static bool test_title_code(void)
+{
+    bool ok = true;
+    for (uint16_t step = 0; step < 10; step++)
+        for (int k = 0; k < 9; k++) {
+            for (int title = 0; title < 2; title++) {
+                setup_attract();
+                uint32_t code = 0x002B6A;
+                uint16_t right = rd16(code + 2u * step);
+                uint16_t in[3] = {0, right, 0x80};
+                wr16(0x0F3018, step);
+                wr16(0x0F0002, in[k % 3]);
+                wr16(0x0F0008, in[k / 3]);
+                wr16(0x001608, 0x4E75);
+                In[8] = code;
+                ok &= title ? run("title_code", 0x002990, title_code, 1 | 1 << 8, false)
+                            : run("match_input_code", 0x002B00, port_match_input_code, 0, false);
+            }
+        }
+    return ok;
+}
+
+static bool hiscore_case(const char *name, uint32_t start)
+{
+    In[7] = start;
+    return run(name, 0x01EE04, port_hiscore_screen_step, 1 << 7, false) && ends_alike(name);
+}
+
+/* The title's first tick, with each episode's number. */
+static bool test_title(void)
+{
+    bool ok = true;
+    for (uint16_t episode = 1; episode < 3; episode++) {
+        setup_attract();
+        wr16(EPISODE, episode);
+        wr16(0x0F2FE8, 0);
+        wr16(0x0F3018, 0);
+        wr32(0x0F0002, 0);
+        wr16(0x0F0008, 0);
+        ok &= run("attract_title", 0x002630, attract_title, 1 | 1 << 8, false);
+    }
+    return ok;
+}
+
+/* The high-score screen in both episodes: its start, with scores of every
+   length; the scroll, at its end and before; the hold, likewise; and each of
+   an actor's records, starting and running, with its animation due or not. */
+static bool test_hiscores(void)
+{
+    bool ok = true;
+    for (uint16_t episode = 1; episode < 3; episode++) {
+        setup_attract();
+        wr16(EPISODE, episode);
+        for (uint32_t i = 0; i < 25; i++) {
+            uint32_t rec = HISCORE_TABLE + 22 * i;
+            wr32(rec, i % 9 < 8 ? 0x90807060u >> 4 * (i % 9) : 0);
+            wr16(rec + 20, (uint16_t)(i & 1 ? i : i << 4));
+        }
+        ok &= hiscore_case("hiscore_screen_step, start", 0xFFFF);
+        static const uint16_t State[][3] = {/* state, scroll 3's y, hold */
+                                            {0, 0x300, 0},    {0, 0x101, 0}, {0, 0x100, 0},
+                                            {1, 0x100, 9},    {2, 0x100, 5}, {2, 0x100, 0x22A},
+                                            {2, 0x100, 0x22B}};
+        for (int s = 0; s < 7; s++)
+            for (uint16_t rec = 0; rec < 5; rec++)
+                for (uint16_t k = 0; k < 4; k++) {
+                    setup_attract();
+                    wr16(EPISODE, episode);
+                    wr16(0x0F60AE, State[s][0]);
+                    wr16(0x0F002C, State[s][1]);
+                    wr16(0x0F60AC, State[s][2]);
+                    for (uint32_t a = 0x0F60B0; a < 0x0F60CC; a += 14) {
+                        wr16(a, k ? 5 : 0);                     /* ticks left */
+                        wr16(a + 4, rec);                       /* next record */
+                        wr16(a + 6, k);                         /* ticks on this tile */
+                        wr16(a + 8, 2);                         /* of these */
+                        wr16(a + 12, k == 3 ? 0 : rec % 3 + 1); /* animation */
+                    }
+                    ok &= hiscore_case("hiscore_screen_step", 0);
+                }
+    }
+    return ok;
+}
+
+/* Frames as they're waited for, and the stop as attract_loop comes round:
+   at the port's charge there, and in the original past the same cycles. */
+static bool board_tick(bool port, uint32_t at)
+{
+    if (at == 0x00072E)
+        side(port)[VBLANK_FLAG] = 0xFF;
+    return at == (port ? 0x0023ECu : 0x00071Eu) && ++Visits[port] == 2;
+}
+
+/* One tick of attract_loop, with the demo and the game bare rts's: the end of
+   each state and the round of demos, then each way to start a game. */
+static bool test_attract_loop(void)
+{
+    bool ok = true;
+    for (uint16_t state = 0; state < 4; state++)
+        for (uint16_t demo = 0; demo < 3; demo++)
+            for (uint16_t last = 0; last < 2; last++) {
+                setup_attract();
+                wr16(IO_DSW, 0xBFFF);
+                wr16(CREDITS, 0);
+                wr32(SOUND_REQUEST - 2, 0);
+                wr16(0x080008, 0);
+                wr16(0x0F2FE6, state);
+                wr16(0x0F2FE8, last ? 1 : 200);
+                wr16(0x0F2FEA, demo);
+                wr16(0x002C58, 0x4E75);
+                /* the story's last tick, and the high scores' */
+                wr32(0x0F638C, 0);
+                wr16(0x0F6388, 3);
+                wr16(0x0F6390, last ? 1 : 9);
+                wr16(0x0F6394, 0);
+                wr16(0x0F60AE, 2);
+                wr16(0x0F60AC, last ? 0x22B : 5);
+                for (uint32_t a = 0x0F60B0; a < 0x0F60CC; a += 2)
+                    wr16(a, 1);
+                wr16(0x0F3018, 0);
+                wr16(0x0F0002, 0);
+                wr16(0x0F0008, 0);
+                Board = board_tick;
+                char name[64];
+                snprintf(name, sizeof name, "attract_loop, state %d, demo %d, last %d", state, demo,
+                         last);
+                ok &= run(name, 0x0023EC, attract_loop, ALL_REGS, false);
+            }
+    /* DSW and SYSTEM_HELD: free play with each start, then a credit */
+    for (int k = 0; k < 6; k++) {
+        setup_attract();
+        wr16(IO_DSW, (uint16_t)((k < 4 ? 0xB8FF : 0xBFFF) & (k & 1 ? 0xFFEF : 0xFFFF)));
+        wr16(SYSTEM_HELD, k < 2 ? 1 : k < 4 ? 2 : 0);
+        wr16(CREDITS, k < 4 ? 0x99 : 1);
+        wr16(SOUND_REQUEST, 0);
+        wr16(0x080008, 0);
+        wr16(0x003D06, 0x4E75);
+        Board = board_tick;
+        ok &= run("attract_loop, start", 0x0023EC, attract_loop, ALL_REGS, false);
+    }
+    return ok;
+}
+
+/* board_frame, then the stop after main's first frame: at the port's charge
+   there, and in the original past the same cycles. */
+static bool board_boot(bool port, uint32_t at)
+{
+    board_frame(port, at);
+    if (at != (port ? 0x0023F2u : 0x0039ECu))
+        return false;
+    if (!port)
+        m68k_set_reg(M68K_REG_A7, reg(M68K_REG_A7) + 4); /* the call it's just made */
+    return true;
+}
+
 /* The registers as the power-on test leaves them for main. */
-static const uint32_t AtMain[15] = {0, 0x180, 0x1800000, 0, 0x40, 0, 0x40, 3,
-                                    0x0F8000, 0x09BFFF, 0x0FFFFF, 0, 0, 0, 0};
+static const uint32_t AtMain[15] = {0,        0x180,    0x1800000, 0, 0x40, 0, 0x40, 3,
+                                    0x0F8000, 0x09BFFF, 0x0FFFFF,  0, 0,    0, 0};
 
 /* main with every SW2 setting, which covers the difficulty with SW2 1-2's
    carry, flip screen and the default episode, and with the service switch,
@@ -374,18 +739,17 @@ static bool test_boot(void)
         memcpy(In, AtMain, sizeof In);
         mem[IO_DSW] = dsw & 0x100 ? 0x3F : 0xBF;
         mem[IO_DSW + 1] = (uint8_t)dsw;
-        Board = board_frame;
-        Stop = dsw & 0x100 ? 0x002322 : 0x0023F2;
+        Board = board_boot;
+        Stop = dsw & 0x100 ? 0x002322 : 0;
         char name[32];
         snprintf(name, sizeof name, "main, DSW $%02X%02X", mem[IO_DSW], mem[IO_DSW + 1]);
-        ok &= run(name, 0x0022FA, game_main, 0, false);
+        ok &= run(name, 0x0022FA, game_main, 1 << 8 | 1 << 9 | 1 << 13, false);
     }
     setup();
     memset(In, 0, sizeof In); /* Musashi's at reset */
     wr16(IO_DSW, 0xBFFF);
-    Board = board_frame;
-    Stop = 0x0023F2;
-    ok &= run("boot", 0x000400, reset, 0, false);
+    Board = board_boot;
+    ok &= run("boot", 0x000400, reset, ALL_REGS, false);
     return ok;
 }
 
@@ -404,6 +768,13 @@ int main(void)
     ok &= test_leaves();
     ok &= test_inputs();
     ok &= test_waits();
+    ok &= test_attract_leaves();
+    ok &= test_sound();
+    ok &= test_story();
+    ok &= test_title_code();
+    ok &= test_title();
+    ok &= test_hiscores();
+    ok &= test_attract_loop();
     ok &= test_boot();
     return ok ? 0 : 1;
 }

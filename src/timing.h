@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 /* 68000 cycles as MAME 0.289 counts them (ADR 0008), from one table:
-   Musashi's, corrected for the four instructions where it differs. The
+   Musashi's, corrected for the instructions where it differs. The
    hybrid times untranslated code with it, and the block-charge generator
    counts translated code's charges with it. Never shipped. Reads code
    through the host's m68k_read_memory_16/32. */

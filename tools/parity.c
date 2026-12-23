@@ -4,7 +4,8 @@
    from the reference's trace.txt, and the frames where it had to override
    the model are reported as model misses (ADR 0008). Stops at the first
    difference outside the parity mask, which is 512 bytes below each stack
-   pointer, and the user stack between the port's and the original's. It
+   pointer, the user stack between the port's and the original's, and
+   VBLANK_FLAG where MAME dumped in the middle of wait_vblank's clr. It
    prints the C frontier. --untrapped runs every routine on Musashi. Run from
    the repo root, for re/symbols.txt. Never shipped.
 
@@ -150,24 +151,30 @@ static int symbol(uint32_t a)
 
 static bool settled(const frame *fr) { return fr->pc >= WAIT_SPIN && fr->pc <= WAIT_END; }
 
-/* Sync for the line 240 that ends frame n. Inside a translated routine, IRQ 2
-   comes at the charge of the block holding the original's PC. */
+/* The block holding pc, or 0 if it's in no routine re/symbols.txt names. Each
+   routine is swept once, when it's first asked for. */
+static uint32_t block_of(uint32_t pc)
+{
+    static bool leader[0x60000 / 2], swept[MAX_SYMBOLS];
+    int s = symbol(pc);
+    if (s < 0 || !Sym[s].code || s + 1 >= Syms || Sym[s + 1].addr > 0x60000)
+        return 0;
+    if (!swept[s])
+        timing_leaders(Sym[s].addr, Sym[s + 1].addr, leader + Sym[s].addr / 2);
+    swept[s] = true;
+    for (pc &= ~1u; !leader[pc / 2]; pc -= 2)
+        ;
+    return pc;
+}
+
+/* Sync for the line 240 that ends frame n. In C, IRQ 2 comes at the charge of
+   the block holding the original's PC, and on Musashi at the PC itself. */
 static void sync_for(long n)
 {
     const frame *fr = &Frames[n];
     Sync.kind = !fr->pc ? SYNC_NONE : settled(fr) ? SYNC_SETTLED : SYNC_OVERRUN;
-    Sync.pc = fr->pc, Sync.usp = fr->usp, Sync.block = 0;
-    int s = symbol(fr->pc);
-    if (Sync.kind == SYNC_OVERRUN && Traps && s >= 0 && Sym[s].code &&
-        hybrid_translation(Sym[s].addr) && s + 1 < Syms) {
-        static bool leader[0x10000];
-        uint32_t start = Sym[s].addr, end = Sym[s + 1].addr;
-        if (end - start > sizeof leader * 2)
-            die("routine too long: ", Sym[s].name);
-        timing_leaders(start, end, leader);
-        for (Sync.block = fr->pc & ~1u; !leader[(Sync.block - start) / 2]; Sync.block -= 2)
-            ;
-    }
+    Sync.pc = fr->pc, Sync.usp = fr->usp;
+    Sync.block = Sync.kind == SYNC_OVERRUN && Traps ? block_of(fr->pc) : 0;
 }
 
 /* True if mem matches dump n, in Dump, outside the dead stacks; else names
@@ -180,11 +187,14 @@ static bool compare(long n)
     uint32_t top = usp;
     if (Frames[n].usp && Frames[n].usp < usp)
         usp = Frames[n].usp; /* the original's, in wait_vblank */
+    /* wait_vblank entered across line 240: MAME dumped before its clr of the flag
+       had finished, and took IRQ 2 after it */
+    bool clearing = Frames[n].pc == WAIT_SPIN;
     const uint8_t *d = Dump;
     for (size_t r = 0; r < sizeof Ranges / sizeof *Ranges; r++)
         for (uint32_t a = Ranges[r][0]; a < Ranges[r][1]; a++, d++) {
-            if (mem[a] == *d || (a < top && a >= usp - STACK_DEAD) ||
-                (a < isp && a >= isp - STACK_DEAD))
+            if (mem[a] == *d || (clearing && (a & ~1u) == VBLANK_FLAG && *d == 0xFF) ||
+                (a < top && a >= usp - STACK_DEAD) || (a < isp && a >= isp - STACK_DEAD))
                 continue;
             int s = symbol(a);
             printf("parity: frame %ld: $%06X (%s+$%X) differs: reference $%02X, port $%02X\n", n, a,
@@ -198,8 +208,6 @@ static bool compare(long n)
 static void frontend(void)
 {
     long n = Frame;
-    if (n > Last)
-        return; /* C runs on past a short run, to boot's hand-off early in frame 73 */
     frame *fr = &Frames[n];
     /* every frame's, in order: the stream is packed */
     if (!(Dump = ref_next(Ram)))

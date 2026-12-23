@@ -23,7 +23,7 @@ void charge(uint32_t block, unsigned cycles)
    short of end. dbra counts 16 bits, so equal ends fill 65,536. */
 void fill_words(uint32_t start, uint32_t end, uint16_t value)
 {
-    charge(0x00085A, 60);
+    charge(0x00085A, 62);
     uint32_t n = ((((end - start) >> 1) - 1) & 0xFFFF) + 1;
     for (; n--; start += 2) {
         charge(0x000866, 18);
@@ -139,10 +139,6 @@ void clear_sprites(void)
     charge(0x016EF4, 4 + 60);
 }
 
-/* Palette uploads waiting for the next vblank: four banks of 256 colours,
-   each a flag word and a source pointer, 6 bytes apart. */
-#define PALETTE_BANKS 0x0F496Cu
-
 /* $16F0A: queues the four palette banks. The last one depends on the episode
    and on $F3012. */
 void palette_load_banks(void)
@@ -193,14 +189,14 @@ void palette_upload(void)
     charge(0x017054, 16);
 }
 
-/* The other palette jobs in vblank are translated only while they're off,
-   which is all boot reaches: on, each runs on the original from its entry.
+/* These palette jobs in vblank are translated only while they're off: on, each
+   runs on the original from its entry, called by vblank at ret - 6.
    Each saves registers, tests its flag, and restores them. */
-static void palette_job_off(uint32_t entry, uint32_t flag, unsigned test, uint32_t exit,
-                            unsigned restore)
+static void palette_job_off(uint32_t entry, uint32_t ret, uint32_t flag, unsigned test,
+                            uint32_t exit, unsigned restore)
 {
     if (rd16(flag)) {
-        call_original(entry);
+        call_original(entry, ret);
         return;
     }
     charge(entry, test);
@@ -208,14 +204,108 @@ static void palette_job_off(uint32_t entry, uint32_t flag, unsigned test, uint32
 }
 
 /* $17056 */
-void palette_fade_step(void) { palette_job_off(0x017056, 0x0F4984, 106, 0x017112, 100); }
+void palette_fade_step(void) { palette_job_off(0x017056, 0x00396E, 0x0F4984, 106, 0x017112, 100); }
 
 /* $17200 */
-void palette_fade_out_step(void) { palette_job_off(0x017200, 0x0F498E, 90, 0x017264, 84); }
+void palette_fade_out_step(void)
+{
+    palette_job_off(0x017200, 0x003974, 0x0F498E, 90, 0x017264, 84);
+}
 
 /* $172B6. On, it clobbers the interrupted code's A2 (docs/research/frame-scheduling.md);
    the original still does that, on the registers as they stand. */
-void palette_blink_step(void) { palette_job_off(0x0172B6, 0x0F4996, 58, 0x01737C, 52); }
+void palette_blink_step(void) { palette_job_off(0x0172B6, 0x003980, 0x0F4996, 58, 0x01737C, 52); }
 
-/* $173A2 */
-void palette_cycle_step(void) { palette_job_off(0x0173A2, 0x0F519C, 58, 0x01743E, 52); }
+/* $173A2: the title's 8 cycling colours, the next of 7 sets every 8 frames.
+   The flag is 1 to start and -1 once it's running. */
+void palette_cycle_step(void)
+{
+    static const uint32_t Flag = 0x0F519C, Wait = 0x0F519E, Set = 0x0F51A0;
+    charge(0x0173A2, 58);
+    if (rd16(Flag)) {
+        charge(0x0173B0, 2 + 10);
+        if (!(rd16(Flag) & 0x8000)) {
+            charge(0x0173B2, -2 + 60);
+            wr16(Flag, 0xFFFF);
+            wr16(Wait, 0);
+            wr16(Set, 0);
+        }
+        charge(0x0173C6, 26);
+        if ((int16_t)rd16(Wait) <= 0) {
+            charge(0x0173CE, -2 + 90);
+            wr16(Wait, 8);
+            charge(0x0173F2, -2 + 26); /* $F0D7A and $F3016: attract.c */
+            charge(0x01740C, 50);
+            uint32_t src = 0x017444 + 16u * rd16(Set);
+            for (uint32_t i = 0; i < 16; i += 2) {
+                charge(0x01741C, 22);
+                wr16(PALETTE_RAM + 0x480 + i, rd16(src + i));
+            }
+            charge(0x017422, 4 + 50);
+            wr16(Set, (uint16_t)(rd16(Set) + 1));
+            if ((int16_t)rd16(Set) >= 7) {
+                charge(0x017432, -2 + 20);
+                wr16(Set, 0);
+            }
+        }
+        charge(0x017438, 20);
+        wr16(Wait, (uint16_t)(rd16(Wait) - 1));
+    }
+    charge(0x01743E, 52);
+}
+
+/* $16B80: a map of 16 by 16 tiles, down each column in turn, into the
+   layer at dst, its rows $20 apart. After each column dst wraps to the 16 KB
+   from its high word, so only layer 1 works. base is added to each
+   tile's number but 0, and its colour kept. The original takes the three on
+   the stack. */
+void draw_map16(uint32_t map, uint32_t dst, uint16_t base)
+{
+    charge(0x016B80, 136);
+    for (unsigned c = 0; c < 16; c++) {
+        charge(0x016B98, 24);
+        for (uint32_t r = 0; r < 16; r++, map += 2) {
+            charge(0x016BA0, 30);
+            uint16_t w = rd16(map), tile = w & 0xFFF;
+            if (tile) {
+                charge(0x016BAA, -2 + 12);
+                tile = (tile + base) & 0xFFF;
+            }
+            charge(0x016BB0, 46);
+            wr16(dst + 0x20 * r, (w & 0xF000) | tile);
+        }
+        charge(0x016BC2, 4 + 62);
+        dst = (dst & 0xFFFF0000) | ((dst + 2) & 0x3FFF);
+    }
+    charge(0x016BD8, 4 + 96);
+}
+
+/* $16C98: a map of 32 by 32 tiles into the layer at dst, its rows $40 apart.
+   The map has the left half's column and the right half's interleaved. base
+   is added to each word but 0. Arguments as for $16B80. */
+void draw_map32(uint32_t map, uint32_t dst, uint16_t base)
+{
+    charge(0x016C98, 164);
+    for (uint32_t c = 0; c < 16; c++) {
+        charge(0x016CB8, 32);
+        for (uint32_t r = 0; r < 32; r++, map += 4) {
+            uint32_t a = dst + 2 * c + 0x40 * r;
+            charge(0x016CC0, 18);
+            uint16_t left = rd16(map), right = rd16(map + 2);
+            if (left) {
+                charge(0x016CC4, -2 + 4);
+                left = (uint16_t)(left + base);
+            }
+            charge(0x016CC6, 26);
+            wr16(a, left);
+            if (right) {
+                charge(0x016CCC, -2 + 4);
+                right = (uint16_t)(right + base);
+            }
+            charge(0x016CCE, 50);
+            wr16(a + 0x20, right);
+        }
+        charge(0x016CE0, 4 + 70);
+    }
+    charge(0x016CF4, 4 + 104);
+}

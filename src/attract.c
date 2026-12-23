@@ -1,0 +1,805 @@
+/* Attract: the loop, and its states but the demo, which is still on the
+   original. Charges as in game.c.
+
+   main sets $F0D7A to 1 and $F3012, $F3014 and $F3016 to 0, and nothing else
+   writes them. Where the original tests them, only the way it goes is here:
+   the other is another version's. */
+#include "game.h"
+#include "mem.h"
+
+#define ATTRACT_STATE 0x0F2FE6u
+#define ATTRACT_TICKS 0x0F2FE8u /* the state's ticks left; 0 on its first tick */
+#define ATTRACT_DEMO 0x0F2FEAu  /* which of three demos is next */
+#define INPUT_CODE_STEP 0x0F3018u
+#define P1_PRESSED 0x0F0002u
+#define P2_PRESSED 0x0F0008u
+#define P1_SPRITE 0x0F4120u
+#define PLAYERS_ON 0x0F424Au /* bit 0 player 1, bit 1 player 2 */
+#define PALETTE_CYCLE 0x0F519Cu
+
+/* The three layers at 0, 0 with their usual flags. */
+static void scroll_home(void)
+{
+    static const struct {
+        uint32_t x, y, flags;
+        uint16_t value;
+    } Layer[3] = {{0x0F0018, 0x0F001C, 0x0F0012, 3},
+                  {0x0F0020, 0x0F0024, 0x0F0014, 3},
+                  {0x0F0028, 0x0F002C, 0x0F0016, 0x13}};
+    for (int i = 0; i < 3; i++) {
+        wr16(Layer[i].x, 0);
+        wr16(Layer[i].y, 0);
+        wr16(Layer[i].flags, Layer[i].value);
+    }
+}
+
+/* Queues 256 colours from src for palette bank n at the next vblank. */
+static void queue_palette(uint32_t n, uint32_t src)
+{
+    wr32(PALETTE_BANKS + 6 * n + 2, src);
+    wr16(PALETTE_BANKS + 6 * n, 1);
+}
+
+/* cols columns of rows words from src, down each column in turn, into tile
+   RAM at dst, whose rows are pitch bytes apart. The inner loop's block is blk,
+   and the outer's is next. */
+static void columns(uint32_t blk, unsigned blk_c, uint32_t next, unsigned next_c, uint32_t dst,
+                    unsigned cols, unsigned rows, unsigned pitch, uint32_t src)
+{
+    for (unsigned c = 0; c < cols; c++) {
+        for (unsigned r = 0; r < rows; r++, src += 2) {
+            charge(blk, blk_c);
+            wr16(dst + 2 * c + pitch * r, rd16(src));
+        }
+        charge(next, 4 + next_c);
+    }
+}
+
+/* Spaces over cols columns of 32 rows from dst in layer 3, the row pairs'
+   loop at blk and the columns' at next. */
+static void blank_text(uint32_t blk, uint32_t next, uint32_t dst, unsigned cols)
+{
+    for (unsigned c = 0; c < cols; c++) {
+        for (unsigned r = 0; r < 32; r += 2) {
+            charge(blk, 46);
+            wr16(dst + 2 * c + 0x40 * r, 0x20);
+            wr16(dst + 2 * c + 0x40 * r + 0x40, 0x20);
+        }
+        charge(next, 4 + 30);
+    }
+}
+
+/* $E49E, $E5AA: a player's state to 0, their sprite off, and out of
+   PLAYERS_ON. */
+static void player_clear(uint32_t entry, uint32_t sprite, uint32_t state, uint16_t keep)
+{
+    charge(entry, 228);
+    for (uint32_t i = 0; i < 16; i += 2)
+        wr16(sprite + i, rd16(0x0105CA + i));
+    for (uint32_t i = 0; i < 0x80; i += 2) {
+        charge(entry + 0x46, 22);
+        wr16(state + i, 0);
+    }
+    charge(entry + 0x4C, 4 + 76);
+    wr16(PLAYERS_ON, rd16(PLAYERS_ON) & keep);
+}
+
+void player1_clear(void) { player_clear(0x00E49E, 0x0F8440, 0x0F4124, 0xFFFE); }
+void player2_clear(void) { player_clear(0x00E5AA, 0x0F8450, 0x0F41A4, 0xFFFD); }
+
+/* The story (scene 0 of the text scenes from $217DC, the only one attract
+   shows): pages of text, typed a character at a time over a picture. */
+#define STORY_SCENE 0x0F6382u /* the scene's offset in the tables */
+#define STORY_PAGES 0x0F6384u
+#define STORY_TICKS 0x0F6386u /* on this page */
+#define STORY_PAGE 0x0F6388u
+#define STORY_DRAWN 0x0F638Au  /* this page's picture is up */
+#define STORY_MOUTH 0x0F638Cu  /* the picture is animated */
+#define STORY_BUTTON 0x0F638Eu /* ticks button 1 has been down */
+#define STORY_HOLD 0x0F6390u   /* ticks left before the next page */
+#define STORY_ON 0x0F6392u
+#define STORY_WAIT 0x0F6394u      /* ticks left before button 1 counts */
+#define STORY_TYPE_MASK 0x0F6396u /* a character every mask + 1 ticks... */
+#define STORY_TYPE_SHIFT 0x0F6398u
+#define STORY_ANIM_MASK 0x0F639Au
+#define STORY_ANIM_SHIFT 0x0F639Cu
+
+/* The scene's and page's entry in the table of tables at table. */
+static uint32_t story_entry(uint32_t table)
+{
+    return rd32(rd32(table + rd16(STORY_SCENE)) + 4u * rd16(STORY_PAGE));
+}
+
+/* $2204A, the end of $2201C: queues the page's palette and draws its picture on
+   layer 2. The original also allows for no picture and for one ending at $25B56,
+   which no page of the story has.
+   extra: falling through to its first block. */
+static void story_picture(unsigned extra)
+{
+    charge(0x02204A, extra + 118);
+    queue_palette(1, 0x023AD2);
+    wr16(STORY_DRAWN, 1);
+    charge(0x022076, -2 + 12);
+    charge(0x02207C, 76);
+    uint32_t src = story_entry(0x022432);
+    charge(0x022092, 2 + 32);
+    columns(0x0220A2, 30, 0x0220AC, 26, 0x094046, 6, 12, 0x20, src);
+    charge(0x0220B8, 4 + 24);
+    charge(0x0220C0, -2 + 16);
+}
+
+/* The animated picture's step through the table at $21E42: one frame of it,
+   the page's own picture, or neither. */
+static void story_animate(uint32_t blk, unsigned blk_c)
+{
+    unsigned shift = rd16(STORY_ANIM_SHIFT) & 63;
+    charge(blk, blk_c + 2 * shift);
+    switch ((uint16_t)((rd16(STORY_TICKS) & rd16(STORY_ANIM_MASK)) << shift)) {
+    case 0: /* $22104 */
+        charge(0x022104, 40);
+        columns(0x022118, 30, 0x022122, 26, 0x094046, 6, 12, 0x20, 0x025BE6);
+        charge(0x02212E, 4 + 36);
+        wr16(STORY_MOUTH, 0);
+        break;
+    case 8:
+        story_picture(0);
+        break;
+    default:
+        charge(0x021E40, 16);
+    }
+}
+
+/* $21FB4: the text off, and the next page. True after the last. */
+static bool story_next_page(void)
+{
+    charge(0x021FB4, 28);
+    blank_text(0x021FC2, 0x021FD4, 0x098008, 27);
+    charge(0x021FE2, 4 + 122);
+    wr16(STORY_DRAWN, 0);
+    wr16(STORY_TICKS, 0);
+    wr16(STORY_WAIT, 60);
+    uint16_t page = (uint16_t)(rd16(STORY_PAGE) + 1);
+    wr16(STORY_PAGE, page);
+    bool done = page >= rd16(STORY_PAGES);
+    if (done) {
+        charge(0x02200A, -2 + 48);
+        wr16(STORY_PAGE, 0);
+        wr16(STORY_ON, 0);
+    }
+    charge(0x02201A, 16);
+    return done;
+}
+
+/* $217DC: starts the story, or runs one tick of it. True once it's over. The
+   original takes start and returns the end in D7. */
+bool story_step(bool start)
+{
+    charge(0x0217DC, 64);
+    charge(0x021832, 102);
+    wr16(STORY_SCENE, 0);
+    wr16(STORY_PAGES, 4);
+    wr16(STORY_TYPE_MASK, 7);
+    wr16(STORY_TYPE_SHIFT, 2);
+    charge(0x021BAC, 26);
+    charge(0x021BB6, 2 + 30);
+    charge(0x021BC0, -2 + 26);
+    charge(0x021BCA, 2 + 14);
+    if (start) {
+        charge(0x021BD0, 2 + 198);
+        wr16(STORY_ON, 1);
+        wr16(STORY_TICKS, 0);
+        wr16(STORY_PAGE, 0);
+        wr16(STORY_DRAWN, 0); /* twice: STORY_MOUTH may have been meant */
+        wr16(0x0F0020, 0);
+        wr16(0x0F0024, 0);
+        wr16(STORY_BUTTON, 0);
+        wr16(STORY_HOLD, 0);
+        wr16(STORY_WAIT, 60);
+        charge(0x021C34, 28);
+        for (uint32_t a = SCROLL2_RAM; a < SCROLL2_RAM + 0x200; a += 16) {
+            charge(0x021C42, 64);
+            for (uint32_t i = 0; i < 16; i += 4)
+                wr32(a + i, 0);
+        }
+    }
+    charge(0x021C4E, (start ? -2 : 0) + 34);
+
+    charge(0x021E52, 26);
+    bool down = false;
+    if (rd16(STORY_WAIT)) {
+        charge(0x021E5A, -2 + 30);
+        wr16(STORY_WAIT, (uint16_t)(rd16(STORY_WAIT) - 1));
+    } else {
+        charge(0x021E64, 70);
+        down = (~rd16(IO_P1) | ~rd16(IO_P2)) & 0x10;
+    }
+    if (down) {
+        charge(0x021E80, -2 + 50);
+        wr16(STORY_BUTTON, (uint16_t)(rd16(STORY_BUTTON) + 1));
+        if (rd16(STORY_BUTTON) >= 4) {
+            charge(0x021E90, -2 + 50);
+            wr16(STORY_HOLD, 0);
+            wr16(STORY_BUTTON, 0);
+            return story_next_page();
+        }
+    } else {
+        charge(0x021EA0, 20);
+        wr16(STORY_BUTTON, 0);
+    }
+
+    charge(0x021EA6, 26);
+    uint16_t hold = rd16(STORY_HOLD);
+    if (hold) {
+        charge(0x021EAE, -2 + 30);
+        wr16(STORY_HOLD, --hold);
+        if (!hold)
+            return story_next_page();
+        charge(0x021EB8, 2 + 26);
+        if (rd16(STORY_MOUTH)) {
+            wr16(STORY_TICKS, (uint16_t)(rd16(STORY_TICKS) + 1));
+            story_animate(0x021EC2, 2 + 120);
+            charge(0x021EE8, 16);
+        } else
+            charge(0x02201A, 16);
+        return false;
+    }
+
+    charge(0x021EEA, 46);
+    uint16_t ticks = (uint16_t)(rd16(STORY_TICKS) + 1);
+    wr16(STORY_TICKS, ticks);
+    if (!rd16(STORY_DRAWN)) {
+        charge(0x021EF8, -2 + 26);
+        if (!rd16(STORY_MOUTH)) {
+            charge(0x02201C, 28);
+            blank_text(0x02202A, 0x02203C, 0x098014, 18);
+            story_picture(4);
+            return false;
+        }
+        story_animate(0x021F02, 2 + 100);
+    }
+    charge(0x021F22, 46);
+    if (ticks & rd16(STORY_TYPE_MASK)) {
+        charge(0x02201A, 16);
+        return false;
+    }
+    /* the page's characters, and their places in tile RAM, up to a 0 */
+    unsigned shift = rd16(STORY_TYPE_SHIFT) & 63;
+    charge(0x021F34, 2 + 204 + 2 * shift);
+    uint32_t i = (uint32_t)(int16_t)((ticks >> shift) - 2);
+    uint16_t c = rd16(story_entry(0x02246E) + i);
+    if (c) {
+        charge(0x021F74, -2 + 64);
+        wr16(SCROLL3_RAM + (uint32_t)(int16_t)rd16(story_entry(0x0224AA) + i), c | 0x3000);
+    } else {
+        charge(0x021F88, 146);
+        wr16(STORY_HOLD, rd16(story_entry(0x0224E6)));
+    }
+    return false;
+}
+
+/* $2576, state 0: the story over its frame. */
+void attract_story(void)
+{
+    charge(0x002576, 26);
+    if (!rd16(ATTRACT_TICKS)) {
+        charge(0x002580, 2 + 274);
+        wr16(SOUND_REQUEST, 0);
+        scroll_home();
+        queue_palette(0, 0x01DEE6);
+        charge(0x0025EA, -2 + 80);
+        draw_map16(0x04A9BA, SCROLL1_RAM, 0xC00);
+        charge(0x002602, 16);
+        charge(0x002608, 28);
+        story_step(true);
+    }
+    charge(0x002612, 44);
+    wr16(ATTRACT_TICKS, 300);
+    bool done = story_step(false);
+    charge(0x002622, 14);
+    if (done) {
+        charge(0x002626, -2 + 20);
+        wr16(ATTRACT_TICKS, 1);
+    }
+    charge(0x00262E, 16);
+}
+
+/* $2B00: steps INPUT_CODE_STEP on for each player whose newly pressed inputs
+   are the code's next word, and back to 0 when they're anything else. */
+void match_input_code(uint32_t code)
+{
+    static const uint32_t Blk[2][4] = {{0x002B00, 0x002B0E, 0x002B24, 0x002B2E},
+                                       {0x002B34, 0x002B3E, 0x002B54, 0x002B5E}};
+    for (int p = 0; p < 2; p++) {
+        charge(Blk[p][0], p ? 26 : 58);
+        uint16_t pressed = rd16(p ? P2_PRESSED : P1_PRESSED);
+        if (!pressed)
+            continue;
+        charge(Blk[p][1], 2 + 60);
+        uint16_t step = rd16(INPUT_CODE_STEP);
+        if (rd16(code + (uint32_t)(int16_t)(2 * step)) == pressed) {
+            charge(Blk[p][3], 20);
+            wr16(INPUT_CODE_STEP, (uint16_t)(step + 1));
+        } else {
+            charge(Blk[p][2], 2 + 30);
+            wr16(INPUT_CODE_STEP, 0);
+        }
+    }
+    charge(0x002B64, 52);
+}
+
+/* $2990: ten inputs on the title screen bring up the bookkeeping. */
+void title_code(void)
+{
+    charge(0x002990, 30);
+    match_input_code(0x002B6A);
+    charge(0x00299A, 34);
+    if (rd16(INPUT_CODE_STEP) >= 10) {
+        charge(0x0029A8, 2 + 44);
+        bookkeeping_call(8);
+        charge(0x0029B6, 80);
+        wr16(VREG_ACTIVE_LAYERS, 0xF);
+        wr16(INPUT_CODE_STEP, 0);
+        wr16(ATTRACT_TICKS, 1);
+    }
+    charge(0x0029D0, 16);
+}
+
+/* $2630, state 1: the title, with the episode's number. */
+void attract_title(void)
+{
+    charge(0x002630, 26);
+    if (!rd16(ATTRACT_TICKS)) {
+        charge(0x00263A, 2 + 318);
+        wr16(SOUND_REQUEST, 0x1A);
+        scroll_home();
+        queue_palette(0, 0x01DEE6);
+        wr16(PALETTE_CYCLE, 1);
+        bool one = rd16(EPISODE) == 1;
+        charge(one ? 0x0026B6 : 0x0026DE, (one ? -2 : 0) + 26);
+        charge(one ? 0x0026BE : 0x0026E6, -2 + 80);
+        draw_map16(one ? 0x04A1BA : 0x04A3BA, SCROLL1_RAM, 0xC00);
+        charge(one ? 0x0026D6 : 0x0026FE, 16);
+        if (one)
+            charge(0x0026DC, 10);
+        charge(0x002704, 70);
+        charge(0x002722, 26);
+        charge(0x00272A, -2 + 30);
+        charge(0x002738, 20);
+        draw_map32(0x0491BA, SCROLL3_RAM, 0);
+        charge(0x00273E, 46);
+        uint32_t blk = one ? 0x00274E : 0x0027AE;
+        charge(blk, (one ? -2 : 0) + 102);
+        charge(blk + 0x1A, -2 + 50);
+        charge(blk + 0x2E, -2 + 24);
+        charge(blk + 0x3A, 8);
+        /* columns, with a block at the top of each */
+        uint32_t src = one ? 0x002910 : 0x002950;
+        for (uint32_t c = 0; c < 2; c++, src += 32) {
+            charge(blk + 0x3E, 12);
+            columns(blk + 0x44, 38, blk + 0x50, 26, 0x09821A + 2 * c, 1, 16, 0x40, src);
+        }
+        charge(blk + 0x5A, 4 + (one ? 62 : 52));
+        charge(0x00280C, 26);
+        charge(0x002842, 30);
+        charge(0x00284C, -2 + 26);
+        charge(0x002854, -2 + 60);
+        for (uint32_t c = 0; c < 3; c++) {
+            charge(0x002862, 12);
+            for (uint32_t r = 0; r < 12; r++) {
+                charge(0x002868, 38);
+                wr16(0x098284 + 2 * c + 0x40 * r, 0);
+            }
+            charge(0x002874, 4 + 26);
+        }
+        charge(0x00287E, 4 + 44);
+        charge(0x002882, 20);
+        wr16(ATTRACT_TICKS, 300);
+    }
+    charge(0x00288A, 18);
+    title_code();
+    charge(0x00288E, 16);
+}
+
+/* The high-score screen: the table scrolls up, then holds, while two groups
+   of three sprites act out a script. */
+#define HISCORE_HOLD 0x0F60ACu
+#define HISCORE_STATE 0x0F60AEu   /* 0 scrolling, 1 there, 2 holding */
+#define HISCORE_ACTORS 0x0F60B0u  /* 2 of 14 bytes */
+#define HISCORE_SPRITES 0x0F60CCu /* 2 groups of 3, 8 bytes each */
+
+/* $1F4A0: characters down the screen from dst, to a 0. The original also
+   places $9E apart, which only the other version's text has. */
+static uint32_t hiscore_text(uint32_t src, uint32_t dst)
+{
+    for (;;) {
+        charge(0x01F4A0, 18);
+        uint16_t c = rd16(src);
+        src += 2;
+        if (!c)
+            break;
+        charge(0x01F4A6, 2 + 26);
+        charge(0x01F4B2, 2 + 30);
+        wr16(dst, c);
+        dst += 0x40;
+    }
+    charge(0x01F4C0, 16);
+    return src;
+}
+
+/* n BCD digits from the top of v, leading zeros but the last as spaces, down
+   the screen from dst. Blocks from blk, the bits' shift bit_c each. */
+static uint32_t hiscore_digits(uint32_t blk, unsigned bit_c, uint32_t v, unsigned n, uint32_t dst)
+{
+    bool shown = false;
+    while (n--) {
+        charge(blk, 8);
+        for (int i = 0; i < 4; i++)
+            charge(blk + 0x04, bit_c);
+        unsigned d = v >> 28, extra = 0;
+        v <<= 4;
+        charge(blk + 0x0C, 4 + 14);
+        if (n) {
+            charge(blk + 0x12, 2 + 14);
+            shown |= d != 0;
+            extra = 2;
+        }
+        if (shown || !n) {
+            charge(blk + 0x18, extra + 26);
+            wr16(dst, (uint16_t)(d | 0x30));
+        } else {
+            charge(blk + 0x24, 8);
+            wr16(dst, 0x20);
+        }
+        charge(blk + 0x28, 38);
+        dst += 0x40;
+    }
+    return dst;
+}
+
+/* $1EE44: draws the table on layer 3, below the screen, and resets the script. */
+void hiscore_screen_init(void)
+{
+    charge(0x01EE44, 72);
+    wr16(0x0F0018, 0);
+    wr16(0x0F001C, 0);
+    for (uint32_t i = 0; i < 0x200; i += 4) {
+        charge(0x01EE64, 34);
+        wr32(0x094200 + i, 0);
+        wr32(0x094400 + i, 0);
+    }
+    charge(0x01EE6C, 4 + 24);
+    for (uint32_t r = 0; r < 17; r++) {
+        charge(0x01EE78, 4);
+        for (uint32_t c = 0; c < 4; c++) {
+            charge(0x01EE7A, 18);
+            wr16(0x094200 + 0x20 * r + 2 * c, 1);
+        }
+        charge(0x01EE80, 4 + 22);
+    }
+    charge(0x01EE88, 4 + 88);
+    wr16(0x0F0020, 0x200);
+    wr16(0x0F0024, 0);
+    for (uint32_t i = 0; i < 0x800; i += 4) {
+        charge(0x01EEB0, 46);
+        wr32(0x099000 + i, 0);
+        wr32(0x09A000 + i, 0);
+        wr32(0x09B000 + i, 0);
+    }
+    charge(0x01EEBA, 4 + 54);
+    charge(0x01EED2, 2 + 12);
+    /* the heading, then each place's rank, at the tile addresses in $1F4C2 */
+    uint32_t place = 0x01F4C2, text = 0x01F698;
+    do {
+        charge(0x01EED8, 30);
+        text = hiscore_text(text, rd32(place));
+        place += 4;
+        charge(0x01EEDE, 22);
+    } while (rd16(place) != 0xFFFF);
+    charge(0x01EEE4, -2 + 28);
+    place = 0x01F4C6;
+    for (uint32_t rec = HISCORE_TABLE; rec < HISCORE_TABLE + 25 * 22; rec += 22, place += 4) {
+        charge(0x01EEF2, 44);
+        uint32_t a = hiscore_digits(0x01EEFE, 28, rd32(rec), 8, rd32(place) + 0x1C0);
+        charge(0x01EF34, 4 + 42);
+        charge(0x01EF46, 2 + 12);
+        charge(0x01EF4C, 44);
+        wr16(a, 0x1E0);
+        wr16(a + 0x40, 0x1E1);
+        a += 0xC0;
+        for (uint32_t i = 0; i < 16; i += 2, a += 0x40) {
+            charge(0x01EF5C, 46);
+            wr16(a, rd16(rec + 4 + i));
+        }
+        charge(0x01EF6C, 4 + 28);
+        hiscore_digits(0x01EF76, 26, (uint32_t)mem[rec + 21] << 24, 2, a + 0x80);
+        charge(0x01EFAC, 4 + 22);
+    }
+    charge(0x01EFB4, 4 + 60);
+    wr16(0x0F0028, 0);
+    wr16(0x0F002C, 0x300);
+    clear_sprites();
+    charge(0x01EFCA, 238);
+    for (uint32_t i = 0; i < 28; i += 2)
+        wr16(HISCORE_ACTORS + i, i == 14 ? 0x40 : 0);
+    uint32_t src = 0x01F026;
+    if (rd16(EPISODE) != 1) {
+        charge(0x01F00A, 2 + 12);
+        src = 0x01F056;
+    }
+    for (uint32_t i = 0; i < 48; i += 8) {
+        charge(0x01F010, 58);
+        for (uint32_t w = 0; w < 8; w += 2)
+            wr16(HISCORE_SPRITES + i + w, rd16(src + i + w));
+    }
+    charge(0x01F01C, 4 + 40);
+    wr16(HISCORE_STATE, 0);
+}
+
+/* $1F0D4: each actor's script: records of ticks, speed in x, animation, its
+   rate, and the sprites to start with, if any. */
+void hiscore_actors_step(void)
+{
+    charge(0x01F0D4, 82);
+    uint32_t scripts = 0x01F1BC, anims = 0x01F2FC;
+    if (rd16(EPISODE) != 1) {
+        charge(0x01F0FA, 2 + 24);
+        scripts = 0x01F1E4, anims = 0x01F3A4;
+    }
+    for (uint32_t n = 0; n < 2; n++, scripts += 20, anims += 12) {
+        uint32_t a = HISCORE_ACTORS + 14 * n, s = HISCORE_SPRITES + 24 * n;
+        charge(0x01F106, 18);
+        if (!rd16(a)) {
+            charge(0x01F10C, 2 + 122);
+            uint32_t rec = rd32(scripts + (uint32_t)(int16_t)(rd16(a + 4) << 2));
+            wr16(a, rd16(rec));
+            wr16(a + 2, rd16(rec + 2));
+            wr16(a + 12, rd16(rec + 4));
+            wr16(a + 8, rd16(rec + 6));
+            uint32_t src = rd32(rec + 8);
+            if (src) {
+                charge(0x01F12A, 2 + 12);
+                for (uint32_t i = 0; i < 24; i += 8) {
+                    charge(0x01F130, 86);
+                    for (uint32_t w = 0; w < 8; w += 2)
+                        wr16(s + i + w, rd16(src + i + w));
+                }
+            }
+            charge(0x01F146, (src ? 4 : 0) + 26);
+            wr16(a + 4, (uint16_t)(rd16(a + 4) + 1));
+        } else {
+            charge(0x01F14E, 82);
+            for (uint32_t i = 2; i < 24; i += 8)
+                wr16(s + i, (uint16_t)(rd16(s + i) + rd16(a + 2)));
+            uint16_t anim = rd16(a + 12);
+            if (anim) {
+                charge(0x01F166, 2 + 66);
+                uint32_t tiles = rd32(anims + (uint32_t)(int16_t)((anim - 1) << 2));
+                if ((int16_t)rd16(a + 6) >= (int16_t)rd16(a + 8)) {
+                    charge(0x01F17A, 2 + 138);
+                    uint16_t step = (rd16(a + 10) + 1) & 3;
+                    wr16(a + 10, step);
+                    for (uint32_t i = 0; i < 3; i++)
+                        wr16(s + 6 + 8 * i, rd16(tiles + 8 * i + 2u * step));
+                    wr16(a + 6, 0);
+                }
+            }
+            charge(0x01F1A0, 28);
+            wr16(a, (uint16_t)(rd16(a) - 1));
+            wr16(a + 6, (uint16_t)(rd16(a + 6) + 1));
+        }
+        charge(0x01F1A6, 58);
+    }
+    charge(0x01F1BA, 4 + 16);
+}
+
+/* $1F44C: the actors' sprites into the sprite table. */
+void hiscore_actors_draw(void)
+{
+    static const uint32_t Dst[6] = {0x0F8448, 0x0F83A8, 0x0F83B8, 0x0F8458, 0x0F83C8, 0x0F83D8};
+    charge(0x01F44C, 88);
+    for (uint32_t i = 0; i < 6; i++) {
+        if (i == 3)
+            charge(0x01F478, 4 + 76);
+        else if (i)
+            charge(i < 3 ? 0x01F468 : 0x01F48E, 70);
+        for (uint32_t w = 0; w < 8; w += 2)
+            wr16(Dst[i] + w, rd16(HISCORE_SPRITES + 8 * i + w));
+    }
+    charge(0x01F49E, 4 + 16);
+}
+
+/* $1F086 and on, through the table at $1EE38 by HISCORE_STATE. True when the screen has been held
+   long enough. */
+static bool hiscore_scroll(void)
+{
+    bool done = false;
+    switch (rd16(HISCORE_STATE)) {
+    case 0:
+        charge(0x01F086, 30);
+        if (rd16(0x0F002C) > 0x100) {
+            charge(0x01F09E, 20);
+            wr16(0x0F002C, (uint16_t)(rd16(0x0F002C) - 1));
+        } else {
+            charge(0x01F092, 2 + 30);
+            wr16(HISCORE_STATE, 1);
+        }
+        charge(0x01F0A4, 20);
+        break;
+    case 1:
+        charge(0x01F0A8, 60);
+        wr16(HISCORE_STATE, 2);
+        wr16(HISCORE_HOLD, 0);
+        break;
+    default:
+        charge(0x01F0BA, 58);
+        wr16(HISCORE_HOLD, (uint16_t)(rd16(HISCORE_HOLD) + 1));
+        done = rd16(HISCORE_HOLD) >= 0x22C;
+        if (done)
+            charge(0x01F0D0, 2 + 4);
+        charge(0x01F0D2, 16);
+    }
+    return done;
+}
+
+/* $1EE04: starts the high-score screen, or runs one tick of it. True once
+   it's over. The original takes start and returns the end in D7. */
+bool hiscore_screen_step(bool start)
+{
+    bool done = false;
+    charge(0x01EE04, 134);
+    if (start) {
+        charge(0x01EE0E, 2 + 18);
+        hiscore_screen_init();
+        charge(0x01EE12, 10);
+    } else {
+        charge(0x01EE16, 72);
+        done = hiscore_scroll();
+        charge(0x01EE2A, 18);
+        hiscore_actors_step();
+    }
+    charge(0x01EE2E, 18);
+    hiscore_actors_draw();
+    charge(0x01EE32, 140);
+    return done;
+}
+
+/* $2B8A, state 3: the high scores. */
+void attract_hiscores(void)
+{
+    charge(0x002B8A, 26);
+    if (!rd16(ATTRACT_TICKS)) {
+        charge(0x002B94, 2 + 274);
+        wr16(SOUND_REQUEST, 0);
+        scroll_home();
+        queue_palette(0, 0x01DEE6);
+        charge(0x002BFE, -2 + 70);
+        charge(0x002C1C, 20);
+        charge(0x002C22, 20);
+        draw_map16(0x04A7BA, SCROLL1_RAM, 0xC00);
+        charge(0x002C28, 16);
+        charge(0x002C2E, 28);
+        hiscore_screen_step(true);
+    }
+    charge(0x002C38, 48);
+    wr16(ATTRACT_TICKS, 300);
+    bool done = hiscore_screen_step(false);
+    charge(0x002C4A, 14);
+    if (done) {
+        charge(0x002C4E, -2 + 20);
+        wr16(ATTRACT_TICKS, 1);
+    }
+    charge(0x002C56, 16);
+}
+
+/* From attract_loop, with credits or a start button in free play: the game,
+   on the original, and the default episode again after it. extra: falling
+   through to its first block. */
+static void attract_start(unsigned extra)
+{
+    charge(0x002426, extra + 80);
+    wr16(PALETTE_CYCLE, 0);
+    wr16(GAME_ACTIVE, 0xFFFF);
+    wr16(SOUND_REQUEST, 0);
+    sound_update();
+    charge(0x002442, 344);
+    wr16(SOUND_REQUEST, 0x600);
+    scroll_home();
+    wr32(0x0F2FEE, 0);
+    wr32(0x0F2FFE, 0);
+    wr32(0x0F3006, 0);
+    wr16(ATTRACT_STATE, 0);
+    wr16(ATTRACT_TICKS, 0);
+    call_original(0x003D06, 0x0024B6);
+    charge(0x0024B6, 56);
+    wr16(EPISODE, 1);
+    if (!(rd16(IO_DSW) & 0x10)) {
+        charge(0x0024CA, -2 + 20);
+        wr16(EPISODE, 2);
+    }
+    charge(0x0024D2, 48);
+    wr16(EPISODE_SELECT, rd16(EPISODE));
+    palette_load_banks();
+}
+
+/* From attract_loop, when a state's ticks have run out: a clear screen, and
+   the next state. The demo changes each time round. */
+static void attract_next_state(void)
+{
+    charge(0x002502, -2 + 40);
+    wr16(PALETTE_CYCLE, 0);
+    clear_sprites();
+    charge(0x00250E, 20);
+    clear_scroll1();
+    charge(0x002514, 20);
+    clear_scroll2();
+    charge(0x00251A, 20);
+    clear_scroll3();
+    charge(0x002520, 20);
+    player1_clear();
+    charge(0x002526, 20);
+    player2_clear();
+    charge(0x00252C, 78);
+    wr32(P1_SPRITE, 0x0F9000);
+    wr16(ATTRACT_STATE, (uint16_t)(rd16(ATTRACT_STATE) + 1));
+    if ((int16_t)rd16(ATTRACT_STATE) < 4)
+        return;
+    charge(0x002546, -2 + 70);
+    wr16(ATTRACT_STATE, 0);
+    wr16(ATTRACT_DEMO, (uint16_t)(rd16(ATTRACT_DEMO) + 1));
+    if ((int16_t)rd16(ATTRACT_DEMO) >= 3) {
+        charge(0x00255C, -2 + 20);
+        wr16(ATTRACT_DEMO, 0);
+    }
+    charge(0x002562, 10);
+}
+
+/* $23EC, which main runs into: never returns. */
+void attract_loop(void)
+{
+    for (;; charge(0x0024E2, 10)) {
+        charge(0x0023EC, 20);
+        wait_vblank();
+        charge(0x0023F2, 20);
+        sound_update();
+        charge(0x0023F8, 34);
+        if (rd16(IO_DSW) & 0x700) {
+            charge(0x00241C, 26);
+            if (rd16(CREDITS)) {
+                attract_start(2);
+                continue;
+            }
+        } else {
+            charge(0x002404, -2 + 30);
+            bool start = mem[SYSTEM_HELD + 1] & 1;
+            if (!start) {
+                charge(0x00240E, -2 + 30);
+                start = mem[SYSTEM_HELD + 1] & 2;
+            }
+            if (start) {
+                attract_start(0);
+                continue;
+            }
+            charge(0x002418, -2 + 10);
+        }
+        charge(0x0024E6, 80);
+        wr16(GAME_ACTIVE, 0);
+        switch (rd16(ATTRACT_STATE)) {
+        case 0:
+            attract_story();
+            break;
+        case 1:
+            attract_title();
+            break;
+        case 2: /* the demo */
+            call_original(0x002C58, 0x0024FA);
+            break;
+        default:
+            attract_hiscores();
+        }
+        charge(0x0024FA, 30);
+        uint16_t ticks = (uint16_t)(rd16(ATTRACT_TICKS) - 1);
+        wr16(ATTRACT_TICKS, ticks);
+        if (!ticks)
+            attract_next_state();
+    }
+}

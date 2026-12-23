@@ -1,11 +1,9 @@
-/* Boot: reset, the power-on test, and main up to attract_loop's first wait.
+/* Boot: reset, the power-on test, and main up to attract_loop.
    Charges as in game.c. */
 #include "game.h"
 #include "mem.h"
 
-#define EPISODE_SELECT 0x0F3048u
 #define DIFFICULTY 0x0F3010u
-#define HISCORE_TABLE 0x0F60FCu
 
 /* $400, the reset vector's: the power-on test, which runs with interrupts
    masked as reset leaves them, so its move to SR changes nothing. */
@@ -161,17 +159,14 @@ void enter_user_mode(void)
     game_main();
 }
 
-/* The original's D0-D7 and A0-A6 where main hands over: the power-on test's
-   leftovers, enter_user_mode's A0 or main's A0, A1 and A5. */
-static const uint32_t AtService[15] = {0, 0x180, 0x1800000, 0, 0x40, 0, 0x40, 3,
-                                       0x0F8000, 0x09BFFF, 0x0FFFFF, 0, 0, 0, 0};
-static const uint32_t AtAttract[15] = {0, 0x180, 0x1800000, 0, 0x40, 0, 0x40, 3,
-                                       0x084000, 0x084400, 0x0FFFFF, 0, 0, WORK_RAM, 0};
+/* The original's D0-D7 and A0-A6 where main hands over to test mode: the
+   power-on test's leftovers and enter_user_mode's A0. */
+static const uint32_t AtService[15] = {0,        0x180,    0x1800000, 0, 0x40, 0, 0x40, 3,
+                                       0x0F8000, 0x09BFFF, 0x0FFFFF,  0, 0,    0, 0};
 
-/* $22FA, main: the boot settings, the video and the tables, then
-   attract_loop's first wait for the frame, after which the original goes on
-   in attract_loop. With the service switch on, the original goes on from
-   its test instead, into test mode. */
+/* $22FA, main: the boot settings, the video and the tables, then it runs into
+   attract_loop. With the service switch on, the original goes on from its test
+   instead, into test mode. */
 void game_main(void)
 {
     charge(0x0022FA, 100);
@@ -220,9 +215,7 @@ void game_main(void)
     hiscore_init();
     charge(0x0023E6, 20);
     sound_reset();
-    charge(0x0023EC, 20);
-    wait_vblank();
-    jump_original(0x0023F2, AtAttract);
+    attract_loop();
 }
 
 /* $1EDC0: the high-score table's 25 entries, each the same 22-byte record.

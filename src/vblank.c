@@ -4,9 +4,6 @@
 #include "game.h"
 #include "mem.h"
 
-#define SYSTEM_HELD 0x0F000Cu
-#define CREDITS 0x0F0D62u
-#define SOUND_REQUEST 0x0F0D64u
 #define SERVICE_PENDING 0x0F0D68u
 #define COIN_A_PENDING 0x0F0D6Cu
 #define COIN_B_PENDING 0x0F0D70u
@@ -239,8 +236,8 @@ void credits_update(void)
     credits = coin_credit(0x00381E, COIN_A_PENDING, rd16(COIN_A_COINS), rd16(COIN_A_CREDITS),
                           rd16(CREDITS));
     charge(0x003832, 58);
-    credits = coin_credit(0x003848, COIN_B_PENDING, rd16(COIN_B_COINS), rd16(COIN_B_CREDITS),
-                          credits);
+    credits =
+        coin_credit(0x003848, COIN_B_PENDING, rd16(COIN_B_COINS), rd16(COIN_B_CREDITS), credits);
     charge(0x00385C, 16);
     wr16(CREDITS, credits);
     charge(0x003862, 60);
@@ -269,7 +266,7 @@ void bookkeeping_call(unsigned service)
         bookkeeping_tick();
         break;
     default:
-        call_original(rd32(0x00132A + 4 * service));
+        call_original(rd32(0x00132A + 4 * service), 0x001324);
     }
     charge(0x001324, 156);
 }
