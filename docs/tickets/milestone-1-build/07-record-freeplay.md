@@ -1,6 +1,6 @@
 # 07: Record freeplay
 
-Status: ready-for-human
+Status: done
 
 **What to build:** The `freeplay` master run, which covers two needs: free play (ticket 09) and player 2's code (`player2_init`, `extra_bonus_p2`), which no other run reaches.
 
@@ -12,6 +12,10 @@ Status: ready-for-human
 
 **Blocked by:** 03 (Compressed reference), for the capture only.
 
-- [ ] `work/mame/inp/freeplay.inp` is recorded and backed up.
-- [ ] `mise run capture freeplay` passes its read tap, and `tests/fixtures/freeplay.log` is committed.
-- [ ] The run has a 2P start, player 2 continuing from the countdown, player 2 joining mid-game, and free play on from power-on.
+- [x] `work/mame/inp/freeplay.inp` is recorded and backed up.
+- [x] `mise run capture freeplay` passes its read tap, and `tests/fixtures/freeplay.log` is committed.
+- [x] The run has a 2P start, player 2 continuing from the countdown, player 2 joining mid-game, and free play on from power-on.
+
+## Comments
+
+**2026-12-23:** `work/mame/inp/freeplay.inp` is recorded (dsw `B8FF`, MAME 0.289, 15831 frames) and `mise run capture freeplay` passed with no `error.txt`: 15830 frames traced. The `.inp` and its `cfg/freeplay/` are backed up, checksums verified. The last box was checked in the captured RAM and input log: a 2P start at frame 539, with player 1 joining at 1513; player 2 continues from the countdown at 7005, and the next countdown runs out at 8708. A 1P start follows at 9596, with player 2 joining mid-game at 11042, a game over from 13959, and `attract_loop` from 14145 to the end. `CREDITS` is held at 99 from frame 66. One round is cleared with both players alive. No EXTRA bonus is completed, so `extra_bonus_p2` is still not reached by any run.
