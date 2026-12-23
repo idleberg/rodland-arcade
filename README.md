@@ -24,6 +24,8 @@ With [mise](https://mise.jdx.dev): `mise install`, then `mise run test` to build
 
 The first gamepad is player 1 too and the second player 2: D-pad or left stick, South, East and Start. F3 resets, and F11 or Alt+Enter toggles fullscreen.
 
+Esc or the Guide button opens the menu, as does leaving the window, and the game waits while it's open. The arrows or D-pad move, Z or South picks, and Esc or East goes back. Controls changes the keys and buttons above; the D-pad and left stick always move. The settings are in `config.txt`, in `~/Library/Application Support/rodland-arcade/`, `%APPDATA%\rodland-arcade\` or `~/.local/share/rodland-arcade/`. The menu rewrites the whole file, so comments added to it are lost.
+
 ## Reference runs
 
 These need MAME (`brew install mame`; set `MAME_BIN` if it's somewhere other than `mame` on the `PATH`). `mise run mame` plays the set. `mise run record <run>` plays it and records the inputs. `mise run capture <run> [last frame]` replays them headless, to the last frame or to the recording's end. With no recording, it runs with no input to the last frame, which it then needs. It writes the run's packed reference to `work/ref/<run>/` and its input log to `tests/fixtures/<run>.log`, which is committed. It refuses to run on a MAME version other than the one the committed log names. `tools/capture.lua` documents both. Add a `SHOT <frame>` line to the log for a screenshot at that frame in the next capture.

@@ -5,6 +5,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "config.h"
 #include "hybrid.h"
 #include "mem.h"
 #include "shell.h"
@@ -155,31 +156,267 @@ static void test_a_waiting_pad_takes_the_free_player(void)
     expect(0xFFFF, 0xFF, 0xFF);
 }
 
-/* Which way line 240 leaves the game: 0 if it returns to it. */
-static int leaves_by(SDL_Event e)
+/* A press for the menu, as an event: on the keyboard, or on a gamepad. */
+typedef struct {
+    SDL_Scancode key;
+    SDL_GamepadButton button;
+} press;
+static const press Open = {SDL_SCANCODE_ESCAPE, SDL_GAMEPAD_BUTTON_GUIDE},
+                   Back = {SDL_SCANCODE_ESCAPE, SDL_GAMEPAD_BUTTON_EAST},
+                   Pick = {SDL_SCANCODE_Z, SDL_GAMEPAD_BUTTON_SOUTH},
+                   Up = {SDL_SCANCODE_UP, SDL_GAMEPAD_BUTTON_DPAD_UP},
+                   Down = {SDL_SCANCODE_DOWN, SDL_GAMEPAD_BUTTON_DPAD_DOWN};
+
+static void push(bool pad, press p)
 {
-    assert(SDL_PushEvent(&e));
+    SDL_Event e = {.key = {.type = SDL_EVENT_KEY_DOWN, .scancode = p.key, .down = true}},
+              b = {.gbutton = {.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN,
+                               .button = (Uint8)p.button,
+                               .down = true}};
+    assert(SDL_PushEvent(pad ? &b : &e));
+}
+
+/* Opens the menu and picks the item that's so many rows down. */
+static void push_pick(bool pad, int row)
+{
+    push(pad, Open);
+    while (row--)
+        push(pad, Down);
+    push(pad, Pick);
+}
+
+/* Which way line 240 leaves the game: 0 if it returns to it. */
+static int leaves(void)
+{
+    int how = SHELL_QUIT;
     switch (setjmp(ShellExit)) {
     case 0:
         shell_line240();
         return 0;
     case SHELL_RESET:
-        return SHELL_RESET;
-    default:
-        return SHELL_QUIT;
+        how = SHELL_RESET;
     }
+    /* SDL_PollEvent left its end mark in the queue, and the next frame stops at it */
+    shell_line240();
+    return how;
+}
+
+static int leaves_by(SDL_Event e)
+{
+    assert(SDL_PushEvent(&e));
+    return leaves();
 }
 
 static void test_f3_resets_and_closing_quits(void)
 {
     SDL_Event f3 = {.key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_F3, .down = true}};
+    SDL_Event quit = {.type = SDL_EVENT_QUIT};
+    assert(leaves_by(f3) == SHELL_RESET);
+    push(false, Open); /* from the menu too */
     assert(leaves_by(f3) == SHELL_RESET);
     f3.key.repeat = true; /* held: one reset, not one a frame */
     assert(leaves_by(f3) == 0);
-    SDL_Event esc = {
-        .key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_ESCAPE, .down = true}};
-    assert(leaves_by(esc) == 0);
-    assert(leaves_by((SDL_Event){.type = SDL_EVENT_QUIT}) == SHELL_QUIT);
+    assert(leaves_by(quit) == SHELL_QUIT);
+    push(false, Open);
+    assert(leaves_by(quit) == SHELL_QUIT);
+}
+
+static Uint32 SDLCALL close_later(void *userdata, SDL_TimerID id, Uint32 ms)
+{
+    (void)userdata, (void)id, (void)ms;
+    push(false, Back);
+    return 0;
+}
+
+/* The game waits in its line-240 call for as long as the menu is open. */
+static void test_the_menu_pauses_the_game(void)
+{
+    const SDL_Event opens[] = {
+        {.key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_ESCAPE, .down = true}},
+        {.gbutton = {.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN,
+                     .button = SDL_GAMEPAD_BUTTON_GUIDE,
+                     .down = true}},
+        {.type = SDL_EVENT_WINDOW_FOCUS_LOST},
+    };
+    for (int i = 0; i < (int)SDL_arraysize(opens); i++) {
+        Uint64 t0 = SDL_GetTicks();
+        assert(SDL_AddTimer(200, close_later, NULL));
+        assert(leaves_by(opens[i]) == 0);
+        assert(SDL_GetTicks() - t0 >= 190);
+    }
+}
+
+/* Resume, Controls, Fullscreen, Reset, Quit. */
+static void test_the_menu_works_from_either_device(void)
+{
+    for (int pad = 0; pad < 2; pad++) {
+        push_pick(pad, 0);
+        assert(leaves() == 0);
+        push(pad, Open);
+        push(pad, Back);
+        assert(leaves() == 0);
+        push_pick(pad, 3);
+        assert(leaves() == SHELL_RESET);
+        push_pick(pad, 4);
+        assert(leaves() == SHELL_QUIT);
+        push(pad, Open); /* round the top to Quit */
+        push(pad, Up);
+        push(pad, Pick);
+        assert(leaves() == SHELL_QUIT);
+        push_pick(pad, 5); /* round the bottom to Resume */
+        assert(leaves() == 0);
+    }
+}
+
+/* The Z that picks Resume isn't also a press in the game. */
+static void test_a_button_held_from_the_menu_waits_for_its_release(void)
+{
+    push_pick(false, 0);
+    key(SDL_SCANCODE_Z, true);
+    key(SDL_SCANCODE_RIGHT, true);
+    expect(0xFFFF, 0xFE, 0xFF); /* directions carry on */
+    expect(0xFFFF, 0xFE, 0xFF);
+    key(SDL_SCANCODE_Z, false);
+    expect(0xFFFF, 0xFE, 0xFF);
+    key(SDL_SCANCODE_Z, true);
+    expect(0xFFFF, 0xEE, 0xFF);
+    key(SDL_SCANCODE_Z, false);
+    key(SDL_SCANCODE_RIGHT, false);
+    expect(0xFFFF, 0xFF, 0xFF);
+}
+
+static bool same(const config *a, const config *b)
+{
+    return (a->rom && b->rom ? strcmp(a->rom, b->rom) == 0 : a->rom == b->rom) &&
+           a->fullscreen == b->fullscreen && memcmp(a->key, b->key, sizeof a->key) == 0 &&
+           memcmp(a->button, b->button, sizeof a->button) == 0;
+}
+
+/* The Controls page's rows: up, down, left, right, button 1, button 2 and
+   start for player 1, the same for player 2, then Defaults and Back. */
+enum { ROW_UP, ROW_BUTTON1 = 4, ROW_BUTTON2, ROW_START, ROW_PLAYER2, ROW_DEFAULTS = 14 };
+
+/* Picks a row on the Controls page, presses what, and closes the menu. */
+static void set_control(bool pad, int row, press what)
+{
+    push_pick(pad, 1);
+    while (row--)
+        push(pad, Down);
+    push(pad, Pick);
+    push(pad, what);
+    push(pad, Back);
+    push(pad, Back);
+    assert(leaves() == 0);
+}
+
+static void defaults(bool pad)
+{
+    push_pick(pad, 1);
+    for (int i = 0; i < ROW_DEFAULTS; i++)
+        push(pad, Down);
+    push(pad, Pick);
+    push(pad, Back);
+    push(pad, Back);
+    assert(leaves() == 0);
+}
+
+static void expect_key(SDL_Scancode k, unsigned system, unsigned p1, unsigned p2)
+{
+    key(k, true);
+    expect(system, p1, p2);
+    key(k, false);
+    expect(0xFFFF, 0xFF, 0xFF);
+}
+
+static config saved(void)
+{
+    config c;
+    config_load("test_shell.txt", &c);
+    return c;
+}
+
+static void test_remapping_keys(void)
+{
+    set_control(false, ROW_BUTTON1, (press){.key = SDL_SCANCODE_K});
+    expect_key(SDL_SCANCODE_K, 0xFFFF, 0xEF, 0xFF);
+    expect_key(SDL_SCANCODE_Z, 0xFFFF, 0xFF, 0xFF);
+    assert(saved().key[0][BUTTON1] == SDL_SCANCODE_K);
+
+    set_control(false, ROW_BUTTON2, (press){.key = SDL_SCANCODE_K}); /* they swap */
+    expect_key(SDL_SCANCODE_K, 0xFFFF, 0xDF, 0xFF);
+    expect_key(SDL_SCANCODE_X, 0xFFFF, 0xEF, 0xFF);
+
+    set_control(false, ROW_PLAYER2 + ROW_UP, (press){.key = SDL_SCANCODE_K}); /* across players */
+    expect_key(SDL_SCANCODE_K, 0xFFFF, 0xFF, 0xF7);
+    assert(saved().key[0][BUTTON2] == SDL_SCANCODE_UNKNOWN);
+
+    set_control(false, ROW_UP, (press){.key = SDL_SCANCODE_ESCAPE}); /* leaves it */
+    expect_key(SDL_SCANCODE_UP, 0xFFFF, 0xF7, 0xFF);
+
+    defaults(false);
+    expect_key(SDL_SCANCODE_Z, 0xFFFF, 0xEF, 0xFF);
+    expect_key(SDL_SCANCODE_K, 0xFFFF, 0xFF, 0xFF);
+    config c = saved();
+    assert(same(&c, &ConfigDefaults));
+}
+
+static void expect_button(SDL_Joystick *pad, SDL_GamepadButton b, unsigned system, unsigned p1)
+{
+    button(pad, b, true);
+    expect(system, p1, 0xFF);
+    button(pad, b, false);
+    expect(0xFFFF, 0xFF, 0xFF);
+}
+
+static void test_remapping_buttons(void)
+{
+    SDL_Joystick *a = plug_in();
+    expect(0xFFFF, 0xFF, 0xFF);
+    set_control(true, ROW_BUTTON1, (press){.button = SDL_GAMEPAD_BUTTON_WEST});
+    expect_button(a, SDL_GAMEPAD_BUTTON_WEST, 0xFFFF, 0xEF);
+    expect_button(a, SDL_GAMEPAD_BUTTON_SOUTH, 0xFFFF, 0xFF);
+    assert(saved().button[0][BUTTON1] == SDL_GAMEPAD_BUTTON_WEST);
+    assert(saved().button[1][BUTTON1] == SDL_GAMEPAD_BUTTON_SOUTH);
+
+    set_control(true, ROW_UP, (press){.button = SDL_GAMEPAD_BUTTON_NORTH});
+    expect_button(a, SDL_GAMEPAD_BUTTON_NORTH, 0xFFFF, 0xF7);
+    expect_button(a, SDL_GAMEPAD_BUTTON_DPAD_UP, 0xFFFF, 0xF7); /* always moves */
+
+    set_control(true, ROW_START, (press){.button = SDL_GAMEPAD_BUTTON_GUIDE}); /* leaves it */
+    expect_button(a, SDL_GAMEPAD_BUTTON_START, 0xFFFE, 0xFF);
+
+    /* the D-pad can't be a button: it waits for the next press */
+    push_pick(true, 1);
+    for (int i = 0; i < ROW_BUTTON2; i++)
+        push(true, Down);
+    push(true, Pick);
+    push(true, Down);
+    push(true, (press){.button = SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER});
+    push(true, Back);
+    push(true, Back);
+    assert(leaves() == 0);
+    expect_button(a, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, 0xFFFF, 0xDF);
+    expect_button(a, SDL_GAMEPAD_BUTTON_DPAD_DOWN, 0xFFFF, 0xFB);
+    unplug(a);
+    defaults(true);
+    config c = saved();
+    assert(same(&c, &ConfigDefaults));
+}
+
+static void test_fullscreen_is_saved(void)
+{
+    for (int pad = 0; pad < 2; pad++) {
+        push_pick(pad, 2);
+        push(pad, Back);
+        assert(leaves() == 0);
+        shell_line240();                    /* the window says so an event later */
+        assert(saved().fullscreen == !pad); /* on, then off */
+    }
+    SDL_Event f11 = {
+        .key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_F11, .down = true}};
+    assert(leaves_by(f11) == 0);
+    shell_line240();
+    assert(saved().fullscreen);
 }
 
 /* 106,778 cycles at 6 MHz are 17.796 ms. Only the floor is checked: a busy
@@ -227,23 +464,87 @@ static void test_reset_boots_the_game_again(void)
     assert(!differ);
 }
 
-static void test_the_config_keeps_the_roms_path(void)
+static void test_the_config_round_trips(void)
 {
     static const char File[] = "test_config.txt";
+    config c, back;
     SDL_RemovePath(File);
-    assert(!config_rom(File));
-    static const char *const Dirs[] = {"/roms/Rod-Land (World) #1 = a", "C:\\Spiele\\Rod-Länd"};
+    config_load(File, &c);
+    assert(same(&c, &ConfigDefaults));
+    assert(config_save(File, &c));
+    config_load(File, &back);
+    assert(same(&back, &ConfigDefaults));
+
+    static char *const Dirs[] = {"/roms/Rod-Land #1 = a", "C:\\Spiele\\Rod-Länd"};
     for (int i = 0; i < 2; i++) {
-        assert(config_save_rom(File, Dirs[i]));
-        char *dir = config_rom(File);
-        assert(dir && strcmp(dir, Dirs[i]) == 0);
-        SDL_free(dir);
+        c.rom = Dirs[i];
+        assert(config_save(File, &c));
+        config_load(File, &back);
+        assert(same(&c, &back));
+        SDL_free(back.rom);
     }
-    static const char Edited[] = "# rom = /not/this\r\nromance = no\r\n  rom=/this one \r\nx = y";
+    c.fullscreen = true;
+    c.button[1][LEFT] = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER;
+    c.button[0][START] = SDL_GAMEPAD_BUTTON_INVALID;
+    /* every key it takes, = and # among them */
+    int keys = 0;
+    for (int k = 1; k < SDL_SCANCODE_COUNT; k++)
+        if (config_key_ok((SDL_Scancode)k)) {
+            c.key[k % 2][k % CONTROLS] = (SDL_Scancode)k;
+            assert(config_save(File, &c));
+            config_load(File, &back);
+            assert(same(&c, &back));
+            SDL_free(back.rom);
+            keys++;
+        }
+    assert(keys > 100);
+}
+
+static char Logged[4096];
+
+static void SDLCALL keep_log(void *userdata, int category, SDL_LogPriority priority,
+                             const char *message)
+{
+    (void)userdata, (void)category, (void)priority;
+    SDL_strlcat(Logged, message, sizeof Logged);
+    SDL_strlcat(Logged, "\n", sizeof Logged);
+}
+
+static void test_a_bad_config_line_is_skipped_and_logged(void)
+{
+    static const char File[] = "test_config.txt";
+    static const char Edited[] = "\xEF\xBB\xBF# rom = /not/this\r\n" /* a BOM, as Notepad may add */
+                                 "\r\n"
+                                 "  rom=/this one \r\n"
+                                 "romance = no\n" /* line 4 */
+                                 "fullscreen\n"
+                                 "fullscreen = maybe\n"
+                                 "p1_key_button1 = Nonesuch\n"
+                                 "p1_key_button2 = Escape\n" /* the menu's */
+                                 "p1_pad_button1 = dpup\n"   /* always moves */
+                                 "p1_pad_button2 = guide\n"
+                                 "rom =\n" /* line 11 */
+                                 "p2_key_start = space\n"
+                                 "p2_pad_start = none";
     assert(SDL_SaveFile(File, Edited, sizeof Edited - 1));
-    char *dir = config_rom(File);
-    assert(dir && strcmp(dir, "/this one") == 0);
-    SDL_free(dir);
+    SDL_LogOutputFunction log;
+    void *userdata;
+    SDL_GetLogOutputFunction(&log, &userdata);
+    SDL_SetLogOutputFunction(keep_log, NULL);
+    config c, want = ConfigDefaults;
+    config_load(File, &c);
+    SDL_SetLogOutputFunction(log, userdata);
+
+    want.rom = "/this one";
+    want.key[1][START] = SDL_SCANCODE_SPACE;
+    want.button[1][START] = SDL_GAMEPAD_BUTTON_INVALID;
+    assert(same(&c, &want));
+    SDL_free(c.rom);
+    for (int line = 1; line <= 13; line++) {
+        char text[16];
+        SDL_snprintf(text, sizeof text, "line %d:", line);
+        assert(!!strstr(Logged, text) == (line >= 4 && line <= 11));
+    }
 }
 
 int main(int argc, char **argv)
@@ -262,6 +563,8 @@ int main(int argc, char **argv)
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     /* the virtual pads alone, not the developer's own */
     SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, "0x1234/0x5678");
+    SDL_RemovePath("test_shell.txt");
+    shell_config("test_shell.txt");
     assert(shell_open(&Rs));
     test_pads_play();
     test_a_waiting_pad_takes_the_free_player();
@@ -269,8 +572,15 @@ int main(int argc, char **argv)
     test_the_keyboard_is_player_1();
     test_opposite_directions_are_neither();
     test_f3_resets_and_closing_quits();
+    test_the_menu_pauses_the_game();
+    test_the_menu_works_from_either_device();
+    test_a_button_held_from_the_menu_waits_for_its_release();
+    test_remapping_keys();
+    test_remapping_buttons();
+    test_fullscreen_is_saved();
     test_a_frame_takes_its_time();
-    test_the_config_keeps_the_roms_path();
+    test_the_config_round_trips();
+    test_a_bad_config_line_is_skipped_and_logged();
     shell_close();
     return 0;
 }

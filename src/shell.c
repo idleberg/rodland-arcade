@@ -3,29 +3,48 @@
 
 #include <SDL3/SDL.h>
 
+#include "config.h"
 #include "mem.h"
 #include "video.h"
 
 #define DEAD_ZONE 16384 /* of 32767: how far the left stick goes before it's a direction */
 #define FRAME_NS (106778 * SDL_NS_PER_SECOND / 6000000) /* 56.19 Hz (ADR 0013) */
-#define START 6 /* its bit in held(), above the port's six */
 
 jmp_buf ShellExit;
 
 static const romset *Rs;
+static char *ConfigFile;
+static config Config;
 static SDL_Window *Window;
 static SDL_Renderer *Renderer;
 static SDL_Texture *Screen;
 static SDL_Gamepad *Pads[2]; /* each player's, or NULL */
 static Uint64 Due;           /* when the frame now running should have ended */
 
+void shell_config(const char *file)
+{
+    SDL_SetAppMetadata("Rod-Land", NULL, NULL);
+    char *pref = file ? NULL : SDL_GetPrefPath("", "rodland-arcade");
+    if (file || pref) /* with neither, the defaults hold and saving fails */
+        SDL_asprintf(&ConfigFile, "%s%s", pref ? pref : "", file ? file : "config.txt");
+    SDL_free(pref);
+    config_load(ConfigFile, &Config);
+}
+
+static void save_config(void)
+{
+    if (!config_save(ConfigFile, &Config))
+        SDL_Log("rodland: can't save %s: %s", ConfigFile, SDL_GetError());
+}
+
 bool shell_open(const romset *rs)
 {
     Rs = rs;
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD) ||
         !SDL_CreateWindowAndRenderer("Rod-Land", 3 * SCREEN_W, 3 * SCREEN_H,
-                                     SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, &Window,
-                                     &Renderer) ||
+                                     SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
+                                         (Config.fullscreen ? SDL_WINDOW_FULLSCREEN : 0),
+                                     &Window, &Renderer) ||
         !SDL_SetWindowMinimumSize(Window, SCREEN_W, SCREEN_H) ||
         !SDL_SetRenderLogicalPresentation(Renderer, SCREEN_W, SCREEN_H,
                                           SDL_LOGICAL_PRESENTATION_INTEGER_SCALE) ||
@@ -41,6 +60,14 @@ bool shell_open(const romset *rs)
 
 void shell_close(void) { SDL_Quit(); }
 
+/* The game's last picture, not yet presented. */
+static void picture(void)
+{
+    SDL_SetRenderDrawColor(Renderer, 0, 0, 0, 255);
+    SDL_RenderClear(Renderer);
+    SDL_RenderTexture(Renderer, Screen, NULL, NULL);
+}
+
 static void show(void)
 {
     static uint32_t px[SCREEN_H][SCREEN_W];
@@ -51,8 +78,7 @@ static void show(void)
     }
     video_frame(Rs, px);
     SDL_UpdateTexture(Screen, NULL, px, sizeof px[0]);
-    SDL_RenderClear(Renderer);
-    SDL_RenderTexture(Renderer, Screen, NULL, NULL);
+    picture();
     SDL_RenderPresent(Renderer);
 }
 
@@ -85,48 +111,57 @@ static void seat_pads(void)
     SDL_free(ids);
 }
 
-static void events(void)
+static void toggle_fullscreen(void)
 {
-    SDL_Event e;
-    while (SDL_PollEvent(&e))
-        switch (e.type) {
-        case SDL_EVENT_GAMEPAD_ADDED:
-        case SDL_EVENT_GAMEPAD_REMOVED:
-            seat_pads();
-            break;
-        case SDL_EVENT_KEY_DOWN:
-            if (e.key.repeat)
-                break;
-            if (e.key.scancode == SDL_SCANCODE_F3)
-                longjmp(ShellExit, SHELL_RESET);
-            if (e.key.scancode == SDL_SCANCODE_F11 ||
-                (e.key.scancode == SDL_SCANCODE_RETURN && e.key.mod & SDL_KMOD_ALT))
-                SDL_SetWindowFullscreen(Window,
-                                        !(SDL_GetWindowFlags(Window) & SDL_WINDOW_FULLSCREEN));
-            break;
-        case SDL_EVENT_QUIT:
-            longjmp(ShellExit, SHELL_QUIT);
+    SDL_SetWindowFullscreen(Window, !(SDL_GetWindowFlags(Window) & SDL_WINDOW_FULLSCREEN));
+}
+
+/* What works the same in the game and in the menu. True if that's all it's for. */
+static bool shell_event(const SDL_Event *e)
+{
+    switch (e->type) {
+    case SDL_EVENT_GAMEPAD_ADDED:
+    case SDL_EVENT_GAMEPAD_REMOVED:
+        seat_pads();
+        return true;
+    case SDL_EVENT_WINDOW_ENTER_FULLSCREEN: /* the window's own button too */
+    case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+        if (Config.fullscreen != (e->type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN)) {
+            Config.fullscreen = !Config.fullscreen;
+            save_config();
         }
+        return true;
+    case SDL_EVENT_KEY_DOWN:
+        if (e->key.repeat)
+            return true;
+        if (e->key.scancode == SDL_SCANCODE_F3)
+            longjmp(ShellExit, SHELL_RESET);
+        if (e->key.scancode == SDL_SCANCODE_F11 ||
+            (e->key.scancode == SDL_SCANCODE_RETURN && e->key.mod & SDL_KMOD_ALT)) {
+            toggle_fullscreen();
+            return true;
+        }
+        return false;
+    case SDL_EVENT_QUIT:
+        longjmp(ShellExit, SHELL_QUIT);
+    }
+    return false;
+}
+
+static bool down(int p, SDL_GamepadButton b)
+{
+    return Pads[p] && b != SDL_GAMEPAD_BUTTON_INVALID && SDL_GetGamepadButton(Pads[p], b);
 }
 
 /* What player p holds, on any device, as the port's bits, active high:
    right, left, down, up, BUTTON1, BUTTON2, and START on top. */
 static unsigned held(int p)
 {
-    static const SDL_GamepadButton Button[START + 1] = {
-        SDL_GAMEPAD_BUTTON_DPAD_RIGHT, SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_DOWN,
-        SDL_GAMEPAD_BUTTON_DPAD_UP,    SDL_GAMEPAD_BUTTON_SOUTH,     SDL_GAMEPAD_BUTTON_EAST,
-        SDL_GAMEPAD_BUTTON_START,
-    };
-    static const SDL_Scancode Key[2][START + 1] = {
-        {SDL_SCANCODE_RIGHT, SDL_SCANCODE_LEFT, SDL_SCANCODE_DOWN, SDL_SCANCODE_UP, SDL_SCANCODE_Z,
-         SDL_SCANCODE_X, SDL_SCANCODE_1},
-        {[START] = SDL_SCANCODE_2}, /* player 2 has no other keys */
-    };
     const bool *keys = SDL_GetKeyboardState(NULL);
     unsigned bits = 0;
-    for (int i = 0; i <= START; i++)
-        if (keys[Key[p][i]] || (Pads[p] && SDL_GetGamepadButton(Pads[p], Button[i])))
+    for (int i = 0; i < CONTROLS; i++)
+        if (keys[Config.key[p][i]] || down(p, Config.button[p][i]) ||
+            (i <= UP && down(p, ConfigDefaults.button[p][i]))) /* the D-pad always moves */
             bits |= 1u << i;
     if (Pads[p]) {
         int x = SDL_GetGamepadAxis(Pads[p], SDL_GAMEPAD_AXIS_LEFTX);
@@ -142,12 +177,291 @@ static unsigned held(int p)
     return bits;
 }
 
+static unsigned Stale[2]; /* buttons held since the menu closed: not presses in the game */
+
 static void inputs(void)
 {
-    unsigned p1 = held(0), p2 = held(1);
+    unsigned now[2];
+    for (int p = 0; p < 2; p++) {
+        now[p] = held(p);
+        Stale[p] &= now[p];
+        now[p] &= ~Stale[p];
+    }
+    unsigned p1 = now[0], p2 = now[1];
     wr16(IO_SYSTEM, (uint16_t)~(p1 >> START | p2 >> START << 1));
     wr16(IO_P1, (uint16_t)~(p1 & 0x3F));
     wr16(IO_P2, (uint16_t)~(p2 & 0x3F));
+}
+
+/* The menu's own presses, whatever the bindings are. */
+enum { NAV_NONE, NAV_UP, NAV_DOWN, NAV_PICK, NAV_BACK };
+
+static int nav(const SDL_Event *e)
+{
+    if (e->type == SDL_EVENT_KEY_DOWN)
+        switch (e->key.scancode) {
+        case SDL_SCANCODE_UP:
+            return NAV_UP;
+        case SDL_SCANCODE_DOWN:
+            return NAV_DOWN;
+        case SDL_SCANCODE_Z:
+            return NAV_PICK;
+        case SDL_SCANCODE_ESCAPE:
+            return NAV_BACK;
+        default:
+            return NAV_NONE;
+        }
+    if (e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
+        switch (e->gbutton.button) {
+        case SDL_GAMEPAD_BUTTON_DPAD_UP:
+            return NAV_UP;
+        case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
+            return NAV_DOWN;
+        case SDL_GAMEPAD_BUTTON_SOUTH:
+            return NAV_PICK;
+        case SDL_GAMEPAD_BUTTON_EAST:
+        case SDL_GAMEPAD_BUTTON_GUIDE:
+            return NAV_BACK;
+        }
+    return NAV_NONE;
+}
+
+enum { RESUME, CONTROLS_PAGE, FULLSCREEN, RESET, QUIT, MAIN_ROWS };
+/* the Controls page: each player's controls, and below them */
+enum { DEFAULTS = 2 * CONTROLS, BACK, CONTROLS_ROWS };
+
+static struct {
+    int at; /* the row it's on */
+    bool controls;
+    bool binding; /* the next press is what the control at the row gets */
+} Menu;
+
+/* The control on a row of the Controls page: up, down, left, right, the rest. */
+static int control_at(int row)
+{
+    int i = row % CONTROLS;
+    return i <= UP ? UP - i : i;
+}
+
+/* Binds what was pressed. A control that had it gets this one's old one, if it
+   can. False while there's nothing yet; Esc and Guide leave it as it was. */
+static bool bind(int p, int control, const SDL_Event *e)
+{
+    if (e->type == SDL_EVENT_KEY_DOWN) {
+        SDL_Scancode k = e->key.scancode, *mine = &Config.key[p][control];
+        if (k == SDL_SCANCODE_ESCAPE)
+            return true;
+        if (!config_key_ok(k))
+            return false;
+        for (int q = 0; q < 2; q++) /* both players share the keyboard */
+            for (int i = 0; i < CONTROLS; i++)
+                if (Config.key[q][i] == k)
+                    Config.key[q][i] = *mine;
+        *mine = k;
+    } else if (e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+        SDL_GamepadButton b = (SDL_GamepadButton)e->gbutton.button,
+                          *mine = &Config.button[p][control], old = *mine;
+        if (b == SDL_GAMEPAD_BUTTON_GUIDE)
+            return true;
+        if (!config_button_ok(control, b))
+            return false;
+        for (int i = 0; i < CONTROLS; i++)
+            if (Config.button[p][i] == b)
+                Config.button[p][i] = config_button_ok(i, old) ? old : SDL_GAMEPAD_BUTTON_INVALID;
+        *mine = b;
+    } else
+        return false;
+    save_config();
+    return true;
+}
+
+/* False once the menu closes. */
+static bool menu_event(const SDL_Event *e)
+{
+    if (shell_event(e))
+        return true;
+    if (Menu.binding) {
+        Menu.binding = !bind(Menu.at / CONTROLS, control_at(Menu.at), e);
+        return true;
+    }
+    int go = nav(e), rows = Menu.controls ? CONTROLS_ROWS : MAIN_ROWS;
+    if (go == NAV_UP || go == NAV_DOWN)
+        Menu.at = (Menu.at + (go == NAV_UP ? rows - 1 : 1)) % rows;
+    if (go == NAV_BACK || (go == NAV_PICK && Menu.controls && Menu.at == BACK)) {
+        if (!Menu.controls)
+            return false;
+        Menu.controls = false;
+        Menu.at = CONTROLS_PAGE;
+    } else if (go == NAV_PICK && Menu.controls) {
+        if (Menu.at < DEFAULTS)
+            Menu.binding = true;
+        else {
+            SDL_memcpy(Config.key, ConfigDefaults.key, sizeof Config.key);
+            SDL_memcpy(Config.button, ConfigDefaults.button, sizeof Config.button);
+            save_config();
+        }
+    } else if (go == NAV_PICK)
+        switch (Menu.at) {
+        case RESUME:
+            return false;
+        case CONTROLS_PAGE:
+            Menu.controls = true;
+            Menu.at = 0;
+            break;
+        case FULLSCREEN:
+            toggle_fullscreen();
+            break;
+        case RESET:
+            longjmp(ShellExit, SHELL_RESET);
+        case QUIT:
+            longjmp(ShellExit, SHELL_QUIT);
+        }
+    return true;
+}
+
+/* As the player's keyboard layout has it. */
+static const char *key_label(SDL_Scancode k)
+{
+    if (k == SDL_SCANCODE_UNKNOWN)
+        return "-";
+    SDL_Keycode c = SDL_GetKeyFromScancode(k, SDL_KMOD_NONE, false);
+    /* SDL's debug font ends at Latin-1 */
+    bool ours = c != SDLK_UNKNOWN && (c <= 0xFF || c & SDLK_SCANCODE_MASK);
+    return ours ? SDL_GetKeyName(c) : SDL_GetScancodeName(k);
+}
+
+/* As it's printed on player p's gamepad, or on an Xbox one if there's none. */
+static const char *button_label(int p, SDL_GamepadButton b)
+{
+    if (b == SDL_GAMEPAD_BUTTON_INVALID)
+        return "-";
+    switch (SDL_GetGamepadButtonLabelForType(
+        Pads[p] ? SDL_GetGamepadType(Pads[p]) : SDL_GAMEPAD_TYPE_XBOXONE, b)) {
+    case SDL_GAMEPAD_BUTTON_LABEL_A:
+        return "A";
+    case SDL_GAMEPAD_BUTTON_LABEL_B:
+        return "B";
+    case SDL_GAMEPAD_BUTTON_LABEL_X:
+        return "X";
+    case SDL_GAMEPAD_BUTTON_LABEL_Y:
+        return "Y";
+    case SDL_GAMEPAD_BUTTON_LABEL_CROSS:
+        return "Cross";
+    case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE:
+        return "Circle";
+    case SDL_GAMEPAD_BUTTON_LABEL_SQUARE:
+        return "Square";
+    case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE:
+        return "Triangle";
+    default:
+        return SDL_GetGamepadStringForButton(b);
+    }
+}
+
+/* The font is 8 by 8: the picture has 32 columns and 28 lines. */
+#define COL(n) ((float)(8 * (n)))
+
+/* Sets the colour for row n's text, and draws a bar for it if the menu is there. */
+static void highlight(int n, int line)
+{
+    bool at = n == Menu.at;
+    if (at) {
+        SDL_SetRenderDrawColor(Renderer, 255, 255, 255, 255);
+        SDL_RenderFillRect(Renderer, &(SDL_FRect){0, COL(line), SCREEN_W, 8});
+    }
+    Uint8 c = at ? 0 : 255;
+    SDL_SetRenderDrawColor(Renderer, c, c, c, 255);
+}
+
+static void draw_main(void)
+{
+    static const char *const Name[MAIN_ROWS] = {"Resume", "Controls", "Fullscreen", "Reset",
+                                                "Quit"};
+    for (int i = 0; i < MAIN_ROWS; i++) {
+        highlight(i, 9 + 2 * i);
+        SDL_RenderDebugText(Renderer, COL(9), COL(9 + 2 * i), Name[i]);
+        if (i == FULLSCREEN)
+            SDL_RenderDebugText(Renderer, COL(20), COL(9 + 2 * i),
+                                SDL_GetWindowFlags(Window) & SDL_WINDOW_FULLSCREEN ? "on" : "off");
+    }
+}
+
+static void draw_controls(void)
+{
+    static const char *const Name[CONTROLS] = {"Right", "Left",  "Down", "Up",
+                                               "Btn 1", "Btn 2", "Start"};
+    for (int i = 0; i < DEFAULTS; i++) {
+        int p = i / CONTROLS, control = control_at(i), line = 4 + i + 2 * p;
+        if (i % CONTROLS == 0)
+            SDL_RenderDebugTextFormat(Renderer, 0, COL(line - 1), "PLAYER %d", p + 1);
+        highlight(i, line);
+        SDL_RenderDebugText(Renderer, 0, COL(line), Name[control]);
+        if (Menu.binding && i == Menu.at)
+            SDL_RenderDebugText(Renderer, COL(6), COL(line), "press a key or button");
+        else {
+            SDL_RenderDebugTextFormat(Renderer, COL(6), COL(line), "%.12s",
+                                      key_label(Config.key[p][control]));
+            SDL_RenderDebugText(Renderer, COL(19), COL(line),
+                                button_label(p, Config.button[p][control]));
+        }
+        SDL_SetRenderDrawColor(Renderer, 255, 255, 255, 255);
+    }
+    highlight(DEFAULTS, 21);
+    SDL_RenderDebugText(Renderer, 0, COL(21), "Defaults");
+    highlight(BACK, 22);
+    SDL_RenderDebugText(Renderer, 0, COL(22), "Back");
+}
+
+static void draw_menu(void)
+{
+    picture();
+    SDL_SetRenderDrawBlendMode(Renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(Renderer, 0, 0, 0, 192);
+    SDL_RenderFillRect(Renderer, NULL);
+    SDL_SetRenderDrawColor(Renderer, 255, 255, 255, 255);
+    if (Menu.controls)
+        draw_controls();
+    else
+        draw_main();
+    SDL_SetRenderDrawColor(Renderer, 255, 255, 255, 255);
+    if (Menu.binding)
+        SDL_RenderDebugText(Renderer, 0, COL(26), "Esc or Guide leaves it as it was");
+    else {
+        SDL_RenderDebugTextFormat(Renderer, 0, COL(25), "Pick: %s or %s", key_label(SDL_SCANCODE_Z),
+                                  button_label(0, SDL_GAMEPAD_BUTTON_SOUTH));
+        SDL_RenderDebugTextFormat(Renderer, 0, COL(26), "Back: Esc or %s",
+                                  button_label(0, SDL_GAMEPAD_BUTTON_EAST));
+    }
+    SDL_RenderPresent(Renderer);
+}
+
+/* Runs the menu over the paused game, until it closes or leaves the game. */
+static void menu(void)
+{
+    SDL_Event e;
+    bool open = true;
+    SDL_zero(Menu);
+    while (open) {
+        draw_menu();
+        open = SDL_WaitEvent(&e) && menu_event(&e);
+        while (open && SDL_PollEvent(&e)) /* all that's there, for one redraw */
+            open = menu_event(&e);
+    }
+    for (int p = 0; p < 2; p++)
+        Stale[p] = held(p) & ~0xFu;
+    Due = SDL_GetTicksNS();
+}
+
+static void events(void)
+{
+    SDL_Event e;
+    while (SDL_PollEvent(&e))
+        if (!shell_event(&e) &&
+            (e.type == SDL_EVENT_WINDOW_FOCUS_LOST ||
+             (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE) ||
+             (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+              e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE)))
+            menu();
 }
 
 void shell_line240(void)
@@ -156,45 +470,6 @@ void shell_line240(void)
     pace(); /* before the inputs, so the next frame has the latest */
     events();
     inputs();
-}
-
-/* The text without the spaces around it, in place. */
-static char *trim(char *s)
-{
-    while (SDL_isspace(*s))
-        s++;
-    char *end = s + SDL_strlen(s);
-    while (end > s && SDL_isspace(end[-1]))
-        end--;
-    *end = 0;
-    return s;
-}
-
-char *config_rom(const char *file)
-{
-    char *text = SDL_LoadFile(file, NULL), *dir = NULL, *next;
-    for (char *line = text; line && !dir; line = next) {
-        if ((next = SDL_strchr(line, '\n')))
-            *next++ = 0;
-        char *value = SDL_strchr(line, '=');
-        if (!value)
-            continue;
-        *value++ = 0;
-        if (SDL_strcmp(trim(line), "rom") == 0 && *(value = trim(value)))
-            dir = SDL_strdup(value);
-    }
-    SDL_free(text);
-    return dir;
-}
-
-bool config_save_rom(const char *file, const char *dir)
-{
-    char *text;
-    int len = SDL_asprintf(&text, "rom = %s\n", dir);
-    bool ok = len >= 0 && SDL_SaveFile(file, text, (size_t)len);
-    if (len >= 0)
-        SDL_free(text);
-    return ok;
 }
 
 static void box(SDL_MessageBoxFlags kind, const char *text)
@@ -230,19 +505,15 @@ static char *choose(void)
 
 bool shell_rom(const char *dir, romset *rs)
 {
-    SDL_SetAppMetadata("Rod-Land", NULL, NULL);
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         SDL_Log("rodland: %s", SDL_GetError());
         return false;
     }
-    char *pref = SDL_GetPrefPath("", "rodland-arcade"), *config = NULL;
-    if (pref)
-        SDL_asprintf(&config, "%sconfig.txt", pref);
-    SDL_free(pref);
-
     if (!dir)
         dir = SDL_getenv("RODLAND_ROMSET");
-    char *from = dir && *dir ? SDL_strdup(dir) : config_rom(config);
+    if (!dir || !*dir)
+        dir = Config.rom;
+    char *from = dir ? SDL_strdup(dir) : NULL;
     bool picked = !from, ok = false;
     if (picked) {
         box(SDL_MESSAGEBOX_INFORMATION, "Choose the folder that holds the ROM files.");
@@ -258,9 +529,11 @@ bool shell_rom(const char *dir, romset *rs)
         from = choose();
         picked = true;
     }
-    if (ok && picked && !config_save_rom(config, from))
-        SDL_Log("rodland: can't save the ROM's folder: %s", SDL_GetError());
-    SDL_free(from);
-    SDL_free(config);
+    if (ok && picked) {
+        SDL_free(Config.rom);
+        Config.rom = from;
+        save_config();
+    } else
+        SDL_free(from);
     return ok;
 }

@@ -12,6 +12,7 @@
 int main(int argc, char **argv)
 {
     static romset rs;
+    shell_config(NULL);
     if (!shell_rom(argc > 1 ? argv[1] : NULL, &rs) || !shell_open(&rs)) {
         shell_close();
         return 1;

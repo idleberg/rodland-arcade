@@ -46,7 +46,7 @@ add_library(game STATIC src/game.c src/boot.c src/vblank.c
 target_include_directories(game PUBLIC src)
 
 # The shell (ADR 0012), around the hybrid now and the release build later.
-add_library(shell STATIC src/shell.c)
+add_library(shell STATIC src/shell.c src/config.c)
 target_include_directories(shell PUBLIC src)
 target_link_libraries(shell PUBLIC game romset)
 
@@ -139,6 +139,8 @@ add_test(NAME timing COMMAND test_timing)
 add_executable(test_shell tests/test_shell.c)
 target_link_libraries(test_shell PRIVATE shell hybrid)
 add_test(NAME shell COMMAND test_shell)
+# a menu that never closes waits for ever
+set_tests_properties(shell PROPERTIES TIMEOUT 60)
 add_test(NAME shell_data COMMAND test_shell data)
 set_tests_properties(shell_data PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(test_ref tests/test_ref.c)

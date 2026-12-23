@@ -8,6 +8,10 @@
 
 /* The shell (ADR 0012): the window, the inputs and the pace around the game. */
 
+/* Reads the config at file, or if that's NULL, at its place in SDL's preferences
+   folder. The shell saves its changes there. Comes first. */
+void shell_config(const char *file);
+
 /* Loads the ROM from dir if it's not NULL, else from RODLAND_ROMSET, else from the
    config's path, whichever is there first. With none, or if it doesn't load,
    asks for a folder until one does, and saves that in the config. False if the
@@ -26,10 +30,5 @@ void shell_close(void);
 enum { SHELL_RESET = 1, SHELL_QUIT };
 extern jmp_buf ShellExit;
 void shell_line240(void);
-
-/* The ROM's folder in the config at file, for SDL_free, or NULL. Saving
-   writes the whole file: it's the only key until ticket 15. */
-char *config_rom(const char *file);
-bool config_save_rom(const char *file, const char *dir);
 
 #endif
