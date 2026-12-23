@@ -49,3 +49,5 @@ What are milestone 1's feature tickets, in the order the master runs reach the c
   - the sound side on Musashi (16), the sound program in two slices (17–18), chip audio (19), audio output (20).
 
   Release packaging comes last (28), once coverage is clean (27).
+
+**2026-12-23, amended:** there are five master runs. `testmode` was dropped (milestone 1 build, ticket 08), and ticket 09 (Test mode), still deferred, is checked by differential tests alone.

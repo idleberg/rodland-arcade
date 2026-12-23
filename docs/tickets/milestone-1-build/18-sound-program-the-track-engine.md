@@ -2,7 +2,7 @@
 
 Status: needs-triage
 
-**What to build:** Milestone 1's ticket 10, piece 3, second half: the rest of the sound program in C, the six groups of 16 tracks and everything they reach (`docs/research/sound-program.md`). After this, the sound program runs entirely in C in every run. `testmode`'s sound test plays codes the game may never send in play; codes no run plays need differential tests.
+**What to build:** Milestone 1's ticket 10, piece 3, second half: the rest of the sound program in C, the six groups of 16 tracks and everything they reach (`docs/research/sound-program.md`). After this, the sound program runs entirely in C in every run. Codes no run plays need differential tests.
 
 **Blocked by:** 17 (Sound program, the driver loop).
 

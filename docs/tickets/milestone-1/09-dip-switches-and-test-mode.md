@@ -47,3 +47,5 @@ Name the routines in `re/symbols.txt`. Findings go to `docs/research/dip-switche
   - `$F0D7A`, a constant 1 set at boot and tested about 30 times.
   - `$F3044`, set when the episode code changes the episode.
   - A flipped reference screenshot for the display model belongs to ticket 07.
+
+**2026-12-23, amended:** test mode gets no master run (milestone 1 build, ticket 08). If it's ported, differential tests cover it.

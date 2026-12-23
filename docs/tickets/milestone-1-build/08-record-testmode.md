@@ -1,6 +1,6 @@
 # 08: Record testmode
 
-Status: deferred
+Status: wontfix
 
 **What to build:** The `testmode` master run: power on with the service switch on and go through test mode (`docs/research/dip-switches-and-test-mode.md`, section 2).
 
@@ -19,3 +19,5 @@ Status: deferred
 ## Comments
 
 **2026-12-22:** Deferred: the port has no DIP switch features for now, so test mode can't be reached in it. Service mode is meant to come back with the launch menu, an upcoming feature (milestone 1's map).
+
+**2026-12-23:** Won't be recorded: the run isn't needed. If test mode is ported (ticket 09), differential tests cover it.

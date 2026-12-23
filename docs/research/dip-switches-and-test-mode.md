@@ -16,12 +16,11 @@ Research for [ticket 09](../tickets/milestone-1/09-dip-switches-and-test-mode.md
   - **Switches 1–2 of SW2:** MAME calls them unused, but they shift lives and difficulty when both are on. Lives and difficulty are decoded with `neg.w` where `not.w` was meant, so a carry ripples up through the low bits when those bits are all zero.
 - **Most settings are read once.** Difficulty and flip screen are read at boot. The coinage tables are latched at the first IRQ 2. The default episode is read at boot and again after each game, and lives are read whenever a player starts a new game. Only three things are read live: the service switch, the demo-sounds switch, and the free-play test.
 - **Test mode is reached only by powering on with the service switch on**, and it's left only by a reset. It runs its own RAM test, then four screens in a fixed cycle: a crosshatch grid, colour bars, a sound test and an input test. Holding 1P START for 6 frames steps to the next screen. On the input screen, 1P START plus BUTTON1 goes back to the grid. Turning the service switch on during play doesn't enter test mode: the game freezes in `wait_vblank` until it's turned off.
-- **Master runs need three settings beyond the defaults:**
-  - the service switch on at power-on (test mode);
+- **Master runs need two settings beyond the defaults:**
   - free play;
   - episode 2, set with the DIP or with the start-screen code.
 
-  Everything else can be covered by differential tests: coin ratios, lives, difficulty, demo sounds, flip screen's program side, and the live mid-run reads.
+  Everything else can be covered by differential tests: coin ratios, lives, difficulty, demo sounds, flip screen's program side, and the live mid-run reads. Test mode gets no master run either (section 3).
 
 ## 1. The DSW word
 
@@ -224,9 +223,8 @@ A master run is plain play recorded in MAME, and its input log carries the `DSW`
 
 **Needs a master run.** These steer scene loops, which are translated top-down along the master runs and aren't leaf routines:
 
-1. **Service switch on at power-on**, for test mode: its RAM test, the four screens, a few sound codes sent, and every input pressed on the input screen. The `DSW` stays constant for the whole run, so it fits the log format. Test mode is its own program (`$20DBC`–`$215E2`) and shares nothing with the game but `vblank`.
-2. **Free play** (coin A = 0). `attract_loop` starts on a start button, `draw_credits` prints FREEGAME, and `coinage_read` holds `CREDITS` at 99. It's an operator setting, not a cheat.
-3. **Episode 2.** Recording it with the Default episode switch keeps the run plain play. The start-screen code (Down ×3) reaches the same episode, plus `game_session`'s `EPISODE_SELECT` ≠ `EPISODE` branch (`$405A`, which sets `$F3044`). A short second run or a differential test covers that branch.
+1. **Free play** (coin A = 0). `attract_loop` starts on a start button, `draw_credits` prints FREEGAME, and `coinage_read` holds `CREDITS` at 99. It's an operator setting, not a cheat.
+2. **Episode 2.** Recording it with the Default episode switch keeps the run plain play. The start-screen code (Down ×3) reaches the same episode, plus `game_session`'s `EPISODE_SELECT` ≠ `EPISODE` branch (`$405A`, which sets `$F3044`). A short second run or a differential test covers that branch.
 
 **Differential tests are enough:**
 
@@ -237,6 +235,7 @@ A master run is plain play recorded in MAME, and its input log carries the `DSW`
 - **Demo sounds.** The branch at `$39F8` in `sound_update`.
 - **Flip screen.** The program side is `main` at `$23BC` and `sound_reset`'s write. The display model's flip needs a reference screenshot with flip on. That's a short capture rather than a master run, and ticket 07's question.
 - **The service switch in play.** `wait_vblank`'s spin, and `main`'s `trap #15` branch.
+- **Test mode.** A run with the service switch on at power-on would fit the log format, but it was dropped (milestone 1 build, ticket 08). Test mode is its own program (`$20DBC`–`$215E2`) and shares nothing with the game but `vblank`. If it's ported, tests cover its RAM test, the four screens, the sound codes and the inputs.
 
 ## Open questions
 

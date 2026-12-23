@@ -39,7 +39,7 @@ _Avoid_: chapter, campaign, mode
 ### Verification
 
 **Master run**:
-A recorded play of the original in MAME, plain play without cheats, replayed to produce an input log and its reference dumps. Continuing with a coin after a game over is plain play. Each one is named for what it covers: `attract`, `smoke`, `episode1`, `episode2`, `freeplay`, `testmode`.
+A recorded play of the original in MAME, plain play without cheats, replayed to produce an input log and its reference dumps. Continuing with a coin after a game over is plain play. Each one is named for what it covers: `attract`, `smoke`, `episode1`, `episode2`, `freeplay`.
 _Avoid_: recording, session, playthrough
 
 **Input log**:
