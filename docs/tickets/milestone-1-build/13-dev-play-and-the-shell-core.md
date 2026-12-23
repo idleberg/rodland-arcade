@@ -1,6 +1,6 @@
 # 13: Dev play and the shell core
 
-Status: needs-triage
+Status: ready-for-human
 
 **What to build:** Milestone 1's ticket 11, piece 1: the game plays in a window on the hybrid dev build. The details are in ticket 11's resolution and ADRs 0012 and 0013.
 
@@ -18,4 +18,16 @@ Status: needs-triage
 - [ ] Dev play runs the game from power-on in a window, from the keyboard and from a gamepad.
 - [ ] Each of the four ROM lookups finds the ROM, and a folder without it gets ticket 11's message.
 - [ ] Reset and quit work from the cabinet keys and the window.
-- [ ] `mise run test` passes.
+- [x] `mise run test` passes.
+
+## Comments
+
+**2026-12-23, implementation:** the shell is `src/shell.c`, and dev play is `rodland_dev`, which `mise run play` starts. It replaces the `rodland` target, which only opened a black window: ticket 28 brings that name back without Musashi.
+
+- **Present, pace, poll.** Ticket 11 lists polling before pacing. Polling last gives the next frame the latest inputs.
+- **A display under 56 Hz** would slow the game through VSync, so the shell drops a picture whenever it's a whole frame behind.
+- **The first ROM lookup that's set is the one used.** If it doesn't load, its message comes up and then the dialog; the later lookups aren't tried.
+- **The config** is `config.txt` in SDL's preferences folder, with one key, `rom`, for now. Ticket 15 takes over reading and writing it, since a save rewrites the whole file.
+- **Reset** keeps RAM. From the middle of the demo it comes to the same memory as a power-on, byte for byte (`shell_data`).
+- **Checked here:** attract in the real window on macOS, at 6× on a Retina display. Headless, a scripted keyboard and a virtual gamepad each started a game and reached round 1, at 56.2 Hz. The four lookups and both messages, with the box and the dialog faked.
+- **Still to check by hand:** playing with a real keyboard and gamepad; the real message box and folder dialog; F3, the close button and Cmd+Q; F11, Alt+Enter and the green button. Not run here: CI on Linux and Windows.

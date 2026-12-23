@@ -24,7 +24,7 @@ run = 'build/extract "${RODLAND_ROMSET:?set it in mise.local.toml, see ticket 02
 
 [tasks.play]
 depends = ["build"]
-run = "build/rodland"
+run = "build/rodland_dev"
 
 # Ghidra (ticket 05). The project is work/ghidra/Rodland, with main.bin and sound.bin.
 # Each program's names live in its own file: re/symbols.txt and re/symbols-sound.txt.

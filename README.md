@@ -12,7 +12,17 @@ CC0 1.0 (`LICENSE.md`). The licence covers this repo's own work. Rod-Land and it
 
 ## Building
 
-With [mise](https://mise.jdx.dev): `mise install`, then `mise run test` to build and test, and `mise run play` to run. `hk install --mise` sets up the git hooks.
+With [mise](https://mise.jdx.dev): `mise install`, then `mise run test` to build and test, and `mise run play` to play. `hk install --mise` sets up the git hooks.
+
+`play` is the dev build: what isn't translated yet runs on a 68000 emulator, and there's no sound. It looks for the ROM's folder on its command line (`mise run play <folder>`), in `RODLAND_ROMSET`, and in its config, then asks for it.
+
+| | Player 1 | Player 2 |
+| --- | --- | --- |
+| Move | arrows | |
+| Buttons 1 and 2 | Z and X | |
+| Start | 1 | 2 |
+
+The first gamepad is player 1 too and the second player 2: D-pad or left stick, South, East and Start. F3 resets, and F11 or Alt+Enter toggles fullscreen.
 
 ## Reference runs
 

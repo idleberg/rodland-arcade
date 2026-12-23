@@ -41,8 +41,12 @@ extern void (*Frontend)(void); /* called at each line 240, before IRQ 2 is taken
 /* Powers on at line 240 with the main program at 0 and the DIP word. */
 void hybrid_init(const uint8_t *program, size_t size, uint16_t dsw);
 
+/* The board's reset: the main program starts over, as frame 0. RAM and the DIP
+   word stay as they are. */
+void hybrid_reset(void);
+
 /* Runs until the frontend has been called for frame last, above 0. Once per
-   hybrid_init: it leaves the C where it was. */
+   hybrid_init or hybrid_reset: it leaves the C where it was. */
 void hybrid_run(long last);
 
 #endif

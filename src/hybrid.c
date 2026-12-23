@@ -400,13 +400,18 @@ void hybrid_init(const uint8_t *program, size_t size, uint16_t dsw)
     memset(mem, 0, MEM_SIZE);
     memcpy(mem, program, size);
     wr16(IO_DSW, dsw);
+    for (int i = 0; i < (int)(sizeof Translated / sizeof *Translated); i++)
+        Trap[Translated[i].addr / 2] = (int8_t)(i + 1);
+    timing_init();
+    hybrid_reset();
+}
+
+void hybrid_reset(void)
+{
     Line240 = 0; /* MAME powers on at line 240 */
     Frame = Misses = Frontier = 0;
     Pending = Raised = 0;
     Late = Ran = Jumped = false;
-    for (int i = 0; i < (int)(sizeof Translated / sizeof *Translated); i++)
-        Trap[Translated[i].addr / 2] = (int8_t)(i + 1);
-    timing_init();
     m68k_pulse_reset();
     Clock = timing_step(); /* the reset exception's cycles: no instruction runs */
 }

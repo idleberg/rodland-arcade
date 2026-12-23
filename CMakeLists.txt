@@ -45,8 +45,10 @@ add_library(game STATIC src/game.c src/boot.c src/vblank.c
   src/sound.c src/attract.c src/round.c src/video.c)
 target_include_directories(game PUBLIC src)
 
-add_executable(rodland src/main.c)
-target_link_libraries(rodland PRIVATE SDL3::SDL3-static)
+# The shell (ADR 0012), around the hybrid now and the release build later.
+add_library(shell STATIC src/shell.c)
+target_include_directories(shell PUBLIC src)
+target_link_libraries(shell PUBLIC game romset)
 
 add_executable(extract tools/extract.c)
 target_link_libraries(extract PRIVATE romset)
@@ -95,6 +97,11 @@ target_link_libraries(charges PRIVATE timing)
 add_library(hybrid STATIC src/hybrid.c)
 target_link_libraries(hybrid PUBLIC game timing)
 
+# Dev play: the game in a window, on the hybrid. The release build, rodland,
+# comes back once nothing calls Musashi (milestone 1 build, ticket 28).
+add_executable(rodland_dev src/main.c)
+target_link_libraries(rodland_dev PRIVATE shell hybrid)
+
 # miniz, for the packed reference that capture writes and parity reads
 # (ADR 0007). Nothing that ships links it yet, so no notice (ADR 0010). The
 # release zip is the amalgamated miniz.c with no build files.
@@ -129,6 +136,11 @@ set_tests_properties(romset_data PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(test_timing tests/test_timing.c)
 target_link_libraries(test_timing PRIVATE timing)
 add_test(NAME timing COMMAND test_timing)
+add_executable(test_shell tests/test_shell.c)
+target_link_libraries(test_shell PRIVATE shell hybrid)
+add_test(NAME shell COMMAND test_shell)
+add_test(NAME shell_data COMMAND test_shell data)
+set_tests_properties(shell_data PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(test_ref tests/test_ref.c)
 target_link_libraries(test_ref PRIVATE ref miniz)
 add_test(NAME ref COMMAND test_ref $<TARGET_FILE:pack>)

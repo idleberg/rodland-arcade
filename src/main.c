@@ -1,42 +1,27 @@
-#define SDL_MAIN_USE_CALLBACKS 1
-#include <SDL3/SDL.h>
+/* Dev play: the game in the shell, on the hybrid (ADR 0009). Never shipped.
+   usage: rodland_dev [the ROM's folder] */
+#include <limits.h>
+
 #include <SDL3/SDL_main.h>
 
-static SDL_Window *Window;
-static SDL_Renderer *Renderer;
+#include "hybrid.h"
+#include "shell.h"
 
-SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
+#define DSW 0xB8FF /* MAME's defaults, but free play */
+
+int main(int argc, char **argv)
 {
-    (void)appstate;
-    (void)argc;
-    (void)argv;
-    /* 3x the Mega System 1's 256x224 screen */
-    if (!SDL_Init(SDL_INIT_VIDEO) ||
-        !SDL_CreateWindowAndRenderer("Rod-Land", 768, 672, 0, &Window, &Renderer)) {
-        SDL_Log("rodland: %s", SDL_GetError());
-        return SDL_APP_FAILURE;
+    static romset rs;
+    if (!shell_rom(argc > 1 ? argv[1] : NULL, &rs) || !shell_open(&rs)) {
+        shell_close();
+        return 1;
     }
-    return SDL_APP_CONTINUE;
-}
-
-SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *e)
-{
-    (void)appstate;
-    if (e->type == SDL_EVENT_QUIT || (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_ESCAPE))
-        return SDL_APP_SUCCESS;
-    return SDL_APP_CONTINUE;
-}
-
-SDL_AppResult SDL_AppIterate(void *appstate)
-{
-    (void)appstate;
-    SDL_RenderClear(Renderer);
-    SDL_RenderPresent(Renderer);
-    return SDL_APP_CONTINUE;
-}
-
-void SDL_AppQuit(void *appstate, SDL_AppResult result)
-{
-    (void)appstate;
-    (void)result;
+    hybrid_init(rs.main, sizeof rs.main, DSW);
+    Frontend = shell_line240;
+    if (setjmp(ShellExit) != SHELL_QUIT) {
+        hybrid_reset(); /* after F3; at first it's done already */
+        hybrid_run(LONG_MAX);
+    }
+    shell_close();
+    return 0;
 }
