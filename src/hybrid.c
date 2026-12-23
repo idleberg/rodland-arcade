@@ -36,6 +36,22 @@ static void fill_words_regs(void)
 }
 static void obj_ram_build_regs(void) { obj_ram_build(reg(M68K_REG_A0)); }
 static void match_input_code_regs(void) { match_input_code(reg(M68K_REG_A0)); }
+static void draw_text_regs(void)
+{
+    set_reg(M68K_REG_D7, draw_text(reg(M68K_REG_A0), (uint16_t)reg(M68K_REG_D0),
+                                   (uint16_t)reg(M68K_REG_D1), (uint16_t)reg(M68K_REG_D2)));
+}
+static void draw_number_regs(void)
+{
+    draw_number(reg(M68K_REG_A0), (uint16_t)reg(M68K_REG_D0), (uint16_t)reg(M68K_REG_D1),
+                (uint16_t)reg(M68K_REG_D2), reg(M68K_REG_D3) & 15);
+}
+static void draw_credits_regs(void) { draw_credits((uint16_t)reg(M68K_REG_D5)); }
+static void warp_find_regs(void) { set_reg(M68K_REG_D7, warp_find(reg(M68K_REG_D7))); }
+static void round_scroll_in_regs(void)
+{
+    set_reg(M68K_REG_D7, round_scroll_in(reg(M68K_REG_D7) & 0xFFFF));
+}
 
 /* Three longs on the stack above the return address. */
 static uint32_t arg(unsigned n) { return rd32(reg(M68K_REG_A7) + 4 + 4 * n); }
@@ -57,13 +73,24 @@ static const struct {
     {0x00071E, wait_vblank, false},
     {0x00085A, fill_words_regs, false},
     {0x000D5A, obj_ram_build_regs, false},
+    {0x000E78, draw_text_regs, false},
+    {0x000EEC, draw_number_regs, false},
     {0x00136E, bookkeeping_clear, false},
     {0x0022FA, game_main, false},
     {0x002B00, match_input_code_regs, false},
     {0x0039EC, sound_update, false},
     {0x003CBE, sound_reset, false},
+    {0x0078F2, draw_credits_regs, false},
+    {0x0079E4, draw_high_score, false},
+    {0x007A7E, high_score_load, false},
+    {0x007A8A, high_name_load, false},
+    {0x007ADE, draw_scene, false},
+    {0x007E24, ladders_step, false},
+    {0x00E3EC, player1_init, false},
     {0x00E49E, player1_clear, false},
+    {0x00E4F8, player2_init, false},
     {0x00E5AA, player2_clear, false},
+    {0x012DB0, enemies_init, false},
     {0x016B20, clear_scroll1, false},
     {0x016B40, clear_scroll2, false},
     {0x016B60, clear_scroll3, false},
@@ -72,8 +99,19 @@ static const struct {
     {0x016E74, sprites_init, false},
     {0x016ED2, clear_sprites, false},
     {0x016F0A, palette_load_banks, false},
+    {0x017524, warps_init, false},
+    {0x0175A4, warp_find_regs, false},
+    {0x0177B8, risers_init, false},
+    {0x0177F4, risers_step, false},
+    {0x017A7A, drifters_init, false},
+    {0x017AB6, drifters_step, false},
+    {0x017E26, bobbers_init, false},
+    {0x017E6A, bobbers_step, false},
     {0x01EDC0, hiscore_init, false},
+    {0x01F830, hiscore_check, false},
     {0x0215E2, power_on_test, false},
+    {0x029D2C, round_scroll_in_regs, false},
+    {0x04E228, objects_init, false},
 };
 
 static int64_t Line240;          /* when frame Frame's line 240 came; the next is a frame on */
@@ -321,6 +359,25 @@ void call_original(uint32_t addr, uint32_t ret)
         step();
     set_reg(M68K_REG_PC, pc);
 }
+
+/* The registers go on the stack as movem.l D0-D6/A0-A6, -(A7) has them. */
+void call_original_saved(uint32_t addr, uint32_t ret)
+{
+    unsigned sp = reg(M68K_REG_A7), r[15];
+    for (int i = 15; i--;) {
+        r[i] = reg(M68K_REG_D0 + i);
+        if (i != 7)
+            push(r[i], 4);
+    }
+    call_original(addr, ret);
+    for (int i = 0; i < 15; i++)
+        if (i != 7)
+            set_reg(M68K_REG_D0 + i, r[i]);
+    set_reg(M68K_REG_A7, sp);
+}
+
+void push_return(uint32_t ret) { push(ret, 4); }
+void pop_return(void) { pop32(); }
 
 /* Only from C that Musashi trapped to (step), which unwinds straight to it. */
 void jump_original(uint32_t addr, const uint32_t regs[15])

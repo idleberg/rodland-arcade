@@ -42,7 +42,7 @@ target_link_libraries(romset PUBLIC SDL3::SDL3-static)
 
 # The translated game, on flat memory (ADR 0003).
 add_library(game STATIC src/game.c src/boot.c src/vblank.c
-  src/sound.c src/attract.c)
+  src/sound.c src/attract.c src/round.c)
 target_include_directories(game PUBLIC src)
 
 add_executable(rodland src/main.c)
@@ -134,8 +134,10 @@ target_link_libraries(test_ref PRIVATE ref miniz)
 add_test(NAME ref COMMAND test_ref $<TARGET_FILE:pack>)
 add_executable(test_diff tests/test_diff.c)
 target_link_libraries(test_diff PRIVATE game romset timing)
-add_test(NAME diff COMMAND test_diff)
-set_tests_properties(diff PROPERTIES SKIP_RETURN_CODE 77)
+foreach(group boot attract round)
+  add_test(NAME diff_${group} COMMAND test_diff ${group})
+  set_tests_properties(diff_${group} PROPERTIES SKIP_RETURN_CODE 77)
+endforeach()
 add_test(NAME parity COMMAND parity tests/fixtures/attract.log work/ref/attract
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(parity PROPERTIES SKIP_RETURN_CODE 77)

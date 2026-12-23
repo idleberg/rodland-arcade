@@ -1,5 +1,5 @@
-/* Attract: the loop, and its states but the demo, which is still on the
-   original. Charges as in game.c.
+/* Attract: the loop and its states. The players, the enemies, the objects
+   and the collisions in the demo are still on the original. Charges as in game.c.
 
    main sets $F0D7A to 1 and $F3012, $F3014 and $F3016 to 0, and nothing else
    writes them. Where the original tests them, only the way it goes is here:
@@ -11,25 +11,25 @@
 #define ATTRACT_TICKS 0x0F2FE8u /* the state's ticks left; 0 on its first tick */
 #define ATTRACT_DEMO 0x0F2FEAu  /* which of three demos is next */
 #define INPUT_CODE_STEP 0x0F3018u
+#define P1_HELD WORK_RAM /* its first word */
 #define P1_PRESSED 0x0F0002u
+#define P2_HELD 0x0F0006u
 #define P2_PRESSED 0x0F0008u
-#define P1_SPRITE 0x0F4120u
-#define PLAYERS_ON 0x0F424Au /* bit 0 player 1, bit 1 player 2 */
+#define DEMO_INPUT 0x0F4120u /* the next of the demo's inputs */
 #define PALETTE_CYCLE 0x0F519Cu
+#define DEMO_INPUTS 0x0F9000u /* where they're loaded, a tick's two words after another */
 
-/* The three layers at 0, 0 with their usual flags. */
-static void scroll_home(void)
+/* The three layers at 0, 0 with these flags, and layer 3's tile size on top. */
+static void scroll_home(uint16_t flags)
 {
-    static const struct {
-        uint32_t x, y, flags;
-        uint16_t value;
-    } Layer[3] = {{0x0F0018, 0x0F001C, 0x0F0012, 3},
-                  {0x0F0020, 0x0F0024, 0x0F0014, 3},
-                  {0x0F0028, 0x0F002C, 0x0F0016, 0x13}};
+    static const uint32_t Layer[3][3] = {/* x, y, flags */
+                                         {0x0F0018, 0x0F001C, 0x0F0012},
+                                         {0x0F0020, 0x0F0024, 0x0F0014},
+                                         {0x0F0028, 0x0F002C, 0x0F0016}};
     for (int i = 0; i < 3; i++) {
-        wr16(Layer[i].x, 0);
-        wr16(Layer[i].y, 0);
-        wr16(Layer[i].flags, Layer[i].value);
+        wr16(Layer[i][0], 0);
+        wr16(Layer[i][1], 0);
+        wr16(Layer[i][2], i == 2 ? flags | 0x10 : flags);
     }
 }
 
@@ -284,7 +284,7 @@ void attract_story(void)
     if (!rd16(ATTRACT_TICKS)) {
         charge(0x002580, 2 + 274);
         wr16(SOUND_REQUEST, 0);
-        scroll_home();
+        scroll_home(3);
         queue_palette(0, 0x01DEE6);
         charge(0x0025EA, -2 + 80);
         draw_map16(0x04A9BA, SCROLL1_RAM, 0xC00);
@@ -351,7 +351,7 @@ void attract_title(void)
     if (!rd16(ATTRACT_TICKS)) {
         charge(0x00263A, 2 + 318);
         wr16(SOUND_REQUEST, 0x1A);
-        scroll_home();
+        scroll_home(3);
         queue_palette(0, 0x01DEE6);
         wr16(PALETTE_CYCLE, 1);
         bool one = rd16(EPISODE) == 1;
@@ -670,7 +670,7 @@ void attract_hiscores(void)
     if (!rd16(ATTRACT_TICKS)) {
         charge(0x002B94, 2 + 274);
         wr16(SOUND_REQUEST, 0);
-        scroll_home();
+        scroll_home(3);
         queue_palette(0, 0x01DEE6);
         charge(0x002BFE, -2 + 70);
         charge(0x002C1C, 20);
@@ -691,6 +691,144 @@ void attract_hiscores(void)
     charge(0x002C56, 16);
 }
 
+/* $2E36: INSERT COIN, blinking, or INSERT COINS where a credit takes more. */
+void insert_coin_text(void)
+{
+    charge(0x002E36, 70);
+    if (!(rd16(ATTRACT_TICKS) & 0x10)) {
+        charge(0x002E76, 68);
+        draw_text_at(0x002EC2);
+    } else {
+        charge(0x002E44, -2 + 30);
+        if (rd16(COIN_A_COINS) == 1) {
+            charge(0x002E4E, -2 + 68);
+            draw_text_at(0x002E8E);
+            charge(0x002E60, 10);
+        } else {
+            charge(0x002E62, 68);
+            draw_text_at(0x002EA8);
+            charge(0x002E74, 10);
+        }
+    }
+    charge(0x002E88, 60);
+}
+
+/* $8350: this demo's recorded inputs into RAM. */
+void demo_load(void)
+{
+    charge(0x008350, 152);
+    uint32_t src = rd32(rd32(0x008388 + 4u * rd16(EPISODE)) + 4u * rd16(ATTRACT_DEMO));
+    for (uint32_t i = 0; i < 0x1000; i += 2) {
+        charge(0x00837C, 22);
+        wr16(DEMO_INPUTS + i, rd16(src + i));
+    }
+    charge(0x008382, 4 + 52);
+}
+
+/* $82F8: a tick's recorded inputs as what the players hold. */
+void demo_input(void)
+{
+    charge(0x0082F8, 132);
+    uint32_t src = rd32(DEMO_INPUT);
+    wr16(P1_HELD, rd16(src));
+    wr16(P2_HELD, rd16(src + 2));
+    wr32(DEMO_INPUT, src + 4);
+}
+
+/* The demo's first tick: its round set up as game_session does, over a frame. */
+static void demo_start(void)
+{
+    charge(0x002C80, 2 + 200);
+    scroll_home(2);
+    objects_init();
+    charge(0x002CCE, 182);
+    wr16(ATTRACT_TICKS, 1000);
+    uint32_t demo = rd32(0x002E12 + 4u * rd16(EPISODE)) + 4u * rd16(ATTRACT_DEMO);
+    wr16(ROUND, rd16(demo));
+    wr16(ROUND_BCD, rd16(demo + 2));
+    round_scroll_in(true);
+    bool done;
+    do {
+        charge(0x002D0A, 20);
+        wait_vblank();
+        charge(0x002D10, 20);
+        done = round_scroll_in(false);
+        charge(0x002D16, 14);
+    } while (!done);
+    charge(0x002D1A, -2 + 40);
+    player1_init();
+    charge(0x002D26, 60);
+    player2_init();
+    charge(0x002D38, 40);
+    draw_scene();
+    charge(0x002D44, 76);
+    wr32(0x0F306C, 0); /* ROUND_SECONDS, ROUND_TICKS */
+    wr32(0x0F3070, 0);
+    high_score_load();
+    charge(0x002D56, 20);
+    high_name_load();
+    charge(0x002D5C, 20);
+    enemies_init();
+    charge(0x002D62, 100);
+    wr16(0x0F48B0, 0);
+    wr16(0x0F48B2, 0);
+    wr16(0x0F4106, 0);
+    wr16(0x0F306A, 0);
+    warps_init();
+    charge(0x002D80, 20);
+    risers_init();
+    charge(0x002D86, 20);
+    drifters_init();
+    charge(0x002D8C, 20);
+    bobbers_init();
+    charge(0x002D92, 20);
+    sound_reset();
+    charge(0x002D98, 40);
+    wr16(SOUND_REQUEST, 0x14);
+    demo_load();
+}
+
+/* $2C58, state 2: a round, played by recorded inputs. The original goes another
+   way round where ROUND is negative, which no demo's is. */
+void attract_demo(void)
+{
+    charge(0x002C58, 34);
+    if (rd16(IO_DSW) & 0x700) {
+        charge(0x002C72, 18);
+        insert_coin_text();
+    } else {
+        charge(0x002C64, -2 + 36);
+        draw_credits(rd16(ATTRACT_TICKS));
+        charge(0x002C70, 10);
+    }
+    charge(0x002C76, 26);
+    if (!rd16(ATTRACT_TICKS))
+        demo_start();
+    charge(0x002DA6, 26);
+    charge(0x002DAE, -2 + 20);
+    draw_high_score();
+    charge(0x002DB4, 20);
+    demo_input();
+    charge(0x002DBA, 20);
+    call_original(0x00E60C, 0x002DC0); /* the players */
+    charge(0x002DC0, 20);
+    call_original(0x04B968, 0x002DC6); /* the round's objects */
+    charge(0x002DC6, 20);
+    call_original(0x012FDC, 0x002DCC); /* the enemies */
+    charge(0x002DCC, 20);
+    call_original(0x01129C, 0x002DD2); /* what touches what */
+    charge(0x002DD2, 20);
+    ladders_step();
+    charge(0x002DD8, 20);
+    risers_step();
+    charge(0x002DDE, 20);
+    drifters_step();
+    charge(0x002DE4, 20);
+    bobbers_step();
+    charge(0x002DEA, 10);
+    charge(0x002E10, 16);
+}
+
 /* From attract_loop, with credits or a start button in free play: the game,
    on the original, and the default episode again after it. extra: falling
    through to its first block. */
@@ -703,7 +841,7 @@ static void attract_start(unsigned extra)
     sound_update();
     charge(0x002442, 344);
     wr16(SOUND_REQUEST, 0x600);
-    scroll_home();
+    scroll_home(3);
     wr32(0x0F2FEE, 0);
     wr32(0x0F2FFE, 0);
     wr32(0x0F3006, 0);
@@ -739,7 +877,7 @@ static void attract_next_state(void)
     charge(0x002526, 20);
     player2_clear();
     charge(0x00252C, 78);
-    wr32(P1_SPRITE, 0x0F9000);
+    wr32(DEMO_INPUT, DEMO_INPUTS);
     wr16(ATTRACT_STATE, (uint16_t)(rd16(ATTRACT_STATE) + 1));
     if ((int16_t)rd16(ATTRACT_STATE) < 4)
         return;
@@ -790,8 +928,10 @@ void attract_loop(void)
         case 1:
             attract_title();
             break;
-        case 2: /* the demo */
-            call_original(0x002C58, 0x0024FA);
+        case 2:
+            push_return(0x0024FA);
+            attract_demo();
+            pop_return();
             break;
         default:
             attract_hiscores();

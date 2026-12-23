@@ -10,7 +10,7 @@ Status: needs-triage
 
 Each gap in list 2 is closed by a differential test, by a new master run where plain play can reach it, or by a reasoned entry in list 3.
 
-**Blocked by:** 09 (Test mode), 11 (Attract demo), 18 (Sound program, the track engine), 21 (Smoke), 24 (Episode 1, late rounds and the ending), 25 (Episode 2 to its ending), 26 (Free play, two players), and any slice split from these.
+**Blocked by:** 09 (Test mode), 32 (Attract demo, the enemies), 18 (Sound program, the track engine), 21 (Smoke), 24 (Episode 1, late rounds and the ending), 25 (Episode 2 to its ending), 26 (Free play, two players), and any slice split from these.
 
 - [ ] `coverage` prints the three lists for both programs.
 - [ ] Lists 1 and 2 are empty, and every entry in list 3 has a reason.

@@ -84,6 +84,13 @@ void call_original(uint32_t addr, uint32_t ret)
     exit(1);
 }
 
+void call_original_saved(uint32_t addr, uint32_t ret) { call_original(addr, ret); }
+void push_return(uint32_t ret)
+{
+    (void)ret;
+} /* no original below: the tests compare no live stack */
+void pop_return(void) {}
+
 void jump_original(uint32_t addr, const uint32_t regs[15])
 {
     Jumped = true;
@@ -653,6 +660,315 @@ static bool test_hiscores(void)
     return ok;
 }
 
+static uint32_t Result;
+static void port_random(void) { Result = game_random((uint16_t)In[7]); }
+static void port_draw_text(void)
+{
+    Result = draw_text(In[8], (uint16_t)In[0], (uint16_t)In[1], (uint16_t)In[2]);
+}
+static void port_draw_number(void)
+{
+    draw_number(In[8], (uint16_t)In[0], (uint16_t)In[1], (uint16_t)In[2], In[3]);
+}
+static void port_draw_credits(void) { draw_credits((uint16_t)In[5]); }
+static void port_warp_find(void) { Result = warp_find(In[7]); }
+static void port_round_scroll_in(void) { Result = round_scroll_in(In[7] != 0); }
+
+/* What the original returns in D7, the bits of mask, is the port's Result. */
+static bool result_alike(const char *name, uint32_t mask)
+{
+    if ((reg(M68K_REG_D7) & mask) == Result)
+        return true;
+    fprintf(stderr, "diff: %s: original D7 $%08X, port $%08X\n", name, reg(M68K_REG_D7), Result);
+    return false;
+}
+
+/* A round and what every one of these tests needs as main leaves it. */
+static void setup_round(uint16_t episode, uint16_t round)
+{
+    setup_attract();
+    wr16(0x0F0D5E, 0);
+    wr16(EPISODE, episode);
+    wr16(ROUND, round);
+}
+
+/* Text and numbers, the credits, the high score and the round's number. */
+static bool test_texts(void)
+{
+    bool ok = true;
+    static const uint16_t Below[] = {0, 1, 2, 3, 100, 0x7FFF, 0x8000};
+    for (int i = 0; i < 7; i++) {
+        setup();
+        In[7] = Below[i];
+        ok &= run("random", 0x0039C8, port_random, 1 << 7, false) && result_alike("random", 0xFFFF);
+    }
+    static const uint32_t Text[] = {0x002E9A, 0x002E9C, 0x002EA7}; /* the last is its 0 */
+    for (int i = 0; i < 3; i++) {
+        setup_round(1, 1);
+        In[0] = 10, In[1] = 16 + (uint32_t)i, In[2] = 5 * (uint32_t)i, In[8] = Text[i];
+        ok &= run("draw_text", 0x000E78, port_draw_text, 1 << 7, false) &&
+              result_alike("draw_text", 0xFFFFFFFF);
+    }
+    /* none, one and every digit, and those above 9 */
+    static const uint32_t Number[] = {0,          1,          0x10,       0x900,      0x8000,
+                                      0x10000,    0x700000,   0x02000000, 0x90000000, 0x12345678,
+                                      0x00100000, 0xFEDCBA98, 0x000A0000, 0x01000001};
+    for (int i = 0; i < 14; i++)
+        for (uint32_t digits = 2; digits <= 8; digits += 6) {
+            setup_round(1, 1);
+            wr32(0x0F3000, digits == 2 ? Number[i] << 16 : Number[i]);
+            In[0] = 12, In[1] = 3, In[2] = 2, In[3] = digits, In[8] = 0x0F3000;
+            ok &= run("draw_number", 0x000EEC, port_draw_number, 0, false);
+        }
+    for (uint16_t k = 0; k < 4; k++) {
+        setup_round(1, 1);
+        wr16(IO_DSW, k & 1 ? 0xB8FF : 0xBFFF);
+        wr16(CREDITS, 0x12);
+        In[5] = k & 2 ? 8 : 0x17;
+        ok &= run("draw_credits", 0x0078F2, port_draw_credits, 1 << 7, false);
+    }
+    setup_round(1, 1);
+    wr16(ROUND_BCD, 0x29);
+    ok &= run("draw_scene", 0x007ADE, draw_scene, 1 << 7, false);
+    setup();
+    ok &= run("high_score_load", 0x007A7E, high_score_load, 0, false);
+    setup();
+    ok &= run("high_name_load", 0x007A8A, high_name_load, 0, false);
+    static const uint32_t Score[] = {0x4999, 0x5000, 0x5001};
+    for (int p1 = 0; p1 < 3; p1++)
+        for (int p2 = 0; p2 < 3; p2++)
+            for (int on = 0; on < 2; on++) {
+                setup_round(1, 1);
+                wr16(GAME_ACTIVE, on ? 0xFFFF : 0);
+                wr32(0x0F3030, 0x5000);
+                wr32(0x0F4224, Score[p1]);
+                wr32(0x0F4228, Score[p2]);
+                ok &= run("draw_high_score", 0x0079E4, draw_high_score, 0, false);
+            }
+    return ok;
+}
+
+/* The players, with and without lives and for each SW2 1-2, and the best
+   scores, up to the name entry: a bare rts here. */
+static bool test_player_init(void)
+{
+    bool ok = true;
+    for (int k = 0; k < 8; k++)
+        for (int p = 0; p < 2; p++) {
+            setup_round(1, 1);
+            wr16(IO_DSW, (uint16_t)(0xBFF3 | (k & 3) << 2));
+            wr16(0x0F413A, k & 4 ? 2 : 0);
+            wr16(0x0F41BA, k & 4 ? 2 : 0);
+            wr16(0x0F6328, 0);
+            ok &= run("player_init", p ? 0x00E4F8 : 0x00E3EC, p ? player2_init : player1_init, 0,
+                      false);
+        }
+    static const uint32_t Best[] = {0x4999, 0x5000, 0x5001};
+    for (int b = 0; b < 9; b++)
+        for (uint16_t step = 0; step < 4; step++)
+            for (uint16_t due = 0; due < 2; due++) {
+                setup();
+                wr32(0x0F4224, 0x5000);
+                wr32(0x0F4228, 0x5000);
+                wr32(0x0F632E, Best[b % 3]);
+                wr32(0x0F6332, Best[b / 3]);
+                wr16(0x0F6324, due);
+                wr16(0x0F6328, step);
+                wr16(rd32(0x01F8AA + 4u * step), 0x4E75);
+                ok &= run("hiscore_check", 0x01F830, hiscore_check, 0, false);
+            }
+    return ok;
+}
+
+/* The map of every round in both episodes, started from each kind of place the
+   last one can be in, those where a layer wraps among them; then a tick of the
+   scroll, at its end and before, in each direction. */
+static bool test_scroll_in(void)
+{
+    bool ok = true;
+    static const uint32_t From[][3] = {/* MAP1, MAP2, MAP1_DRAW */
+                                       {0x090000, 0x094000, 0x090000},
+                                       {0x091010, 0x095000, 0x090A00},
+                                       {0x093E10, 0x097C00, 0x093F00}};
+    static const uint16_t Clobbered = 0xFF | 0x1F << 8;
+    for (uint16_t episode = 1; episode < 3; episode++)
+        for (uint16_t round = 1; round < 32; round++) {
+            for (int k = 0; k < 6; k++) {
+                setup_round(episode, round);
+                wr32(0x0F2FEE, From[k % 3][0]);
+                wr32(0x0F2FFE, From[k % 3][1]);
+                wr32(0x0F63C4, From[k % 3][2]);
+                wr16(0x0F63A2, 0); /* not on: a start whatever D7 is */
+                In[7] = k < 3 ? 0xFFFF : 0;
+                char name[64];
+                snprintf(name, sizeof name, "round_scroll_in, episode %d, round %d, from %d",
+                         episode, round, k);
+                ok &= run(name, 0x029D2C, port_round_scroll_in, Clobbered, false) &&
+                      result_alike(name, 0xFFFF);
+            }
+            static const uint16_t Step[][5] = {/* x, y, then SCROLLED1_X, 2_X and 2_Y */
+                                               {1, 0, 0xFF, 0xFF, 0x100},
+                                               {1, 0, 0x7F, 0xFE, 0x100},
+                                               {1, 0, 5, 10, 0x100},
+                                               {0xFFFF, 0, 0xFF01, 0xFF02, 0x100},
+                                               {0xFFFF, 0, 0xFF01, 0xFF01, 0x100},
+                                               {0, 0xFFFF, 0, 0, 2},
+                                               {0, 0xFFFF, 0, 0, 4},
+                                               {0, 1, 0, 0, 0xFFFE},
+                                               {0, 0, 0x100, 0, 0}};
+            for (int k = 0; k < 9; k++) {
+                setup_round(episode, round);
+                wr16(0x0F63A2, 1);
+                wr16(0x0F63A8, Step[k][0]);
+                wr16(0x0F63AA, Step[k][1]);
+                wr16(0x0F63AC, Step[k][2]);
+                wr16(0x0F63B4, Step[k][3]);
+                wr16(0x0F63B6, Step[k][4]);
+                In[7] = 0;
+                ok &= run("round_scroll_in, tick", 0x029D2C, port_round_scroll_in, Clobbered,
+                          false) &&
+                      result_alike("round_scroll_in, tick", 0xFFFF);
+            }
+        }
+    return ok;
+}
+
+/* What a round starts with, in every round: the enemies, the ladders as they
+   grow, the warp doors, and each place a door is or isn't. */
+static bool test_round_init(void)
+{
+    bool ok = true;
+    setup();
+    ok &= run("objects_init", 0x04E228, objects_init, 0, false);
+    for (uint16_t episode = 1; episode < 3; episode++)
+        for (uint16_t round = 0; round < 32; round++) {
+            uint16_t r = round ? round : 0xFFFF;
+            for (uint16_t players = 1; round && players < 4; players++) {
+                setup_round(episode, r);
+                wr16(PLAYERS_ON, players);
+                ok &= run("enemies_init", 0x012DB0, enemies_init, 1 << 7, false);
+            }
+            static const uint16_t Ladder[][3] = {/* state, frame, clock */
+                                                 {0, 0, 0}, {1, 0, 0}, {1, 3, 0},
+                                                 {1, 3, 1}, {1, 7, 1}, {0xFFFF, 0, 0}};
+            for (int k = 0; k < 6; k++) {
+                setup_round(episode, r);
+                wr16(0x0F4106, Ladder[k][0]);
+                wr16(0x0F4108, 6);
+                wr16(0x0F410A, Ladder[k][1]);
+                wr16(0x0F410C, 0);
+                wr16(0x0F410E, Ladder[k][2] ? 0x8000 : 0);
+                In[1] = 0; /* the original takes its high word as 0, unset */
+                ok &= run("ladders_step", 0x007E24, ladders_step, 0, false);
+            }
+            setup_round(episode, r);
+            ok &= run("warps_init", 0x017524, warps_init, 0, false);
+            /* a negative count, in most rounds, is no doors */
+            uint32_t list = round ? rd32((episode == 1 ? 0x017628u : 0x0176F0u) + 4u * r) : 0;
+            bool doors = list && !(rd16(list) & 0x8000);
+            for (uint32_t door = 0; door < (doors ? 4u : 1u); door++)
+                for (int dx = doors ? -9 : 9; dx < 10; dx++) {
+                    setup_round(episode, r);
+                    uint32_t pos = doors ? rd32(list + 2 + 4 * door) : 0x00800080;
+                    In[7] = pos + ((uint32_t)dx << 16) + (dx == 9 && door == 1);
+                    ok &= run("warp_find", 0x0175A4, port_warp_find, 1 << 7, false) &&
+                          result_alike("warp_find", 0xFFFFFFFF);
+                }
+        }
+    return ok;
+}
+
+/* A mover's state, with its first pair of sprites, for test_movers. */
+typedef struct {
+    const char *name;
+    uint32_t init, step, state, words;
+    void (*init_fn)(void), (*step_fn)(void);
+} mover;
+
+/* The three kinds of mover in every round: none yet, one, and two; then the
+   ones that are there over enough ticks to come round to their start. */
+static bool test_movers(void)
+{
+    static const mover Mover[3] = {
+        {"risers", 0x0177B8, 0x0177F4, 0x0F51A2, 36, risers_init, risers_step},
+        {"drifters", 0x017A7A, 0x017AB6, 0x0F51EA, 50, drifters_init, drifters_step},
+        {"bobbers", 0x017E26, 0x017E6A, 0x0F524E, 32, bobbers_init, bobbers_step}};
+    bool ok = true;
+    for (int m = 0; m < 3; m++) {
+        setup();
+        ok &= run(Mover[m].name, Mover[m].init, Mover[m].init_fn, 0, false);
+        for (uint16_t episode = 1; episode < 3; episode++)
+            for (uint16_t round = 0; round < 32; round++) {
+                setup_round(episode, round ? round : 0xFFFF);
+                memset(mem + Mover[m].state, 0, 2 * Mover[m].words);
+                memset(mem + 0x0F81D0, 0, 64);
+                ok &=
+                    run(Mover[m].name, Mover[m].step, Mover[m].step_fn, m == 1 ? 0 : 1 << 7, false);
+                bool any = rd16(Mover[m].state);
+                /* on from the port's own memory: run has just found it the same */
+                for (int t = 0; any && ok && t < 300; t++) {
+                    /* risers: into the top of the screen, then out of it */
+                    if (!m && (t == 40 || t == 80))
+                        wr16(0x0F81DC, t == 40 ? 0x4F : 0xFFF2);
+                    ok &= run(Mover[m].name, Mover[m].step, Mover[m].step_fn, 1 << 7, false);
+                }
+            }
+    }
+    return ok;
+}
+
+/* A tick of the demo with nothing under way, and the players, the enemies and
+   the objects bare rts's. */
+static void setup_demo(void)
+{
+    static const uint32_t Stub[] = {0x00E60C, 0x04B968, 0x012FDC, 0x01129C};
+    for (int i = 0; i < 4; i++)
+        wr16(Stub[i], 0x4E75);
+    wr16(0x0F0D5E, 0);
+    wr16(0x0F0D72, 1);
+    wr16(ROUND, 1);
+    wr16(0x0F6328, 0);
+    wr32(0x0F4120, 0x0F9000);
+    wr16(0x0F4106, 0xFFFF);
+    wr16(0x0F410A, 0);
+    for (uint32_t a = 0x0F51A2; a < 0x0F528E; a += 2)
+        wr16(a, 0);
+}
+
+/* board_frame, and D1 as the objects' routine leaves it, for the ladders. */
+static bool board_demo(bool port, uint32_t at)
+{
+    if (!port && at == 0x002DC6)
+        m68k_set_reg(M68K_REG_D1, 0);
+    return board_frame(port, at);
+}
+
+/* The demo with the players, the enemies and the objects bare rts's: its first
+   tick, with the round's setup, for each episode's three, and a later one. */
+static bool test_demo(void)
+{
+    bool ok = true;
+    for (uint16_t episode = 1; episode < 3; episode++)
+        for (uint16_t demo = 0; demo < 3; demo++)
+            for (int k = 0; k < 5; k++) {
+                /* a start; then no free play with each text, and free play */
+                static const uint16_t Ticks[] = {0, 0x3E0, 0x3F0, 0x3F0, 0x3E8};
+                setup_round(episode, 1);
+                setup_demo();
+                wr16(IO_DSW, k == 4 ? 0xB8FF : 0xBFFF);
+                wr16(0x0F0D72, k == 3 ? 2 : 1);
+                wr16(0x0F2FE8, Ticks[k]);
+                wr16(0x0F2FEA, demo);
+                wr16(GAME_ACTIVE, 0);
+                Board = board_demo;
+                char name[64];
+                snprintf(name, sizeof name, "attract_demo, episode %d, demo %d, case %d", episode,
+                         demo, k);
+                ok &= run(name, 0x002C58, attract_demo, ALL_REGS, false);
+            }
+    return ok;
+}
+
 /* Frames as they're waited for, and the stop as attract_loop comes round:
    at the port's charge there, and in the original past the same cycles. */
 static bool board_tick(bool port, uint32_t at)
@@ -662,7 +978,7 @@ static bool board_tick(bool port, uint32_t at)
     return at == (port ? 0x0023ECu : 0x00071Eu) && ++Visits[port] == 2;
 }
 
-/* One tick of attract_loop, with the demo and the game bare rts's: the end of
+/* One tick of attract_loop, with the game and most of the demo bare rts's: the end of
    each state and the round of demos, then each way to start a game. */
 static bool test_attract_loop(void)
 {
@@ -678,7 +994,7 @@ static bool test_attract_loop(void)
                 wr16(0x0F2FE6, state);
                 wr16(0x0F2FE8, last ? 1 : 200);
                 wr16(0x0F2FEA, demo);
-                wr16(0x002C58, 0x4E75);
+                setup_demo();
                 /* the story's last tick, and the high scores' */
                 wr32(0x0F638C, 0);
                 wr16(0x0F6388, 3);
@@ -753,7 +1069,32 @@ static bool test_boot(void)
     return ok;
 }
 
-int main(void)
+/* The groups, each a test of its own in CMake, so that they run at once. */
+static const struct {
+    const char *group;
+    bool (*fn)(void);
+} Tests[] = {
+    {"boot", test_boot},
+    {"boot", test_waits},
+    {"boot", test_inputs},
+    {"attract", test_leaves},
+    {"attract", test_attract_leaves},
+    {"attract", test_sound},
+    {"attract", test_story},
+    {"attract", test_title_code},
+    {"attract", test_title},
+    {"attract", test_hiscores},
+    {"attract", test_attract_loop},
+    {"round", test_texts},
+    {"round", test_player_init},
+    {"round", test_scroll_in},
+    {"round", test_round_init},
+    {"round", test_movers},
+    {"round", test_demo},
+};
+
+/* test_diff [group]: all of them, or one group's. */
+int main(int argc, char **argv)
 {
     const char *dir = SDL_getenv("RODLAND_ROMSET");
     if (!dir)
@@ -765,16 +1106,11 @@ int main(void)
     }
     timing_init();
     bool ok = true;
-    ok &= test_leaves();
-    ok &= test_inputs();
-    ok &= test_waits();
-    ok &= test_attract_leaves();
-    ok &= test_sound();
-    ok &= test_story();
-    ok &= test_title_code();
-    ok &= test_title();
-    ok &= test_hiscores();
-    ok &= test_attract_loop();
-    ok &= test_boot();
-    return ok ? 0 : 1;
+    int ran = 0;
+    for (size_t i = 0; i < sizeof Tests / sizeof *Tests; i++)
+        if (argc < 2 || !strcmp(argv[1], Tests[i].group))
+            ok &= Tests[i].fn(), ran++;
+    if (!ran)
+        fprintf(stderr, "diff: no group %s\n", argv[1]);
+    return ok && ran ? 0 : 1;
 }

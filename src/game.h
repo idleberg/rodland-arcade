@@ -30,6 +30,14 @@ void at_block(uint32_t block);
    on the stack in the reference too, if the routine waits for a frame. */
 void call_original(uint32_t addr, uint32_t ret);
 
+/* The same where the original saves D0-D6 and A0-A6 around the jsr. */
+void call_original_saved(uint32_t addr, uint32_t ret);
+
+/* Around a call from C to C whose callee still calls the original: the jsr's
+   return address on the stack, so that the original runs at its own depth. */
+void push_return(uint32_t ret);
+void pop_return(void);
+
 /* Goes on in the original at addr, never to come back, with D0-D7 and A0-A6
    as the original has them there. The C returns straight up to the host. */
 void jump_original(uint32_t addr, const uint32_t regs[15]);
@@ -42,8 +50,9 @@ void user_mode(uint32_t usp);
    under the code that polls it. */
 uint16_t sound_echo(void);
 
-/* Translated routines, each named as in re/symbols.txt, except main, which
-   is C's. Partly translated ones say so where they're defined. */
+/* Translated routines, each named as in re/symbols.txt, except main and
+   random, which are C's, and the _at helpers, which the original has inline.
+   Partly translated ones say so where they're defined. */
 void reset(void);
 void power_on_test(void);
 void ram_error(unsigned test, uint32_t addr, unsigned pos, unsigned stride);
@@ -61,6 +70,7 @@ void coinage_read(void);
 void coin_switches(void);
 void credits_update(void);
 void rng_step(void);
+uint16_t game_random(uint16_t below); /* random, $39C8 */
 void bookkeeping_call(unsigned service);
 void bookkeeping_clear(void);
 void bookkeeping_tick(void);
@@ -82,10 +92,18 @@ void palette_blink_step(void);
 void palette_cycle_step(void);
 void draw_map16(uint32_t map, uint32_t dst, uint16_t base);
 void draw_map32(uint32_t map, uint32_t dst, uint16_t base);
+uint32_t draw_text(uint32_t text, uint16_t x, uint16_t y, uint16_t colour);
+void draw_number(uint32_t src, uint16_t x, uint16_t y, uint16_t colour, unsigned digits);
+void draw_text_at(uint32_t rec);
+void draw_number_at(uint32_t rec);
 void attract_loop(void);
 void attract_story(void);
 void attract_title(void);
 void attract_hiscores(void);
+void attract_demo(void);
+void insert_coin_text(void);
+void demo_load(void);
+void demo_input(void);
 bool story_step(bool start);
 void match_input_code(uint32_t code);
 void title_code(void);
@@ -95,5 +113,25 @@ void hiscore_actors_step(void);
 void hiscore_actors_draw(void);
 void player1_clear(void);
 void player2_clear(void);
+void player1_init(void);
+void player2_init(void);
+void hiscore_check(void);
+void draw_credits(uint16_t ticks);
+void draw_high_score(void);
+void draw_scene(void);
+void high_score_load(void);
+void high_name_load(void);
+bool round_scroll_in(bool start);
+void objects_init(void);
+void enemies_init(void);
+void ladders_step(void);
+void warps_init(void);
+uint32_t warp_find(uint32_t pos);
+void risers_init(void);
+void risers_step(void);
+void drifters_init(void);
+void drifters_step(void);
+void bobbers_init(void);
+void bobbers_step(void);
 
 #endif

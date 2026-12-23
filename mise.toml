@@ -16,7 +16,7 @@ run = "cmake -B build -G Ninja && cmake --build build"
 
 [tasks.test]
 depends = ["build"]
-run = "ctest --test-dir build --output-on-failure"
+run = "ctest --test-dir build --output-on-failure -j 4"
 
 [tasks.extract]
 depends = ["build"]

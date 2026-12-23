@@ -29,9 +29,13 @@ extern uint8_t mem[MEM_SIZE];
 #define FLIP_SCREEN 0x0F0D60u
 #define CREDITS 0x0F0D62u
 #define SOUND_REQUEST 0x0F0D64u
+#define COIN_A_COINS 0x0F0D72u
 #define GAME_ACTIVE 0x0F300Eu
 #define EPISODE 0x0F3046u
 #define EPISODE_SELECT 0x0F3048u
+#define ROUND 0x0F304Au         /* from 1, or -SPECIAL_ROUND in a special one */
+#define ROUND_BCD 0x0F304Eu     /* as it's shown */
+#define PLAYERS_ON 0x0F424Au    /* bit 0 player 1, bit 1 player 2 */
 #define HISCORE_TABLE 0x0F60FCu /* 25 of 22 bytes: score, name, 2 more digits */
 
 /* Palette uploads waiting for the next vblank: four banks of 256 colours,

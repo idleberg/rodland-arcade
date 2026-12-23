@@ -8,7 +8,7 @@ Status: needs-triage
 
 A slice too big for one session is split at triage: the new parts take the next free numbers, and `Blocked by:` carries the order (milestone 1's ticket 12).
 
-**Blocked by:** 04 (Record smoke), 11 (Attract demo).
+**Blocked by:** 04 (Record smoke), 32 (Attract demo, the enemies).
 
 - [ ] `smoke`'s C frontier is at or past its last frame.
 - [ ] `mise run parity` passes on every captured run, with model misses under 1 in 10,000 in each.

@@ -1,0 +1,3 @@
+[default]
+# the addresses in re/symbols*.txt
+extend-ignore-re = ["\\b[0-9A-F]{8}\\b"]

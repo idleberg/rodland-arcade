@@ -309,3 +309,122 @@ void draw_map32(uint32_t map, uint32_t dst, uint16_t base)
     }
     charge(0x016CF4, 4 + 104);
 }
+
+/* $E78: text, bytes to a 0, on layer 3 from column x, row y, in one of 16
+   colours. Returns the address past its 0; the original does in D7.
+   $F0D5E, which main clears and nothing else writes, would stop it after one
+   character, and draw_number after one digit. */
+uint32_t draw_text(uint32_t text, uint16_t x, uint16_t y, uint16_t colour)
+{
+    charge(0x000E78, 120);
+    uint32_t dst = SCROLL3_RAM + (uint32_t)(int16_t)(x << 6) + (uint32_t)(int16_t)(y * 2);
+    uint16_t top = (uint16_t)(colour >> 4 | colour << 12);
+    for (;; dst += 0x40) {
+        charge(0x000E8C, 18);
+        uint8_t c = mem[text++];
+        if (!c)
+            break;
+        charge(0x000E92, 2 + 46);
+        wr16(dst, c | top);
+        charge(0x000EA4, 2 + 22);
+    }
+    charge(0x000EAA, 80);
+    return text;
+}
+
+/* draw_number's blocks for each digit of a word: which half it's in, the digits
+   above it in the long or in the word, a space or the digit, and the next. */
+static const struct {
+    uint32_t half, in_long, some, in_word, none, space, digit, dec, hex, put, next;
+    unsigned in_word_c, digit_c;
+} Digit[4] = {
+    {0x000FEA, 0x000FEE, 0x000FFC, 0x000FFE, 0x001006, 0x00100A, 0x001010, 0x001018, 0x00101E,
+     0x001022, 0x00102E, 26, 32},
+    {0x001032, 0x001036, 0x001044, 0x001046, 0x00104E, 0x001052, 0x001058, 0x001064, 0x00106A,
+     0x00106E, 0x00107A, 26, 48},
+    {0x00107E, 0x001082, 0x001090, 0x001092, 0x00109A, 0x00109E, 0x0010A4, 0x0010B0, 0x0010B6,
+     0x0010BA, 0x0010C6, 26, 40},
+    {0x0010CA, 0x0010CE, 0x0010DC, 0x0010DE, 0x0010E2, 0x0010EA, 0x0010F0, 0x0010FA, 0x001100,
+     0x001104, 0x001110, 18, 26},
+};
+
+/* $FEA: the word at src from its digit first (0-3) on, with leading zeros as
+   spaces. As the upper word of a long, that goes for all of it; as the lower,
+   the word before it counts too. Returns where the next digit goes. */
+static uint32_t draw_digits(uint32_t src, uint32_t dst, uint16_t top, unsigned first, bool upper,
+                            bool lower)
+{
+    for (unsigned k = first; k < 4; k++, dst += 0x40) {
+        unsigned shift = 12 - 4 * k;
+        int extra = 0;
+        uint32_t mask = 0xFFFFFFFFu << shift;
+        bool shown;
+        charge(Digit[k].half, 14);
+        if (lower) {
+            charge(Digit[k].in_long, -2 + 50);
+            shown = rd32(src - 2) & mask;
+            if (shown)
+                charge(Digit[k].some, -2 + 10);
+        } else {
+            charge(Digit[k].in_word, Digit[k].in_word_c);
+            shown = rd16(src) & mask;
+            extra = -2;
+        }
+        if (!shown) {
+            charge(Digit[k].none, (unsigned)(extra + 14));
+            if (k == 3) { /* a number's last digit always shows */
+                charge(0x0010E6, -2 + 14);
+                shown = !upper;
+            }
+        }
+        uint16_t c = 0x20;
+        if (shown) {
+            unsigned d = rd16(src) >> shift & 15;
+            charge(Digit[k].digit, Digit[k].digit_c);
+            charge(d < 10 ? Digit[k].dec : Digit[k].hex, d < 10 ? -2 + 18 : 8);
+            c = (uint16_t)(d < 10 ? '0' + d : 'A' - 10 + d);
+        } else
+            charge(Digit[k].space, -2 + 18);
+        charge(Digit[k].put, 38);
+        wr16(dst, c | top);
+        charge(Digit[k].next, -2 + 12);
+    }
+    charge(0x001114, 16);
+    return dst;
+}
+
+/* $EEC: the BCD number at src, 2 or 8 digits, placed as draw_text's. The
+   original also has the other lengths up to 8, one that shows leading zeros and
+   an error text, but only its crash screen at $478 asks for any of them, and
+   nothing gets there: the exceptions stop in a loop at $476. */
+void draw_number(uint32_t src, uint16_t x, uint16_t y, uint16_t colour, unsigned digits)
+{
+    charge(0x000EEC, 174);
+    uint32_t dst = SCROLL3_RAM + (uint32_t)(int16_t)(x << 6) + (uint32_t)(int16_t)(y * 2);
+    uint16_t top = (uint16_t)(colour >> 4 | colour << 12);
+    charge(0x000F14, 18);
+    charge(0x000F26, 22);
+    charge(0x000F32, 64);
+    if (digits == 8) {
+        charge(0x000F6A, 30);
+        dst = draw_digits(src, dst, top, 0, true, false);
+        charge(0x000F74, 50);
+        draw_digits(src + 2, dst, top, 0, false, true);
+        charge(0x000F86, 20);
+    } else
+        draw_digits(src, dst, top, 2, false, false);
+    charge(0x000F44, 108);
+}
+
+/* The two from a record in ROM: x, y and colour as longs, then the text; or
+   then the digits and the number's address. The caller charges the loads. */
+void draw_text_at(uint32_t rec)
+{
+    draw_text(rec + 12, (uint16_t)rd32(rec), (uint16_t)rd32(rec + 4), (uint16_t)rd32(rec + 8));
+}
+
+void draw_number_at(uint32_t rec)
+{
+    draw_number(rd32(rec + 16), (uint16_t)rd32(rec), (uint16_t)rd32(rec + 4),
+                (uint16_t)rd32(rec + 8), rd32(rec + 12));
+}

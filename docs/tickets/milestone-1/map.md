@@ -38,7 +38,7 @@ Milestone 1 is fully planned: every architectural decision is made (with an ADR 
 
 ## Not yet specified
 
-Nothing: milestone 1's work is feature tickets 01–28 in `../milestone-1-build/`.
+Nothing: milestone 1's work is feature tickets 01–32 in `../milestone-1-build/`.
 
 ## Out of scope
 
