@@ -5,6 +5,8 @@
 
 #include <SDL3/SDL.h>
 
+#include "miniz.h"
+
 static uint32_t rol(uint32_t x, int n) { return x << n | x >> (32 - n); }
 
 /* FIPS 180-4 */
@@ -179,7 +181,7 @@ static const rom_def *set_rom(const set_def *s, size_t i)
 
 typedef struct {
     char *path;
-    char sha1[41];
+    char sha1[41]; /* empty if it can't be read */
     uint8_t *data; /* kept only if it's a known ROM */
 } file;
 
@@ -203,7 +205,55 @@ static bool rom_size(Uint64 size)
            size == 0x80000;
 }
 
-/* Hashes every file under dir, subfolders too, that's the size of a ROM. */
+/* Adds a file the size of a ROM, or with NULL data one that can't be read.
+   Takes path and data, both for SDL_free. */
+static void add(files *fs, char *path, uint8_t *data, size_t size)
+{
+    fs->f = SDL_realloc(fs->f, (fs->n + 1) * sizeof *fs->f);
+    file *f = &fs->f[fs->n++];
+    *f = (file){.path = path};
+    if (!data)
+        return;
+    sha1(data, size, f->sha1);
+    if (known_sha1(f->sha1))
+        f->data = data;
+    else
+        SDL_free(data);
+}
+
+/* Adds the files in a zip, as <the zip's path>/<the name in it>. */
+static void scan_zip(const char *zip, files *fs)
+{
+    mz_zip_archive z;
+    mz_zip_zero_struct(&z);
+    if (!mz_zip_reader_init_file(&z, zip, 0)) {
+        add(fs, SDL_strdup(zip), NULL, 0);
+        return;
+    }
+    for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&z); i++) {
+        mz_zip_archive_file_stat st;
+        if (!mz_zip_reader_file_stat(&z, i, &st) || !rom_size(st.m_uncomp_size))
+            continue;
+        size_t size = (size_t)st.m_uncomp_size;
+        uint8_t *data = SDL_calloc(1, size); /* miniz leaves it as is for an entry with no data */
+        char *path;
+        if (data && !mz_zip_reader_extract_to_mem(&z, i, data, size, 0)) {
+            SDL_free(data);
+            data = NULL;
+        }
+        SDL_asprintf(&path, "%s/%s", zip, st.m_filename);
+        add(fs, path, data, size);
+    }
+    mz_zip_reader_end(&z);
+}
+
+static bool is_zip(const char *path)
+{
+    size_t n = strlen(path);
+    return n >= 4 && SDL_strcasecmp(path + n - 4, ".zip") == 0;
+}
+
+/* Hashes every file under dir, in subfolders and zips too, that's the size of a ROM. */
 static bool scan(const char *dir, files *fs, char *err, size_t errlen)
 {
     int count;
@@ -212,25 +262,21 @@ static bool scan(const char *dir, files *fs, char *err, size_t errlen)
         SDL_snprintf(err, errlen, "can't read %s: %s", dir, SDL_GetError());
         return false;
     }
-    fs->f = SDL_calloc(count ? count : 1, sizeof *fs->f);
     for (int i = 0; i < count; i++) {
         char *path;
         SDL_PathInfo info;
         size_t size;
         uint8_t *data;
         SDL_asprintf(&path, "%s/%s", dir, names[i]);
-        if (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE ||
-            !rom_size(info.size) || !(data = SDL_LoadFile(path, &size))) {
+        bool is_file = SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE;
+        if (is_file && is_zip(path)) {
+            scan_zip(path, fs);
             SDL_free(path);
-            continue;
+        } else if (is_file && rom_size(info.size) && (data = SDL_LoadFile(path, &size))) {
+            add(fs, path, data, size);
+        } else {
+            SDL_free(path);
         }
-        file *f = &fs->f[fs->n++];
-        f->path = path;
-        sha1(data, size, f->sha1);
-        if (known_sha1(f->sha1))
-            f->data = data;
-        else
-            SDL_free(data);
     }
     SDL_free(names);
     return true;
@@ -270,17 +316,29 @@ static const char *base_name(const char *path)
     return b;
 }
 
+/* Appends what can't be read, a zip or a file in one, to err, which holds len
+   characters. Returns its new length. */
+static size_t report_unread(const files *fs, char *err, size_t errlen, size_t len)
+{
+    for (size_t i = 0; i < fs->n && len < errlen; i++)
+        if (!fs->f[i].sha1[0])
+            len += (size_t)SDL_snprintf(err + len, errlen - len, "\n  %s: can't be read",
+                                        fs->f[i].path);
+    return len;
+}
+
 /* Lists s's missing ROMs, naming any file that has a ROM's name but not its contents. */
 static void report_missing(const files *fs, const set_def *s, char *err, size_t errlen)
 {
     size_t len = (size_t)SDL_snprintf(err, errlen, "not a complete %s romset:", s->name);
+    len = report_unread(fs, err, errlen, len);
     for (size_t i = 0; i < NROMS && len < errlen; i++) {
         const rom_def *r = set_rom(s, i);
         if (find(fs, r->sha1))
             continue;
         const char *bad = NULL;
         for (size_t j = 0; j < fs->n && !bad; j++)
-            if (SDL_strcasecmp(base_name(fs->f[j].path), r->name) == 0)
+            if (fs->f[j].sha1[0] && SDL_strcasecmp(base_name(fs->f[j].path), r->name) == 0)
                 bad = fs->f[j].path;
         if (bad)
             len += (size_t)SDL_snprintf(
@@ -307,11 +365,14 @@ bool romset_load(const char *dir, romset *rs, char *err, size_t errlen)
             best = &Sets[i];
     }
     if (!s) {
-        if (found_count(&fs, best) == 0)
-            SDL_snprintf(err, errlen,
-                         "no Rod-Land ROMs under %s (want MAME's rodland or rodlanda set)", dir);
-        else
+        if (found_count(&fs, best) == 0) {
+            size_t len = (size_t)SDL_snprintf(
+                err, errlen, "no Rod-Land ROMs under %s (want MAME's rodland or rodlanda set)",
+                dir);
+            report_unread(&fs, err, errlen, len);
+        } else {
             report_missing(&fs, best, err, errlen);
+        }
         free_files(&fs);
         return false;
     }

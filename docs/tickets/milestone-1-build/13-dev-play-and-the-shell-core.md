@@ -15,9 +15,9 @@ Status: ready-for-human
 
 **Blocked by:** 12 (Display model).
 
-- [ ] Dev play runs the game from power-on in a window, from the keyboard and from a gamepad.
+- [x] Dev play runs the game from power-on in a window, from the keyboard and from a gamepad.
 - [ ] Each of the four ROM lookups finds the ROM, and a folder without it gets ticket 11's message.
-- [ ] Reset and quit work from the cabinet keys and the window.
+- [x] Reset and quit work from the cabinet keys and the window.
 - [x] `mise run test` passes.
 
 ## Comments

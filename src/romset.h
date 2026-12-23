@@ -23,7 +23,7 @@ typedef struct {
 void sha1(const void *data, size_t size, char hex[41]);
 
 /* Loads the romset from the files anywhere under dir, matched by SHA-1 whatever
-   their names. On failure returns false and puts the reason in err. */
+   their names, and in zips too. On failure returns false and puts the reason in err. */
 bool romset_load(const char *dir, romset *rs, char *err, size_t errlen);
 
 #endif

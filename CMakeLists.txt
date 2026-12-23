@@ -38,7 +38,7 @@ endif()
 # the extract tool writes it out for the RE tools.
 add_library(romset STATIC src/romset.c)
 target_include_directories(romset PUBLIC src)
-target_link_libraries(romset PUBLIC SDL3::SDL3-static)
+target_link_libraries(romset PUBLIC SDL3::SDL3-static PRIVATE miniz)
 
 # The translated game, on flat memory (ADR 0003).
 add_library(game STATIC src/game.c src/boot.c src/vblank.c
@@ -102,9 +102,9 @@ target_link_libraries(hybrid PUBLIC game timing)
 add_executable(rodland_dev src/main.c)
 target_link_libraries(rodland_dev PRIVATE shell hybrid)
 
-# miniz, for the packed reference that capture writes and parity reads
-# (ADR 0007). Nothing that ships links it yet, so no notice (ADR 0010). The
-# release zip is the amalgamated miniz.c with no build files.
+# miniz, for the zips the romset loader reads, and for the packed reference that
+# capture writes and parity reads (ADR 0007). The release zip is the amalgamated
+# miniz.c with no build files.
 FetchContent_Declare(miniz
   URL https://github.com/richgel999/miniz/releases/download/3.1.2/miniz-3.1.2.zip
   URL_HASH SHA256=f0446d863f9c19926ad9483c523fdc42e42b8d4a6a431d27e09d49c79a140d9a)
@@ -128,7 +128,7 @@ enable_testing()
 add_executable(test_smoke tests/test_smoke.c)
 add_test(NAME smoke COMMAND test_smoke)
 add_executable(test_romset tests/test_romset.c)
-target_link_libraries(test_romset PRIVATE romset)
+target_link_libraries(test_romset PRIVATE romset miniz)
 add_test(NAME romset COMMAND test_romset)
 add_test(NAME romset_data COMMAND test_romset data)
 # 77: no RODLAND_ROMSET, as in CI (ADR 0002)
