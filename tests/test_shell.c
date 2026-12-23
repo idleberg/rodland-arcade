@@ -47,8 +47,8 @@ static void expect(unsigned system, unsigned p1, unsigned p2)
     assert((rd16(IO_P2) & 0xFF) == p2);
 }
 
-/* MAME's bits (megasys1.cpp): right, left, up, down, BUTTON1, BUTTON2 from
-   bit 0; START1 and START2 in SYSTEM's bits 0 and 1. */
+/* The bits as MAME's ports list them for rodlanda: right, left, down, up,
+   BUTTON1, BUTTON2 from bit 0; START1 and START2 in SYSTEM's bits 0 and 1. */
 static void test_pads_play(void)
 {
     expect(0xFFFF, 0xFF, 0xFF);
@@ -58,7 +58,7 @@ static void test_pads_play(void)
         unsigned port;
     } Buttons[] = {
         {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, 0xFE}, {SDL_GAMEPAD_BUTTON_DPAD_LEFT, 0xFD},
-        {SDL_GAMEPAD_BUTTON_DPAD_UP, 0xFB},    {SDL_GAMEPAD_BUTTON_DPAD_DOWN, 0xF7},
+        {SDL_GAMEPAD_BUTTON_DPAD_UP, 0xF7},    {SDL_GAMEPAD_BUTTON_DPAD_DOWN, 0xFB},
         {SDL_GAMEPAD_BUTTON_SOUTH, 0xEF},      {SDL_GAMEPAD_BUTTON_EAST, 0xDF},
         {SDL_GAMEPAD_BUTTON_BACK, 0xFF}, /* no coins: it does nothing */
     };
@@ -86,8 +86,8 @@ static void test_the_stick_moves_past_its_dead_zone(void)
         Sint16 x, y;
         unsigned port;
     } Stick[] = {
-        {32767, 0, 0xFE},    {-32768, 0, 0xFD},     {0, -32768, 0xFB},
-        {0, 32767, 0xF7},    {23170, -23170, 0xFA}, /* a full diagonal */
+        {32767, 0, 0xFE},    {-32768, 0, 0xFD},     {0, -32768, 0xF7},
+        {0, 32767, 0xFB},    {23170, -23170, 0xF6}, /* a full diagonal */
         {4000, -4000, 0xFF},                        /* a worn stick at rest */
     };
     for (int i = 0; i < (int)SDL_arraysize(Stick); i++) {
@@ -109,8 +109,8 @@ static void test_the_keyboard_is_player_1(void)
     } Keys[] = {
         {SDL_SCANCODE_RIGHT, 0xFFFF, 0xFE},
         {SDL_SCANCODE_LEFT, 0xFFFF, 0xFD},
-        {SDL_SCANCODE_UP, 0xFFFF, 0xFB},
-        {SDL_SCANCODE_DOWN, 0xFFFF, 0xF7},
+        {SDL_SCANCODE_UP, 0xFFFF, 0xF7},
+        {SDL_SCANCODE_DOWN, 0xFFFF, 0xFB},
         {SDL_SCANCODE_Z, 0xFFFF, 0xEF},
         {SDL_SCANCODE_X, 0xFFFF, 0xDF},
         {SDL_SCANCODE_1, 0xFFFE, 0xFF},
@@ -134,7 +134,7 @@ static void test_opposite_directions_are_neither(void)
     key(SDL_SCANCODE_LEFT, true);
     button(a, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, true);
     button(a, SDL_GAMEPAD_BUTTON_DPAD_UP, true);
-    expect(0xFFFF, 0xFB, 0xFF);
+    expect(0xFFFF, 0xF7, 0xFF);
     key(SDL_SCANCODE_DOWN, true);
     expect(0xFFFF, 0xFF, 0xFF);
     key(SDL_SCANCODE_LEFT, false);

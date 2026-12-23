@@ -110,16 +110,16 @@ static void events(void)
 }
 
 /* What player p holds, on any device, as the port's bits, active high:
-   right, left, up, down, BUTTON1, BUTTON2, and START on top. */
+   right, left, down, up, BUTTON1, BUTTON2, and START on top. */
 static unsigned held(int p)
 {
     static const SDL_GamepadButton Button[START + 1] = {
-        SDL_GAMEPAD_BUTTON_DPAD_RIGHT, SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_UP,
-        SDL_GAMEPAD_BUTTON_DPAD_DOWN,  SDL_GAMEPAD_BUTTON_SOUTH,     SDL_GAMEPAD_BUTTON_EAST,
+        SDL_GAMEPAD_BUTTON_DPAD_RIGHT, SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_DOWN,
+        SDL_GAMEPAD_BUTTON_DPAD_UP,    SDL_GAMEPAD_BUTTON_SOUTH,     SDL_GAMEPAD_BUTTON_EAST,
         SDL_GAMEPAD_BUTTON_START,
     };
     static const SDL_Scancode Key[2][START + 1] = {
-        {SDL_SCANCODE_RIGHT, SDL_SCANCODE_LEFT, SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_Z,
+        {SDL_SCANCODE_RIGHT, SDL_SCANCODE_LEFT, SDL_SCANCODE_DOWN, SDL_SCANCODE_UP, SDL_SCANCODE_Z,
          SDL_SCANCODE_X, SDL_SCANCODE_1},
         {[START] = SDL_SCANCODE_2}, /* player 2 has no other keys */
     };
@@ -132,7 +132,7 @@ static unsigned held(int p)
         int x = SDL_GetGamepadAxis(Pads[p], SDL_GAMEPAD_AXIS_LEFTX);
         int y = SDL_GetGamepadAxis(Pads[p], SDL_GAMEPAD_AXIS_LEFTY);
         bits |=
-            (x > DEAD_ZONE) | (x < -DEAD_ZONE) << 1 | (y < -DEAD_ZONE) << 2 | (y > DEAD_ZONE) << 3;
+            (x > DEAD_ZONE) | (x < -DEAD_ZONE) << 1 | (y > DEAD_ZONE) << 2 | (y < -DEAD_ZONE) << 3;
     }
     /* opposite directions are neither */
     if ((bits & 3) == 3)
