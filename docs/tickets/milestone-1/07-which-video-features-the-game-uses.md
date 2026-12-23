@@ -19,7 +19,7 @@ Name the routines that write each register in `re/symbols.txt`. Findings go to `
 
 ## Comments
 
-**2026-12-17, resolution:** Rod-Land uses a small, fixed part of the MS1-A video. There's one priority order, layers 1 and 2 are always 16×16 and layer 3 always 8×8, sprites use X flip and colour only, and there's one special effect: the sprite trails of the EXTRA bonus. Full findings: `docs/research/video-features.md`. The 18 routines and 13 data names are in `re/symbols.txt`, not yet round-tripped through Ghidra.
+**2026-12-17, resolution:** Rod-Land uses a small, fixed part of the MS1-A video. There's one priority order, layers 1 and 2 are always 16×16 and layer 3 always 8×8, sprites use X and Y flip and colour only, and there's one special effect: the sprite trails of the EXTRA bonus. Full findings: `docs/research/video-features.md`. The 18 routines and 13 data names are in `re/symbols.txt`, not yet round-tripped through Ghidra.
 
 - **Layers.** Only the page layout changes:
   - layers 1/2 `3`, layer 3 `$13` in attract, at game start and through episode 1;
@@ -30,7 +30,7 @@ Name the routines that write each register in `re/symbols.txt`. Findings go to `
 - **Priority.** `$84000` is `$000F` from boot on: everything enabled, priority code 0. MAME turns the PROM's code 0 into layer 1, layer 2, sprites, layer 3, bottom to top. Sprite splitting is never on, so the sprites' priority bit does nothing. All 16 PROM codes are simple stacks.
 - **Sprites.**
   - **OBJ RAM** is built once at boot by `obj_ram_build` from `OBJ_LAYOUT` and never written again. Sprite-table entries 0–`$63` are fixed 1×1, 2×2 or 4×4 meta-sprites, and `$64`–`$7F` can't be drawn.
-  - **Attributes:** the game sets colour (all 16) and X flip, never Y flip or mosaic.
+  - **Attributes:** the game sets colour (all 16) and X flip, never mosaic. (Corrected 2026-12-23: this said never Y flip either, but `episode2` uses it in scene 15.)
   - **Order:** in MAME's code, OBJ RAM entry 255 is frontmost, so a lower sprite index is in front.
   - **Buffering:** frame n shows the sprite RAM of frame n − 2.
 - **Trails.** `$84100` = `$001E` only during the EXTRA bonus (`extra_trails_on_p1`/`_p2`, about 60 frames). MAME's partial clear keeps colours 14–15, and its own comments call it a guess.
@@ -44,4 +44,4 @@ Name the routines that write each register in `re/symbols.txt`. Findings go to `
   `$84000`, `$84100` and `$84300` have no RAM copy.
 - **Open:**
   - MAME's trail effect and its sprite order aren't checked against hardware; parity follows MAME.
-  - Round index 23 of episode 2, the staff roll, test mode and the bookkeeping text screen come from the code only; no run reached them.
+  - The staff roll, test mode and the bookkeeping text screen come from the code only; no run reached them. (`episode2` has since reached round index 23.)

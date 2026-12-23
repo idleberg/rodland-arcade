@@ -1,3 +1,3 @@
 [default]
-# the addresses in re/symbols*.txt
-extend-ignore-re = ["\\b[0-9A-F]{8}\\b"]
+# the addresses in re/symbols*.txt, and $29BA and the like in the docs
+extend-ignore-re = ["\\b[0-9A-F]{8}\\b", "\\$[0-9A-F]+\\b"]

@@ -16,6 +16,10 @@ extern uint8_t mem[MEM_SIZE];
 #define IO_P2 0x080004u
 #define IO_DSW 0x080006u /* active low: high byte SW1, low byte SW2 */
 #define VREG_ACTIVE_LAYERS 0x084000u
+#define VREG_SCROLL3 0x084008u /* x, y and flags, as are the other two */
+#define VREG_SPRITE_FLAG 0x084100u
+#define VREG_SCROLL1 0x084200u
+#define VREG_SCROLL2 0x084208u
 #define VREG_SCREEN_FLAG 0x084300u
 #define VREG_SOUND_LATCH 0x084308u
 #define PALETTE_RAM 0x088000u

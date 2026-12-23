@@ -21,7 +21,7 @@ Research for [ticket 07](../tickets/milestone-1/07-which-video-features-the-game
 
 - **The game uses one priority order and never changes it.** `$84000` is `$000F` from boot on: all three layers and sprites on, priority code 0. Code 0 in the PROM is a plain stack: layer 1 at the bottom, then layer 2, then all sprites, then layer 3 on top. Sprite splitting is never turned on, so the sprites' priority bit has no effect.
 - **Layers 1 and 2 always use 16×16 tiles, layer 3 always 8×8.** Only the page layout changes, and only with the scene and episode. Every flags write during play comes from `vblank`, the IRQ 2 handler, so there are no raster effects.
-- **Sprites use colour, X flip and the sprite table's position and code, and nothing else.** No Y flip, no mosaic. OBJ RAM is built once at boot by `obj_ram_build` and never written again. It gives sprite-table entries 0–`$63` a fixed meta-sprite shape of 1×1, 2×2 or 4×4 16-pixel tiles. Entries `$64`–`$7F` can never be drawn.
+- **Sprites use colour, X and Y flip and the sprite table's position and code, and nothing else.** No mosaic. Y flip is rare: only `episode2` has shown it (section 3). OBJ RAM is built once at boot by `obj_ram_build` and never written again. It gives sprite-table entries 0–`$63` a fixed meta-sprite shape of 1×1, 2×2 or 4×4 16-pixel tiles. Entries `$64`–`$7F` can never be drawn.
 - **The sprite trail effect is used once:** during the EXTRA bonus, `$84100` is `$001E` for about 60 frames, and the flying EXTRA letters in colour 14 leave trails. MAME's emulation of this is marked as a guess.
 - **The palette is 1,024 entries of `RRRRGGGGBBBBRGBx`**, 5 bits per channel. The game's colour tables use the low bits.
 - **Screen flip is a DIP switch.** It sets bit 0 of `$84300` on each `sound_reset` and changes nothing else in the game. In MAME the flipped frame is exactly the unflipped frame rotated by 180°.
@@ -76,7 +76,7 @@ From `ms1_tmap.cpp`:
 | layer 3 `$10` | 8×8 at 2048 × 256 | boot (`main` at `$23AC`), `text_screen_init` (`$1CBE`), the staff roll (`$28394`), test mode (`$20DE4`, `$20F4C`) |
 | `$0000` | 16×16 at 4096 × 512 | boot only, from `fill_words` over `$84000`–`$843FF` |
 
-- **Run a and run b saw only the first three rows.** Run e saw the episode 2 row (layer 1 `2`, layer 2 `1`) from frame 1724, when the attract demo scrolls in its round. None of the runs got far enough for round index 23, the staff roll or test mode. Those rows come from the code alone.
+- **Run a and run b saw only the first three rows.** Run e saw the episode 2 row (layer 1 `2`, layer 2 `1`) from frame 1724, when the attract demo scrolls in its round. None of the runs got far enough for round index 23, the staff roll or test mode. The `episode2` master run has since reached round index 23, at frame 47859, with the layouts in the table. The other rows come from the code alone.
 - **Bit 4 is only ever set on layer 3.** So layers 1 and 2 are always 16×16 and layer 3 is always 8×8. The port needs all four 16×16 layouts in principle, but in practice N = 1, 2 and 3 for layers 1 and 2, and N = 0, 2 and 3 for layer 3. The whole MAME table is eight rows, so it's simpler to implement it all.
 - **Tile usage seen:**
 
@@ -179,13 +179,14 @@ MAME reads, per entry:
 | `$08` | 3–0 | colour; bit 3 is "priority" | used, all 16 values |
 | | 4–5 | ignored | bit 4 seen in 135 entry-frames of run b; ignored |
 | | 6 | X flip | used |
-| | 7 | Y flip | never seen |
+| | 7 | Y flip | used in one round of `episode2` |
 | | 11–8, 12 | mosaic, mosaic "sol" | never seen |
 | `$0A` | 8–0 | x, signed 9-bit after adding the object's x offset | |
 | `$0C` | 8–0 | y, likewise; screen row = y − 16 | |
 | `$0E` | 11–0 | tile number, plus the object's tile-number offset | |
 
-- **"Never seen"** means across runs a and b, outside the power-on test's fill patterns before frame 72.
+- **"Never seen"** means across runs a and b, and in every frame of the five master runs, outside the power-on test's fill patterns before frame 72.
+- **Y flip** wasn't seen in runs a and b. It's in `episode2`'s frames 32167–37243, in scene 15, on enemies that point upwards, and never together with X flip.
 - **Pixels.** A sprite tile is 16×16 at 4 bits per pixel, pen 15 transparent. Colour c uses palette entries `$300 + 16c` to `$30F + 16c`.
 - **`clear_sprites`** (`$16ED2`) parks all 128 entries with `SPRITE_TEMPLATE`: attribute 0, x = y = `$180`, tile 0.
 
@@ -210,7 +211,7 @@ The game writes only `$001E` and `$0000`:
 
 Run d forced the jump to `extra_bonus_p1`. `$84100` went to `$001E` at frame 9355 and back to 0 at frame 9414, and the snapshots show the letters flying up from the bottom left with rainbow trails behind them.
 
-MAME implements bit 4 in `partial_clear_sprite_bitmap`. Each frame it keeps the old sprite bitmap but clears every pixel whose colour is below the effect number (14). So colours 14 and 15 persist, and new sprites draw over them. The code is marked "guess, very unclear from the video refernece we have" and "P47 sprite trails effect.. not quite right tho". For parity the port should copy MAME's version, which is all the reference shows.
+MAME implements bit 4 in `partial_clear_sprite_bitmap`. Each frame it keeps the old sprite bitmap but clears every pixel whose colour is below the effect number (14). So colours 14 and 15 persist, and new sprites draw over them. The code is marked "guess, very unclear" and "P47 sprite trails effect.. not quite right tho". For parity the port should copy MAME's version, which is all the reference shows.
 
 ## 4. Palette (`$88000`–`$887FF`)
 
@@ -276,14 +277,14 @@ Everything the game uses:
 - **Three layers.** Layers 1 and 2 are 16×16, layer 3 is 8×8, with MAME's page layouts and wrapping scroll. Pen 15 is transparent, except on layer 1, which is drawn opaque.
 - **Fixed priority:** layer 1, layer 2, sprites, layer 3.
 - **Layer and sprite enables** from `$84000`, for the boot and text screens.
-- **Sprites through OBJ RAM.** Up to 255 objects, X flip, 16 colours, entry 255 frontmost, and the two-frame buffer.
+- **Sprites through OBJ RAM.** Up to 255 objects, X and Y flip, 16 colours, entry 255 frontmost, and the two-frame buffer.
 - **The trail mode of `$84100`** (`$001E` only).
 - **The 1,024-entry `RRRRGGGGBBBBRGBx` palette.**
-- **Screen flip** as a 180° rotation.
+- **Screen flip** as a 180° rotation. The port leaves it out (milestone 1 build ticket 12).
 
 What it can leave out:
 
-- **Sprites:** Y flip, mosaic, sprite splitting, and the sprite bank (MS1-C only).
+- **Sprites:** mosaic, sprite splitting, and the sprite bank (MS1-C only).
 - **Priority:** priority codes other than 0.
 - **Layers:** flags bits 2–3, and mid-frame register changes.
 
@@ -291,7 +292,7 @@ What it can leave out:
 
 - **The trail effect is MAME's guess.** How the board really keeps and clears sprite pixels with `$84100` bit 4 isn't known. Parity is against MAME, so the port copies MAME. The real board may differ in which pixels persist.
 - **Which way the board orders sprites isn't checked against hardware.** MAME's code makes OBJ RAM entry 255 frontmost, against its own comment. Overlapping sprites in Rod-Land would show which is right, but parity follows MAME's code.
-- **Round index 23 of episode 2, the staff roll, test mode and the bookkeeping text screen were not reached.** Their layer layouts and `$84000` values come from the code, not from runs.
+- **The staff roll, test mode and the bookkeeping text screen were not reached.** Their layer layouts and `$84000` values come from the code, not from runs.
 - **The scene behind the staff roll's layer 3 write isn't traced.** The code at `$28250`–`$283A8` sits next to staff-roll strings, but only one caller was found, a branch at `$281F8`, and the scene wasn't run.
 
 ## Appendix: how the MAME runs were taken

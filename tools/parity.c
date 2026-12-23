@@ -5,7 +5,9 @@
    the model are reported as model misses (ADR 0008). Stops at the first
    difference outside the parity mask, which is 512 bytes below each stack
    pointer, the user stack between the port's and the original's, and
-   VBLANK_FLAG where MAME dumped in the middle of wait_vblank's clr. It
+   VBLANK_FLAG where MAME dumped in the middle of wait_vblank's clr. At each
+   SHOT frame in the log it draws the port's frame and compares it with MAME's
+   shot_<n>.png, pixel for pixel; one that differs is saved as port_<n>.png. It
    prints the C frontier. --untrapped runs every routine on Musashi. Run from
    the repo root, for re/symbols.txt. Never shipped.
 
@@ -24,6 +26,7 @@
 #include "ref.h"
 #include "romset.h"
 #include "timing.h"
+#include "video.h"
 
 #define DUMP_SIZE 0x1E800L
 #define STACK_DEAD 0x200u
@@ -42,12 +45,15 @@ typedef struct {
     uint32_t wait_cycle; /* the wait_vblank entry after it, likewise */
     size_t echo;         /* this frame's $80008 reads, in Echo */
     size_t echo_len;
+    bool shot; /* a SHOT line: compare the picture too */
 } frame;
 
 static frame *Frames; /* [1..Last] */
-static long Last, LogFrames, TraceFrames, Compared, Missed;
+static long Last, LogFrames, TraceFrames, Compared, Missed, LastShot, Shots;
 static uint16_t *Echo;
 static size_t EchoLen, EchoCap;
+static romset Rs;
+static const char *RefDir;
 static ref_reader *Ram;
 static const uint8_t *Dump;
 static struct {
@@ -77,11 +83,16 @@ static void read_log(const char *path, uint16_t *dsw)
         die("can't read ", path);
     char line[256];
     unsigned a, b, c;
+    long n;
     bool have_dsw = false;
     while (fgets(line, sizeof line, f)) {
         if (sscanf(line, "dsw %x", &a) == 1)
             *dsw = (uint16_t)a, have_dsw = true;
-        else if (sscanf(line, "%4x %4x %4x", &a, &b, &c) == 3) {
+        else if (sscanf(line, "SHOT %ld", &n) == 1) {
+            at(n)->shot = true;
+            if (n > LastShot)
+                LastShot = n;
+        } else if (sscanf(line, "%4x %4x %4x", &a, &b, &c) == 3) {
             frame *fr = at(++LogFrames);
             fr->in[0] = (uint16_t)a, fr->in[1] = (uint16_t)b, fr->in[2] = (uint16_t)c;
         }
@@ -204,6 +215,50 @@ static bool compare(long n)
     return true;
 }
 
+/* Draws frame n, and at a SHOT compares it with MAME's screenshot. Every
+   frame goes through video_frame: the sprites it shows are from earlier ones. */
+static void picture(long n)
+{
+    static uint32_t px[SCREEN_H][SCREEN_W];
+    if (!Frames[n].shot) {
+        video_frame(&Rs, NULL);
+        return;
+    }
+    video_frame(&Rs, px);
+    char path[4096];
+    snprintf(path, sizeof path, "%s/shot_%ld.png", RefDir, n);
+    SDL_Surface *png = SDL_LoadPNG(path);
+    SDL_Surface *shot = SDL_ConvertSurface(png, SDL_PIXELFORMAT_XRGB8888);
+    if (!shot)
+        die("can't read a SHOT frame's screenshot; `mise run capture` writes it: ", path);
+    if (shot->w != SCREEN_W || shot->h != SCREEN_H)
+        die("not 256x224: ", path);
+    long bad = 0;
+    int bx = 0, by = 0;
+    uint32_t want = 0;
+    for (int y = SCREEN_H; y--;)
+        for (int x = SCREEN_W; x--;) {
+            uint32_t p =
+                ((const uint32_t *)((const uint8_t *)shot->pixels + y * shot->pitch))[x] & 0xFFFFFF;
+            if (p != px[y][x])
+                bad++, bx = x, by = y, want = p;
+        }
+    SDL_DestroySurface(shot);
+    SDL_DestroySurface(png);
+    if (bad) {
+        printf("parity: frame %ld: %ld pixels differ from %s, first at %d,%d: reference #%06X, "
+               "port #%06X\n",
+               n, bad, path, bx, by, want, px[by][bx]);
+        snprintf(path, sizeof path, "%s/port_%ld.png", RefDir, n);
+        SDL_Surface *port =
+            SDL_CreateSurfaceFrom(SCREEN_W, SCREEN_H, SDL_PIXELFORMAT_XRGB8888, px, sizeof px[0]);
+        if (SDL_SavePNG(port, path))
+            printf("parity: the port's is %s\n", path);
+        exit(1);
+    }
+    Shots++;
+}
+
 /* The frontend, at line 240 of frame Frame. */
 static void frontend(void)
 {
@@ -221,6 +276,7 @@ static void frontend(void)
             exit(1);
         Compared++;
     }
+    picture(n);
     for (int i = 0; i < 3; i++)
         wr16(0x080000 + 2u * (unsigned)i, fr->in[i]);
     /* The clock re-anchors only on a settled frame's IRQ 2: the spin is all waiting,
@@ -239,7 +295,7 @@ int main(int argc, char **argv)
         fputs("usage: parity [--untrapped] <log> <refdir>\n", stderr);
         return 2;
     }
-    const char *log = argv[argc - 2], *ref = argv[argc - 1];
+    const char *log = argv[argc - 2], *ref = RefDir = argv[argc - 1];
     const char *dir = SDL_getenv("RODLAND_ROMSET");
     if (!dir) {
         puts("parity: skipped, no romset (RODLAND_ROMSET)");
@@ -251,9 +307,8 @@ int main(int argc, char **argv)
         printf("parity: skipped, no reference %s; `mise run capture` writes it\n", path);
         return 77;
     }
-    static romset rs;
     char err[1024];
-    if (!romset_load(dir, &rs, err, sizeof err))
+    if (!romset_load(dir, &Rs, err, sizeof err))
         die(err, "");
     if (!(Frames = calloc(MAX_FRAMES + 1, sizeof *Frames)))
         die("out of memory", "");
@@ -265,8 +320,10 @@ int main(int argc, char **argv)
     Last = LogFrames < TraceFrames ? LogFrames : TraceFrames;
     if (Last < 1)
         die("no frames in ", log);
+    if (LastShot > Last)
+        die("a SHOT past the last frame of ", log);
 
-    hybrid_init(rs.main, sizeof rs.main, dsw);
+    hybrid_init(Rs.main, sizeof Rs.main, dsw);
     for (int i = 0; i < 3; i++)
         wr16(0x080000 + 2u * (unsigned)i, Frames[1].in[i]);
     sync_for(1);
@@ -277,6 +334,7 @@ int main(int argc, char **argv)
 
     printf("parity: frames 1-%ld match in all %ld settled frames%s (%.1f s)\n", Last, Compared,
            Traps ? "" : ", untrapped", s);
+    printf("parity: %ld screenshots match\n", Shots);
     printf("parity: model misses: %ld; the bar is 1 in 10,000 ticks%s\n", Misses,
            Misses * 10000 > Compared ? ", and this run is over it" : "");
     if (Frontier > 0)

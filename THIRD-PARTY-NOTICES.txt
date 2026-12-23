@@ -12,6 +12,10 @@ Ported from MAME's source, BSD-3-Clause:
   Copyright (c) Angelo Salese, David Haywood
 - src/mame/jaleco/megasys1.cpp, rodland_gfx_unmangle()
   Copyright (c) Luca Elia, David Haywood
+- src/mame/jaleco/ms1_tmap.cpp, the tilemap layouts and tile format
+  Copyright (c) Luca Elia
+- src/mame/jaleco/megasys1_v.cpp, the layer order and the sprites
+  Copyright (c) Luca Elia, David Haywood
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are met:
