@@ -44,7 +44,7 @@ target_link_libraries(romset PUBLIC SDL3::SDL3-static PRIVATE miniz)
 
 # The translated game, on flat memory (ADR 0003).
 add_library(game STATIC src/game.c src/boot.c src/vblank.c
-  src/sound.c src/attract.c src/round.c src/video.c)
+  src/sound.c src/soundprog.c src/attract.c src/round.c src/video.c)
 target_include_directories(game PUBLIC src)
 
 # The shell (ADR 0012), around the hybrid now and the release build later.
@@ -174,6 +174,10 @@ target_link_libraries(test_ref PRIVATE ref miniz)
 add_test(NAME ref COMMAND test_ref $<TARGET_FILE:pack>)
 add_executable(test_diff tests/test_diff.c)
 target_link_libraries(test_diff PRIVATE game romset timing)
+add_executable(test_sound tests/test_sound.c)
+target_link_libraries(test_sound PRIVATE game romset timing ym)
+add_test(NAME sound_data COMMAND test_sound)
+set_tests_properties(sound_data PROPERTIES SKIP_RETURN_CODE 77)
 foreach(group boot attract round)
   add_test(NAME diff_${group} COMMAND test_diff ${group})
   set_tests_properties(diff_${group} PROPERTIES SKIP_RETURN_CODE 77)
