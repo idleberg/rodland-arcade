@@ -16,6 +16,10 @@ Ported from MAME's source, BSD-3-Clause:
   Copyright (c) Luca Elia
 - src/mame/jaleco/megasys1_v.cpp, the layer order and the sprites
   Copyright (c) Luca Elia, David Haywood
+- src/devices/sound/okim6295.cpp, the OKI M6295's commands, voices and volumes
+  Copyright (c) Mirko Buffoni, Aaron Giles
+- src/devices/sound/okiadpcm.cpp, the OKI's ADPCM decoder
+  Copyright (c) Andrew Gardner, Aaron Giles
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are met:

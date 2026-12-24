@@ -25,6 +25,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "chips.h"
 #include "game.h"
 #include "hybrid.h"
 #include "m68k.h"
@@ -416,6 +417,7 @@ int main(int argc, char **argv)
     if (LastShot > Last)
         die("a SHOT past the last frame of ", log);
 
+    ChipsRender = false;
     hybrid_init(&Rs, dsw);
     for (int i = 0; i < 3; i++)
         wr16(0x080000 + 2u * (unsigned)i, Frames[1].in[i]);

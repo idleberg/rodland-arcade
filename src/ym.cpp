@@ -64,3 +64,13 @@ uint8_t ym_status(int64_t now)
     Board.run_to(now);
     return Chip.read_status();
 }
+
+void ym_render(float (*out)[2], int n)
+{
+    for (; n > 0; n--, out++) {
+        ymfm::ym2151::output_data s;
+        Chip.generate(&s);
+        for (int side = 0; side < 2; side++)
+            (*out)[side] = (float)s.data[side] / 32768;
+    }
+}

@@ -15,6 +15,9 @@ void ym_reset(void);
 void ym_write(unsigned port, uint8_t value, int64_t now);
 /* Bit 0 timer A's flag, bit 1 timer B's, bit 7 busy. */
 uint8_t ym_status(int64_t now);
+/* The next n samples, one per 128 cycles, left and right, each from -1 to 1. It leaves
+   the timers and the busy flag alone, so nothing has to be rendered for them. */
+void ym_render(float (*out)[2], int n);
 
 #ifdef __cplusplus
 }

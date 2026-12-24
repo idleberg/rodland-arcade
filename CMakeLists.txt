@@ -113,8 +113,12 @@ endif()
 add_library(ym STATIC src/ym.cpp)
 target_include_directories(ym PUBLIC src)
 target_link_libraries(ym PRIVATE ymfm)
+# The sound chips' audio. The OKIs are our own C, from MAME's.
+add_library(chips STATIC src/chips.c src/oki.c)
+target_include_directories(chips PUBLIC src)
+target_link_libraries(chips PRIVATE ym)
 add_library(hybrid STATIC src/hybrid.c src/soundcpu.c)
-target_link_libraries(hybrid PUBLIC game timing romset PRIVATE ym)
+target_link_libraries(hybrid PUBLIC game timing romset chips PRIVATE ym)
 
 # Dev play: the game in a window, on the hybrid. The release build, rodland,
 # comes back once nothing calls Musashi (milestone 1 build, ticket 28).
@@ -158,6 +162,9 @@ add_test(NAME timing COMMAND test_timing)
 add_executable(test_ym tests/test_ym.c)
 target_link_libraries(test_ym PRIVATE ym)
 add_test(NAME ym COMMAND test_ym)
+add_executable(test_chips tests/test_chips.c)
+target_link_libraries(test_chips PRIVATE chips)
+add_test(NAME chips COMMAND test_chips)
 add_executable(test_hybrid tests/test_hybrid.c)
 target_link_libraries(test_hybrid PRIVATE hybrid romset)
 add_test(NAME hybrid_data COMMAND test_hybrid)

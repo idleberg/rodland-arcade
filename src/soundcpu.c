@@ -7,12 +7,13 @@
 
 #include <SDL3/SDL.h>
 
+#include "chips.h"
 #include "hybrid.h"
 #include "m68k.h"
 #include "timing.h"
 #include "ym.h"
 
-#define OKI2_END 0x0C0004u
+#define CHIP_SIZE 4     /* each chip's registers: two words, on their low bytes */
 #define RESET_CYCLES 35 /* the reset exception: Musashi has 40 */
 
 uint32_t SndPc;
@@ -26,7 +27,8 @@ static int Initial, Remaining;
 static int64_t Clock7; /* 7 MHz cycles since power-on */
 static uint16_t Echo;
 static bool Held;
-static void *Main, *Sound; /* Musashi's contexts, each while the other runs */
+static const uint8_t *Oki1, *Oki2; /* their samples */
+static void *Main, *Sound;         /* Musashi's contexts, each while the other runs */
 
 /* The sound program has a thread of its own, because the C stops wherever it's
    caught up, however deep in its calls. The two threads never run at once: each
@@ -47,10 +49,10 @@ static int64_t sound_cycle(int64_t cycle) { return (cycle * 7 + 5) / 6; }
 unsigned soundcpu_read(unsigned a, int n)
 {
     a &= SND_MEM_SIZE - 1;
-    if (a >= LATCH_IN && a < OKI2_END) {
+    if (a >= LATCH_IN && a < OKI2 + CHIP_SIZE) {
         if (a - LATCH_IN < 2)
             return soundcpu_command();
-        if (a - YM2151 < 4) /* a word, on its low byte */
+        if (a - YM2151 < CHIP_SIZE)
             return a & 2 ? ym_status(Clock7) : 0xFF;
         return 0; /* the OKIs' status too, as MAME has it (docs/research/sound-chip-cores.md) */
     }
@@ -66,9 +68,13 @@ void soundcpu_write(unsigned a, unsigned v, int n)
     if (a < SND_RAM) {
         if (a - LATCH_OUT < 2)
             Echo = (uint16_t)v;
-        else if (a - YM2151 < 4)
-            ym_write(a >> 1 & 1, (uint8_t)v, Clock7);
-        return; /* ROM, and the OKIs until ticket 19 */
+        else if (a - YM2151 < CHIP_SIZE)
+            chips_ym_write(a >> 1 & 1, (uint8_t)v, Clock7);
+        else if (a - OKI1 < CHIP_SIZE)
+            chips_oki_write(0, (uint8_t)v, Clock7);
+        else if (a - OKI2 < CHIP_SIZE)
+            chips_oki_write(1, (uint8_t)v, Clock7);
+        return; /* else ROM */
     }
     for (int i = n; i--; v >>= 8) {
         unsigned b = snd_addr(a + (unsigned)i);
@@ -177,7 +183,6 @@ static void start(int64_t at)
     Clock7 = at + RESET_CYCLES;
     Restart = true;
     leave();
-    ym_reset();
 }
 
 void soundcpu_hold(bool held, int64_t cycle)
@@ -186,19 +191,25 @@ void soundcpu_hold(bool held, int64_t cycle)
         return;
     soundcpu_run_to(cycle);
     Held = held, SndPc = 0;
+    int64_t at = cycle * 7 / 6; /* not where the instruction it was held in would end */
+    chips_reset(at);            /* silent from here on: while it's held, nothing writes to them */
     if (!held)
-        start(cycle * 7 / 6); /* not where the instruction it was held in would end */
+        start(at);
 }
+
+void soundcpu_line240(int64_t cycle) { chips_line240(sound_cycle(cycle)); }
 
 void soundcpu_power_on(void)
 {
     Echo = 0, SndPc = 0;
     Held = SndRan = false;
     start(0);
+    chips_power_on(Oki1, Oki2);
 }
 
-void soundcpu_init(const uint8_t *program, size_t size)
+void soundcpu_init(const uint8_t *program, size_t size, const uint8_t *oki1, const uint8_t *oki2)
 {
+    Oki1 = oki1, Oki2 = oki2;
     if (!Main) {
         Main = malloc(m68k_context_size()), Sound = malloc(m68k_context_size());
         ToSound = SDL_CreateSemaphore(0), ToMain = SDL_CreateSemaphore(0);

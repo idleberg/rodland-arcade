@@ -391,6 +391,7 @@ static void sync_at(uint32_t addr, bool in_c)
 static void sound_line240(void)
 {
     sound_catch_up(Line240 + FRAME_CYCLES);
+    soundcpu_line240(Line240 + FRAME_CYCLES);
     SndPolling = snd_polling(SndPc);
     if (Sync.traced) {
         bool polling = snd_polling(Sync.snd_pc);
@@ -545,7 +546,7 @@ void hybrid_init(const romset *rs, uint16_t dsw)
     for (int i = 0; i < (int)(sizeof Translated / sizeof *Translated); i++)
         Trap[Translated[i].addr / 2] = (int8_t)(i + 1);
     timing_init();
-    soundcpu_init(rs->sound, sizeof rs->sound);
+    soundcpu_init(rs->sound, sizeof rs->sound, rs->oki1, rs->oki2);
     hybrid_reset();
 }
 

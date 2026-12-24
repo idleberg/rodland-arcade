@@ -23,14 +23,17 @@ extern uint32_t SndPc; /* the instruction or C block it was in when last caught 
 extern bool SndRan;    /* Musashi has run some of the sound program */
 extern bool SndActive; /* Musashi's memory callbacks are the sound side's */
 
-/* The program at 0. Musashi must be initialised, and soundcpu_power_on comes next. */
-void soundcpu_init(const uint8_t *program, size_t size);
+/* The program at 0, and the OKIs' samples, which aren't copied. Musashi must be
+   initialised, and soundcpu_power_on comes next. */
+void soundcpu_init(const uint8_t *program, size_t size, const uint8_t *oki1, const uint8_t *oki2);
 /* Power-on, but the RAM stays as it is. */
 void soundcpu_power_on(void);
 
 /* Runs it to the first instruction boundary, or block in C, at or after main's cycle. Safe
    inside one of main's instructions on Musashi. */
 void soundcpu_run_to(int64_t cycle);
+/* At line 240, once it's run up to there: the frame's audio is whole (chips.h). */
+void soundcpu_line240(int64_t cycle);
 /* The reset line, from main's cycle on. Released, the program starts over. */
 void soundcpu_hold(bool held, int64_t cycle);
 

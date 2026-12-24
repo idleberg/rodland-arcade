@@ -63,9 +63,11 @@ extern long SndSettled;      /* frames where the reference's was */
 extern long HandshakeMisses; /* where sync overrode a command, an echo or a reset's frame */
 
 extern bool Traps;             /* run the translations; else Musashi runs everything */
-extern void (*Frontend)(void); /* called at each line 240, before IRQ 2 is taken */
+extern void (*Frontend)(void); /* called at each line 240, before IRQ 2 is taken, with
+                                  the frame's audio in ChipsAudio */
 
-/* Powers on at line 240 with both programs and the DIP word. */
+/* Powers on at line 240 with both programs and the DIP word. The OKIs go on reading
+   their samples from rs. */
 void hybrid_init(const romset *rs, uint16_t dsw);
 
 /* The board's reset: both programs start over, as frame 0. RAM and the DIP
