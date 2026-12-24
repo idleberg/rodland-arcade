@@ -14,13 +14,15 @@ uint8_t snd_mem[SND_MEM_SIZE];
 #define SEQ_TABLE 0x009000u /* per code, 16 tracks' sequences, null for none */
 
 /* By a command's high byte: where the group's code is, its header, the first
-   track it uses, and the block that tests for it. */
+   track it uses and which of the 16 that is, and the block that tests for it. */
 static const struct {
-    uint32_t code, header, tracks, blk;
+    uint32_t code, header, tracks;
+    uint16_t channel;
+    uint32_t blk;
 } Groups[6] = {
-    {0x0EBBC8, 0x0EBC34, 0x0E7D00, 0},        {0x0EBBCC, 0x0EBC44, 0x0E9C40, 0x000542},
-    {0x0EBBD0, 0x0EBBE4, 0x0E0FA0, 0x000596}, {0x0EBBD4, 0x0EBBF4, 0x0E2AF8, 0x0005E6},
-    {0x0EBBD8, 0x0EBC04, 0x0E3E80, 0x00063A}, {0x0EBBDC, 0x0EBC14, 0x0E5DC0, 0x00068E},
+    {G0_CODE, 0x0EBC34, 0x0E7D00, 0, 0},         {0x0EBBCC, 0x0EBC44, G1_TRACKS, 0, 0x000542},
+    {0x0EBBD0, 0x0EBBE4, 0x0E0FA0, 8, 0x000596}, {0x0EBBD4, 0x0EBBF4, 0x0E2AF8, 6, 0x0005E6},
+    {0x0EBBD8, 0x0EBC04, 0x0E3E80, 0, 0x00063A}, {0x0EBBDC, 0x0EBC14, 0x0E5DC0, 0, 0x00068E},
 };
 
 /* $18B6: polls until the chip has taken the last write. */
@@ -70,19 +72,21 @@ static void ym_write_raw(uint16_t reg, uint16_t value)
 static void release_tracks(uint32_t blk, unsigned entry_c, uint32_t track, uint16_t channel,
                            uint16_t count)
 {
+    uint16_t d2 = SndD2High; /* the original saves its registers */
     snd_charge(blk - (channel ? 0x10 : 0x0E), entry_c);
     snd_wr16(LOOP_COUNT, count);
     do {
         snd_charge(blk, 18);
-        snd_call_original_saved(0x001C5A, track, channel); /* release_track */
+        snd_release_track(track, channel);
         snd_charge(blk + 4, 18);
-        snd_call_original_saved(0x001F2E, track, channel); /* fm_set_volume */
+        snd_fm_set_volume(track, channel);
         snd_charge(blk + 8, 56);
         channel++;
         track += snd_rd32(TRACK_SIZE);
         snd_wr16(LOOP_COUNT, snd_rd16(LOOP_COUNT) - 1);
     } while (snd_rd16(LOOP_COUNT));
     snd_charge(blk + 0x18, -2 + 148);
+    SndD2High = d2;
 }
 
 /* What a new code sets in a track; $10, the instrument, stays. */
@@ -131,11 +135,12 @@ void snd_track_init_b(uint32_t seq, uint32_t track, uint16_t channel, uint16_t c
     track_init(0x0009C8, 0x000AA0, 672, seq, track, channel, code);
 }
 
-/* $766, $91C, $AB8, from entry: the code's sequences on a group's tracks from
-   channel on. first is the first bsr of the run of them. */
+/* $766, $91C, $AB8, from entry: the code's sequences on a group's tracks. first is
+   the first bsr of the run of them. */
 static void start_code(uint32_t entry, uint32_t first, unsigned entry_c, unsigned group,
-                       uint16_t channel, uint16_t code)
+                       uint16_t code)
 {
+    uint16_t channel = Groups[group].channel;
     uint32_t seq = SEQ_TABLE + 4u * channel + 0x40u * code, track = Groups[group].tracks,
              blk = first;
     snd_charge(entry, entry_c);
@@ -162,6 +167,41 @@ static void cmd_fade_out(void)
     snd_charge(0x000760, 148);
 }
 
+/* tick_group0 to tick_group5, blocks from blk: a step of each of a group's tracks. The
+   music's also counts down to the next step of its fade. */
+static void tick_group(unsigned group, uint32_t blk)
+{
+    uint32_t header = Groups[group].header, track = Groups[group].tracks;
+    unsigned entry_c = 50;
+    if (!group) {
+        snd_charge(blk, 34);
+        if (snd_rd16(MUSIC_FADING)) {
+            snd_charge(blk + 0x0E, 2 + 20);
+            snd_wr16(FADE_TIMER, snd_rd16(FADE_TIMER) - 1);
+        }
+        entry_c = 38;
+        blk += 0x14;
+    }
+    for (uint16_t i = Groups[group].channel; i < 16; i++, track += 0x1F4) {
+        snd_charge(blk, entry_c);
+        blk += entry_c == 50 ? 0x14 : 0x0E;
+        entry_c = 38;
+        if (i < 8)
+            snd_fm_track_tick(header, track, i);
+        else
+            snd_oki_track_tick(i >= 12, header, track, (uint16_t)(1 << (i & 3)));
+    }
+    if (!group) {
+        snd_charge(blk, 26);
+        if (!snd_rd16(FADE_TIMER)) {
+            snd_charge(blk + 0x0A, 2 + 20);
+            snd_wr16(FADE_TIMER, 96);
+        }
+        blk += 0x12;
+    }
+    snd_charge(blk, 16);
+}
+
 /* $AF6: one step of every group with a code. An earlier group's tracks claim
    their channels from the later ones, and the music mutes group 1. */
 static void timer_tick(void)
@@ -181,7 +221,7 @@ static void timer_tick(void)
         if (!snd_rd16(ACTIVE_CODES + 2 * i))
             continue;
         snd_charge(Order[i].call, 2 + 18);
-        snd_call_original(Order[i].tick);
+        tick_group(Order[i].group, Order[i].tick);
         if (!Order[i].group) {
             snd_charge(0x000B6E, 20);
             snd_wr16(G1_MUTED, 1);
@@ -206,7 +246,7 @@ static void take_code(uint32_t blk, unsigned group, uint16_t code)
     snd_charge(blk + 0x1A, group == 2 ? 56 : 62);
     snd_wr16(Groups[group].code, code);
     if (group == 2) {
-        start_code(0x000AB8, 0x000AD0, 118, group, 8, code);
+        start_code(0x000AB8, 0x000AD0, 118, group, code);
         return;
     }
     if (group == 3)
@@ -215,9 +255,9 @@ static void take_code(uint32_t blk, unsigned group, uint16_t code)
         release_tracks(0x0006F6, 154, Groups[group].tracks, 0, 8);
     snd_charge(blk + 0x32, 12);
     if (group == 3)
-        start_code(0x00091C, 0x000934, 118, group, 6, code);
+        start_code(0x00091C, 0x000934, 118, group, code);
     else
-        start_code(0x000766, 0x00077C, 116, group, 0, code);
+        start_code(0x000766, 0x00077C, 116, group, code);
 }
 
 /* $4C2: one timer-A tick, from main's command to the jump back to main_loop. The

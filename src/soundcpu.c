@@ -12,11 +12,8 @@
 #include "timing.h"
 #include "ym.h"
 
-#define RAM_MIRROR 0x0F0000u
 #define OKI2_END 0x0C0004u
-#define RESET_CYCLES 35    /* the reset exception: Musashi has 40 */
-#define SENTINEL 0xFFFFF0u /* return address past the 20-bit bus: never real code */
-#define STACK_TOP 0x0F0000u
+#define RESET_CYCLES 35 /* the reset exception: Musashi has 40 */
 
 uint32_t SndPc;
 bool SndRan, SndActive;
@@ -58,10 +55,8 @@ unsigned soundcpu_read(unsigned a, int n)
         return 0; /* the OKIs' status too, as MAME has it (docs/research/sound-chip-cores.md) */
     }
     unsigned v = 0;
-    for (int i = 0; i < n; i++) {
-        unsigned b = (a + (unsigned)i) & (SND_MEM_SIZE - 1);
-        v = v << 8 | snd_mem[b >= RAM_MIRROR ? b - SND_RAM_SIZE : b];
-    }
+    for (int i = 0; i < n; i++)
+        v = v << 8 | snd_mem[snd_addr(a + (unsigned)i)];
     return v;
 }
 
@@ -76,9 +71,9 @@ void soundcpu_write(unsigned a, unsigned v, int n)
         return; /* ROM, and the OKIs until ticket 19 */
     }
     for (int i = n; i--; v >>= 8) {
-        unsigned b = (a + (unsigned)i) & (SND_MEM_SIZE - 1);
+        unsigned b = snd_addr(a + (unsigned)i);
         if (b >= SND_RAM)
-            snd_mem[b >= RAM_MIRROR ? b - SND_RAM_SIZE : b] = (uint8_t)v;
+            snd_mem[b] = (uint8_t)v;
     }
 }
 
@@ -135,72 +130,14 @@ void snd_write(uint32_t reg, uint16_t v, unsigned after)
 }
 
 static unsigned reg(int r) { return m68k_get_reg(NULL, (m68k_register_t)r); }
-static void set_reg(int r, unsigned v) { m68k_set_reg((m68k_register_t)r, v); }
 
-/* ym_write, called from Musashi. It leaves D3 and A3 as the original does. D6, its
-   last status, nothing reads. */
-static void ym_write_regs(void)
-{
-    uint16_t channel = (uint16_t)reg(M68K_REG_D7);
-    if (!snd_rd16(G1_MUTED)) {
-        set_reg(M68K_REG_D3, 2u * channel);
-        set_reg(M68K_REG_A3, FM_CLAIMED + 2u * channel);
-    }
-    snd_ym_write((uint16_t)reg(M68K_REG_D0), (uint16_t)reg(M68K_REG_D1), channel);
-}
-
-/* Whole translations, which Musashi's calls are trapped to. Those called from C
-   alone aren't here. */
-static void (*translated(uint32_t pc))(void)
-{
-    switch (pc) {
-    case 0x000400:
-        return snd_reset;
-    case 0x001866:
-        return ym_write_regs;
-    default:
-        return NULL;
-    }
-}
-
-/* One step: a translated routine, or one instruction. */
+/* One instruction on Musashi. */
 static void step(void)
 {
-    uint32_t pc = reg(M68K_REG_PC);
-    void (*fn)(void) = Traps ? translated(pc) : NULL;
-    if (fn) {
-        fn(); /* it charges its own rts */
-        unsigned sp = reg(M68K_REG_A7);
-        set_reg(M68K_REG_PC, soundcpu_read(sp, 4));
-        set_reg(M68K_REG_A7, sp + 4);
-        return;
-    }
     wait_for_main();
     SndRan = true;
-    SndPc = pc;
+    SndPc = reg(M68K_REG_PC);
     Clock7 += timing_step();
-}
-
-void snd_call_original(uint32_t addr)
-{
-    unsigned sp = reg(M68K_REG_A7);
-    soundcpu_write(sp - 4, SENTINEL, 4);
-    set_reg(M68K_REG_A7, sp - 4);
-    set_reg(M68K_REG_PC, addr);
-    while (reg(M68K_REG_PC) != SENTINEL)
-        step();
-}
-
-void snd_call_original_saved(uint32_t addr, uint32_t track, uint16_t channel)
-{
-    unsigned r[15];
-    for (int i = 0; i < 15; i++)
-        r[i] = reg(M68K_REG_D0 + i);
-    set_reg(M68K_REG_A1, track);
-    set_reg(M68K_REG_D7, channel);
-    snd_call_original(addr);
-    for (int i = 0; i < 15; i++)
-        set_reg(M68K_REG_D0 + i, r[i]);
 }
 
 static int SDLCALL sound_thread(void *unused)
@@ -209,6 +146,8 @@ static int SDLCALL sound_thread(void *unused)
     SDL_WaitSemaphore(ToSound);
     setjmp(PowerOn);
     Restart = false;
+    if (Traps)
+        snd_reset();
     for (;;)
         step();
 }
@@ -234,8 +173,7 @@ static void start(int64_t at)
 {
     enter();
     m68k_pulse_reset();
-    timing_step();                   /* only the reset exception: no instruction runs */
-    set_reg(M68K_REG_A7, STACK_TOP); /* sound_init's: in C it leaves the registers alone */
+    timing_step(); /* only the reset exception: no instruction runs */
     Clock7 = at + RESET_CYCLES;
     Restart = true;
     leave();

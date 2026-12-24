@@ -44,7 +44,7 @@ target_link_libraries(romset PUBLIC SDL3::SDL3-static PRIVATE miniz)
 
 # The translated game, on flat memory (ADR 0003).
 add_library(game STATIC src/game.c src/boot.c src/vblank.c
-  src/sound.c src/soundprog.c src/attract.c src/round.c src/video.c)
+  src/sound.c src/soundprog.c src/soundtrack.c src/attract.c src/round.c src/video.c)
 target_include_directories(game PUBLIC src)
 
 # The shell (ADR 0012), around the hybrid now and the release build later.

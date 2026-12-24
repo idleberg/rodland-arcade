@@ -131,9 +131,9 @@ A command whose high byte isn't 0–5 skips `timer_tick` altogether (`jmp $4a6`)
 
 - **One code table for every group.** `SEQ_TABLE` (`$9000`) holds 68 codes (`$00`–`$43`), 64 bytes each: 16 longword pointers to sequence data, one per track, null for an unused track. `start_code_16` takes all 16 entries, `start_code_10` entries 6–15 and `start_code_8` entries 8–15. So a code's FM part is lost in group 2, and its FM 0–5 part in group 3. Code 0 is all null, and codes `$1B`–`$1E` are empty too.
 - **A repeated code is ignored.** If the new code equals the group's current code (`G0_CODE` …), the program skips straight to `timer_tick`. That's why main can re-send the music command every tick (frame-scheduling.md, section 4) without restarting it. The code slot isn't cleared when a sequence ends by itself, so a finished effect can't be retriggered until its group gets code 0.
-- **Code 0 stops the group.** It sets `CMD_NONZERO` to 0 and stores 0 as the group's code. It releases the group's FM tracks, then starts code 0, whose null pointers leave every track idle. `release_track` (`$1C5A`) also looks through the other groups for a track still playing on the same FM channel, and reloads that track's instrument and volume.
+- **Code 0 stops the group.** It sets `CMD_NONZERO` to 0 and stores 0 as the group's code. It releases the group's FM tracks, then starts code 0, whose null pointers leave every track idle. `release_track` (`$1C5A`) also looks through the other groups for a track still playing on the same FM channel, and reloads that track's instrument, but at the released track's volume.
 - **Main's hold expiry, `$200`/`$300`/`$400`,** is exactly this for groups 2–4. It frees the effect's channels to the music underneath and lets the same effect be requested again. Main writes it once, without waiting for the echo (`$3BFA`, `$3C4C`, `$3C9E` in the main program).
-- **`$00FF`** is a music fade, `cmd_fade_out` (`$742`). If no fade is running, it sets `MUSIC_FADING` (group 0's header `+$C`) and `FADE_TIMER` = 80. Each time `FADE_TIMER` runs out (it's reloaded to 96 timer-A ticks), group 0's FM tracks get one attenuation step quieter, and a track past 100 steps ends. On the OKI tracks, `MUSIC_FADING` just freezes them: `oki1_track_tick` jumps over its own fade code at `$1394`. Any other group-0 command clears `MUSIC_FADING`. Main never sent `$00FF` in these runs.
+- **`$00FF`** is a music fade, `cmd_fade_out` (`$742`). If no fade is running, it sets `MUSIC_FADING` (group 0's header `+$C`) and `FADE_TIMER` = 80. Each time `FADE_TIMER` runs out (it's reloaded to 96 timer-A ticks), group 0's FM tracks get one attenuation step quieter, and a track past 100 steps skips a sequence word and ends the fade, where it was meant to end itself (section 7). On the OKI tracks, `MUSIC_FADING` just freezes them: `oki1_track_tick` jumps over its own fade code at `$1394`. Any other group-0 command clears `MUSIC_FADING`. Main never sent `$00FF` in these runs.
 
 **What main sent** in the two runs:
 
@@ -344,6 +344,14 @@ Ticket 16's sound side, fed MAME's latch reads and resets, was lined up with MAM
 - **The reset exception takes 35 cycles, where Musashi has 40.** With main's cycle rounded up on the sound clock at line 240, and rounded down at a reset's release, the PC is MAME's at all 8,000 dumps. One cycle more or less, and hundreds differ.
 - **A `move.w` to or from a register is at it 7 cycles after it starts,** on that clock. So a latch read begun just before line 240 belongs to the next frame.
 - **It has to be exact.** The phase of the 36-cycle poll carries over from one timer-A tick to the next, so an error of a few cycles changes when later ticks start.
+
+## 7. What the translation found (2026-12-24)
+
+- **The end of a fade doesn't end the track.** `fm_track_tick` calls `$1C44`, the `F5` test inside `seq_opcode`, with the last YM register written still in D0 instead of an opcode. Nothing matches, so the track skips one word. `G0_CODE` and `MUSIC_FADING` are then cleared, which stops the music from ticking.
+- **`release_track` tests the high word of the other track's sequence pointer** (`tst.w` on a long). A track whose sequence is below `$10000` doesn't count as playing, and its instrument isn't restored.
+- **A negative detune sends table reads into RAM.** `load_operator` sign-extends DT1, and one instrument has -3 there. The high word stays in D2, so the level curve and the carrier mask are then read at `$F21xx`, the RAM's mirror.
+- **D2's high word carries over between tracks.** After an `F7` that loops back it holds the passes left and the address's high bits, and `set_gate` adds all of it to the length of the next note that rolls. The C keeps it in `SndD2High`.
+- **Never reached:** `$12C8`, `$139A`-`$13B8`, `$155E`, `$163C`, `$1846`, `$1B84`, `$1CE4` and `$1F2C`. The C leaves them out. It also leaves out the case of `CMD_NONZERO` at 0 in `$1F1A`: `timer_tick` sets it first, and without it the original would never get past the opcode. Nor does it have two checks of the sequence pointer that can only go one way: in the OKI fetches an ended track's is always null, and at the end of `fm_fetch` it never is.
 
 ## Open questions
 
