@@ -71,8 +71,12 @@ The last frame of a master run through which Musashi ran none of the main progra
 _Avoid_: progress, coverage
 
 **Model miss**:
-A tick whose length the cycle model got wrong, or a level 2 interrupt it placed out of sync's window, as parity reports it. On the sound side, a frame where only one of the two sound programs was waiting for its next timer-A tick, or a command, echo or reset that sync overrode. Misses don't fail parity.
+A tick whose length the cycle model got wrong, or a level 2 interrupt it placed out of sync's window, as parity reports it. On the sound side, a frame where only one of the two sound programs was waiting for its next timer-A tick. Misses don't fail parity.
 _Avoid_: desync, drift
+
+**Handshake miss**:
+A command, echo or sound reset that sync overrode because the port's own came out different, as parity reports it. An echo the port shows one read before MAME isn't one. Like model misses, they don't fail parity.
+_Avoid_: latch error, sound miss
 
 ### Shell
 

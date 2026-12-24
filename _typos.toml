@@ -1,3 +1,6 @@
 [default]
 # the addresses in re/symbols*.txt, and $29BA and the like in the docs
 extend-ignore-re = ["\\b[0-9A-F]{8}\\b", "\\$[0-9A-F]+\\b"]
+
+[default.extend-words]
+BA = "BA" # a sequence opcode, and in addresses, in sound-program.md

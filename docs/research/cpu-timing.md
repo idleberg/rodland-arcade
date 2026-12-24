@@ -76,3 +76,13 @@ The `episode2` run left the model from frame 65318 on: every tick came out 300â€
 - The master runs back `add.l Dn,Dn`. The others are from the 68000 manual's timing tables, not measured against MAME.
 - With them, all five master runs match to their last frame, with 0, 0, 1, 1 and 2 model misses (`attract`, `smoke`, `freeplay`, `episode1`, `episode2`).
 - **Not corrected:** `addq.w #imm,An`, where Musashi has 4 and other tables 8. No run points at it.
+
+## Later: the clock at the start of a tick (2026-12-24)
+
+Lining up main's `$84308` writes with MAME's showed that sync re-anchored the clock 8 to 70 cycles early in settled frames. The error was the same every time for a given pair of places in `wait_vblank`'s spin: where IRQ 2 interrupted the original, and which block the C was in.
+
+- **What's left of the spin** depends on that place: 68 cycles from `$724`, 48 from `$72C`, 40 from `$72E` and 78 from `$734`, where the flag was already tested. C goes on from the end of the block it charged: 38 from `$724` and 14 from `$72E`. Sync now adds the difference.
+- **MAME stamps IRQ 2's flag write 8 cycles before its instruction ends.** The skew was 2, a median over the spin's cases.
+- With both, main's `$84308` writes in attract land on MAME's cycle 79% of the time, and all but 9 of the rest within 6.
+- **A tick that enters `wait_vblank` just before line 240 is in time.** C charges the `clr` with its block, so line 240 came at `$71E`, before the spin, and counted as a model miss. The early clock had hidden it.
+- The model misses are now 0, 0, 0, 4 and 2 (`attract`, `smoke`, `freeplay`, `episode1`, `episode2`). In three of `episode1`'s, the port enters `wait_vblank` 1 to 17 cycles after line 240, where MAME takes IRQ 2 in the spin.

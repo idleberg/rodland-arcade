@@ -204,7 +204,7 @@ void game_main(void)
     charge(0x0023A4, 90);
     wr16(VREG_ACTIVE_LAYERS, 0xF);
     wr16(0x08400C, 0x10);
-    wr16(VREG_SCREEN_FLAG, 0);
+    screen_flag(0, 0);
     if (!(mem[IO_DSW + 1] & 0x80)) {
         charge(0x0023C6, -2 + 20);
         wr16(FLIP_SCREEN, 1);
@@ -246,6 +246,6 @@ void sound_reset(void)
     wr32(0x0F3028, 0x03000000);
     wr32(0x0F302C, 0x04000000);
     uint16_t flags = rd16(FLIP_SCREEN) | 0x10;
-    wr16(VREG_SCREEN_FLAG, flags);
-    wr16(VREG_SCREEN_FLAG, flags & 0xFFEF);
+    screen_flag(flags, 56);
+    screen_flag(flags & 0xFFEF, 32);
 }

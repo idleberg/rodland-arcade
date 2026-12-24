@@ -336,6 +336,15 @@ So the echo time for a write at main-CPU cycle `t` is:
 
 **MAME adds up to one slice.** Its latches set their value through `scheduler().synchronize()` (`gen_latch.cpp`). That makes main → sound exact: the write cuts the sound CPU's slice. Sound → main isn't, because main has already run the slice. In 0–1 reads per handshake (mean 0.3), main still saw the old value after the echo's write. The delay is under one 120 kHz quantum (50 main-CPU cycles; `set_maximum_quantum` in `system_base`).
 
+## 6. The port's sound clock against MAME (2026-12-24)
+
+Ticket 16's sound side, fed MAME's latch reads and resets, was lined up with MAME 0.289 over 8,000 frames of attract. A throwaway script logged the cycle of every `$40000` read and the sound PC at every line 240.
+
+- **Every instruction the program runs takes as long as in MAME.** All 96,019 latch reads are the same distance from MAME's, across the power-on and three resets. No timing needed correcting beyond `src/timing.c`'s.
+- **The reset exception takes 35 cycles, where Musashi has 40.** With main's cycle rounded up on the sound clock at line 240, and rounded down at a reset's release, the PC is MAME's at all 8,000 dumps. One cycle more or less, and hundreds differ.
+- **A `move.w` to or from a register is at it 7 cycles after it starts,** on that clock. So a latch read begun just before line 240 belongs to the next frame.
+- **It has to be exact.** The phase of the 36-cycle poll carries over from one timer-A tick to the next, so an error of a few cycles changes when later ticks start.
+
 ## Open questions
 
 - **What a real OKI status does.** With MAME's 0 the program never waits on an OKI. On hardware the wait after each start command may spin for the whole sample, or the status may not be wired as MAME assumes. Parity is against MAME, so the port returns 0.

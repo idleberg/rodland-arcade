@@ -17,7 +17,7 @@ int main(int argc, char **argv)
         shell_close();
         return 1;
     }
-    hybrid_init(rs.main, sizeof rs.main, DSW);
+    hybrid_init(&rs, DSW);
     Frontend = shell_line240;
     if (setjmp(ShellExit) != SHELL_QUIT) {
         hybrid_reset(); /* after F3; at first it's done already */

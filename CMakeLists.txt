@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.24)
 if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "" FORCE)
 endif()
-project(rodland C)
+project(rodland C CXX)
 
 # Release unless asked otherwise (ADR 0006).
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -24,6 +24,8 @@ FetchContent_MakeAvailable(SDL3)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 if(MSVC)
   add_compile_options(/W4)
@@ -94,8 +96,25 @@ target_include_directories(timing PUBLIC src)
 target_link_libraries(timing PUBLIC musashi)
 add_executable(charges tools/charges.c)
 target_link_libraries(charges PRIVATE timing)
-add_library(hybrid STATIC src/hybrid.c)
-target_link_libraries(hybrid PUBLIC game timing)
+
+# ymfm, MAME's YM2151, behind our C interface: the only C++ here. Upstream has no
+# tags or build files, so it's pinned to a commit and only its OPM is built.
+FetchContent_Declare(ymfm
+  URL https://github.com/aaronsgiles/ymfm/archive/7c14828549bcfc0fde5347aa32518eb25386d68b.tar.gz
+  URL_HASH SHA256=d7d4d005bbf0b26ee00eae20609db08b5775e9071e1f47e79e1f1d0d53e10460)
+FetchContent_MakeAvailable(ymfm)
+add_library(ymfm STATIC ${ymfm_SOURCE_DIR}/src/ymfm_opm.cpp)
+target_include_directories(ymfm SYSTEM PUBLIC ${ymfm_SOURCE_DIR}/src)
+if(MSVC)
+  target_compile_options(ymfm PRIVATE /w)
+else()
+  target_compile_options(ymfm PRIVATE -w)
+endif()
+add_library(ym STATIC src/ym.cpp)
+target_include_directories(ym PUBLIC src)
+target_link_libraries(ym PRIVATE ymfm)
+add_library(hybrid STATIC src/hybrid.c src/soundcpu.c)
+target_link_libraries(hybrid PUBLIC game timing romset PRIVATE ym)
 
 # Dev play: the game in a window, on the hybrid. The release build, rodland,
 # comes back once nothing calls Musashi (milestone 1 build, ticket 28).
@@ -136,6 +155,13 @@ set_tests_properties(romset_data PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(test_timing tests/test_timing.c)
 target_link_libraries(test_timing PRIVATE timing)
 add_test(NAME timing COMMAND test_timing)
+add_executable(test_ym tests/test_ym.c)
+target_link_libraries(test_ym PRIVATE ym)
+add_test(NAME ym COMMAND test_ym)
+add_executable(test_hybrid tests/test_hybrid.c)
+target_link_libraries(test_hybrid PRIVATE hybrid romset)
+add_test(NAME hybrid_data COMMAND test_hybrid)
+set_tests_properties(hybrid_data PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(test_shell tests/test_shell.c)
 target_link_libraries(test_shell PRIVATE shell hybrid)
 add_test(NAME shell COMMAND test_shell)

@@ -70,7 +70,21 @@ void at_block(uint32_t block)
         longjmp(Out, 1);
 }
 
-uint16_t sound_echo(void) { return rd16(0x080008); }
+uint16_t sound_echo(int after)
+{
+    (void)after;
+    return rd16(0x080008);
+}
+void sound_command(uint16_t code, int after)
+{
+    (void)after;
+    wr16(VREG_SOUND_LATCH, code);
+}
+void screen_flag(uint16_t flags, int after)
+{
+    (void)after;
+    wr16(VREG_SCREEN_FLAG, flags);
+}
 
 /* A test may put a bare rts where a routine still on the original starts. */
 void call_original(uint32_t addr, uint32_t ret)

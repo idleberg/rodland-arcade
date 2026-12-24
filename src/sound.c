@@ -16,8 +16,8 @@ static bool handshake(uint32_t blk, unsigned poll, unsigned count_c, uint32_t co
         if (!--tries)
             return false;
         charge(blk + poll, 2 + 82);
-        wr16(VREG_SOUND_LATCH, rd16(code));
-        wr16(SOUND_ECHO, sound_echo());
+        sound_command(rd16(code), 74);
+        wr16(SOUND_ECHO, sound_echo(54));
         if (rd16(SOUND_ECHO) == rd16(code))
             return true;
     }
@@ -55,7 +55,7 @@ static void channel_send(const channel *c)
             charge(c->send + 0x2C, -2 + 10);
     } else {
         charge(c->send + 0x32, 68);
-        wr16(VREG_SOUND_LATCH, c->group);
+        sound_command(c->group, 56);
         wr16(c->chan, c->group);
         wr16(c->chan + 2, 0);
         wr16(SOUND_REQUEST, 0x600);

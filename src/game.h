@@ -46,9 +46,15 @@ void jump_original(uint32_t addr, const uint32_t regs[15]);
    unmasked, and those pending taken. */
 void user_mode(uint32_t usp);
 
-/* Reads $80008, the sound CPU's echo of main's last command, which changes
-   under the code that polls it. */
-uint16_t sound_echo(void);
+/* Main's side of the sound CPU, whose state changes under the code that polls it.
+   after is how many cycles of the block charged last come after the access. */
+
+/* Reads $80008, the sound CPU's echo of main's last command. */
+uint16_t sound_echo(int after);
+/* Writes $84308, the command. */
+void sound_command(uint16_t code, int after);
+/* Writes $84300, whose bit 4 holds the sound CPU in reset. */
+void screen_flag(uint16_t flags, int after);
 
 /* Translated routines, each named as in re/symbols.txt, except main and
    random, which are C's, and the _at helpers, which the original has inline.

@@ -445,10 +445,10 @@ static void test_reset_boots_the_game_again(void)
 {
     static uint8_t fresh[MEM_SIZE], before[MEM_SIZE];
     Frontend = idle;
-    hybrid_init(Rs.main, sizeof Rs.main, 0xB8FF);
+    hybrid_init(&Rs, 0xB8FF);
     hybrid_run(1000);
     memcpy(fresh, mem, MEM_SIZE);
-    hybrid_init(Rs.main, sizeof Rs.main, 0xB8FF);
+    hybrid_init(&Rs, 0xB8FF);
     hybrid_run(3000);
     assert(memcmp(mem, fresh, MEM_SIZE) != 0);
     memcpy(before, mem, MEM_SIZE);

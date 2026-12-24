@@ -35,11 +35,16 @@
 -- the log, but not in trace.txt: its events never finished.
 --
 -- trace.txt: one line per frame, "-" where there's nothing:
---   frame irq_pc irq_usp irq_cycle wait_cycle wait_caller echo...
+--   frame irq_pc irq_usp irq_cycle wait_cycle wait_caller snd_pc echo... | latch... | reset...
 --   irq_*        where IRQ 2 interrupted the main program, and the cycle of
 --                its flag write, counted from the frame's line 240
 --   wait_*       the cycle of the wait_vblank entry, and its jsr
+--   snd_pc       the sound program's PC at the dump
 --   echo         each $80008 read in order, as runs: value*count
+--   latch        each read of main's command by the sound CPU (its $40000), likewise
+--   reset        each change of $84300 bit 4, which holds the sound CPU in reset, as
+--                bit@cycle
+-- Every cycle is a main-CPU one, from the frame's line 240.
 --
 -- shot_<n>.png: the screen at frame n's dump, for each "SHOT n" in the log.
 --
@@ -68,7 +73,8 @@ local pack = assert(os.getenv("CAPTURE_PACK"), "CAPTURE_PACK not set")
 local machine = manager.machine
 local cpu = machine.devices[":maincpu"]
 local space = cpu.spaces["program"]
-local sound = machine.devices[":audiocpu"].spaces["program"]
+local soundcpu = machine.devices[":audiocpu"]
+local sound = soundcpu.spaces["program"]
 local ports = machine.ioport.ports
 
 -- the SHOT lines, kept from the log this run last wrote
@@ -93,7 +99,7 @@ local ram = packed("ram.bin", 0x1e800)
 local snd = packed("snd.bin", 0x10000)
 local trace = assert(io.open(dir .. "/trace.txt", "w"))
 local log = assert(io.open(logpath, "w"))
-trace:write("# frame irq_pc irq_usp irq_cycle wait_cycle wait_caller echo...\n")
+trace:write("# frame irq_pc irq_usp irq_cycle wait_cycle wait_caller snd_pc echo... | latch... | reset...\n")
 log:write("# rodland input log (ADR 0007): SYSTEM P1 P2 per frame, from frame 1\n")
 log:write(string.format("mame %s\nrun %s\ndsw %04X\n", emu.app_version(), run, ports[":DSW"]:read() & 0xffff))
 for _, line in ipairs(shotlines) do
@@ -124,14 +130,29 @@ local function hex(v)
 	return v and string.format("%06X", v) or "-"
 end
 
-local function flush()
-	local echo = {}
-	for _, r in ipairs(ev.echo) do
-		echo[#echo + 1] = string.format("%04X*%d", r[1], r[2])
+local function count(runs, v)
+	if #runs > 0 and runs[#runs][1] == v then
+		runs[#runs][2] = runs[#runs][2] + 1
+	else
+		runs[#runs + 1] = { v, 1 }
 	end
-	trace:write(string.format("%d %s %s %s %s %s%s\n", frame, hex(ev.irq_pc), hex(ev.irq_usp),
-		ev.irq_cycle or "-", ev.wait_cycle or "-", hex(ev.wait_caller),
-		#echo > 0 and " " .. table.concat(echo, " ") or ""))
+end
+
+local function flush()
+	local f = { frame, hex(ev.irq_pc), hex(ev.irq_usp), ev.irq_cycle or "-", ev.wait_cycle or "-",
+		hex(ev.wait_caller), hex(ev.snd_pc) }
+	for _, r in ipairs(ev.echo) do
+		f[#f + 1] = string.format("%04X*%d", r[1], r[2])
+	end
+	f[#f + 1] = "|"
+	for _, r in ipairs(ev.latch) do
+		f[#f + 1] = string.format("%04X*%d", r[1], r[2])
+	end
+	f[#f + 1] = "|"
+	for _, r in ipairs(ev.reset) do
+		f[#f + 1] = string.format("%d@%d", r[1], r[2])
+	end
+	trace:write(table.concat(f, " ") .. "\n")
 end
 
 -- closing a pack pipe waits for the pack tool to finish its file
@@ -180,12 +201,21 @@ end)
 
 capture_echo_tap = space:install_read_tap(0x080008, 0x080009, "echo", function(offset, data, mask)
 	if ev then
-		local v, runs = data & 0xffff, ev.echo
-		if #runs > 0 and runs[#runs][1] == v then
-			runs[#runs][2] = runs[#runs][2] + 1
-		else
-			runs[#runs + 1] = { v, 1 }
-		end
+		count(ev.echo, data & 0xffff)
+	end
+end)
+
+capture_latch_tap = sound:install_read_tap(0x040000, 0x040001, "latch", function(offset, data, mask)
+	if ev then
+		count(ev.latch, data & 0xffff)
+	end
+end)
+
+local held = 0
+capture_reset_tap = space:install_write_tap(0x084300, 0x084301, "reset", function(offset, data, mask)
+	if ev and mask & 0x10 ~= 0 and data >> 4 & 1 ~= held then
+		held = data >> 4 & 1
+		ev.reset[#ev.reset + 1] = { held, cycle() }
 	end
 end)
 
@@ -206,7 +236,7 @@ capture_hook = emu.add_machine_frame_notifier(function()
 	end
 	frame = frame + 1
 	t0 = machine.time:as_double()
-	ev = { echo = {} }
+	ev = { snd_pc = soundcpu.state["CURPC"].value, echo = {}, latch = {}, reset = {} }
 	for _, r in ipairs(ranges) do
 		ram:write(space:read_range(r[1], r[2], 8))
 	end

@@ -9,7 +9,13 @@
    SHOT frame in the log it draws the port's frame and compares it with MAME's
    shot_<n>.png, pixel for pixel; one that differs is saved as port_<n>.png. It
    prints the C frontier. --untrapped runs every routine on Musashi. Run from
-   the repo root, for re/symbols.txt. Never shipped.
+   the repo root, for re/symbols*.txt. Never shipped.
+
+   The sound side has its own settled frames, where both sound programs were
+   polling for timer A, and there its RAM is compared, except the dead stack
+   (ADR 0011). The trace feeds it main's commands and resets; the frames only one
+   of the two was polling in are its model misses, and where the port's own
+   command, echo or reset would have differed is a handshake miss.
 
    Exits 0 on parity, 1 on a difference, 77 (skip) without the romset or the
    reference. */
@@ -25,6 +31,7 @@
 #include "mem.h"
 #include "ref.h"
 #include "romset.h"
+#include "soundcpu.h"
 #include "timing.h"
 #include "video.h"
 
@@ -43,25 +50,39 @@ typedef struct {
     uint32_t usp;
     uint32_t irq_cycle;  /* its flag write, in cycles from line 240, 0 if none */
     uint32_t wait_cycle; /* the wait_vblank entry after it, likewise */
-    size_t echo;         /* this frame's $80008 reads, in Echo */
+    uint32_t snd_pc;     /* where the sound program was at line 240 */
+    size_t echo;         /* this frame's $80008 reads, in Echoes */
     size_t echo_len;
+    size_t command; /* its sound CPU's $40000 reads, in Commands */
+    size_t command_len;
+    size_t reset; /* its sound resets, in Holds */
+    size_t reset_len;
     bool shot; /* a SHOT line: compare the picture too */
 } frame;
 
 static frame *Frames; /* [1..Last] */
 static long Last, LogFrames, TraceFrames, Compared, Missed, LastShot, Shots;
-static uint16_t *Echo;
-static size_t EchoLen, EchoCap;
+static long SndCompared, HsMissed, SndMissed;
+typedef struct {
+    uint16_t *v;
+    size_t n, cap;
+} words;
+static words Echoes, Commands;
+static hybrid_hold *Holds;
+static size_t HoldsLen, HoldsCap;
 static romset Rs;
 static const char *RefDir;
-static ref_reader *Ram;
+static ref_reader *Ram, *Snd;
 static const uint8_t *Dump;
-static struct {
-    uint32_t addr;
-    char name[64];
-    bool code;
-} Sym[MAX_SYMBOLS];
-static int Syms;
+typedef struct {
+    struct {
+        uint32_t addr;
+        char name[64];
+        bool code;
+    } sym[MAX_SYMBOLS];
+    int n;
+} symbols;
+static symbols Main, Sound;
 
 static void die(const char *msg, const char *arg)
 {
@@ -102,6 +123,28 @@ static void read_log(const char *path, uint16_t *dsw)
         die("no dsw line in ", path);
 }
 
+/* Runs of value*count at p, onto w. Returns how many words. */
+static size_t read_runs(char **p, words *w)
+{
+    size_t start = w->n;
+    unsigned v, count;
+    for (int used; sscanf(*p, " %x*%u%n", &v, &count, &used) == 2; *p += used)
+        while (count--) {
+            if (w->n == w->cap && !(w->v = realloc(w->v, (w->cap = w->cap * 2 + 4096) * 2)))
+                die("out of memory", "");
+            w->v[w->n++] = (uint16_t)v;
+        }
+    return w->n - start;
+}
+
+/* Past the "|" that ends a list. */
+static char *next_list(char *p, const char *path)
+{
+    if (!(p = strchr(p, '|')))
+        die("an old trace without the sound side; `mise run capture` writes it: ", path);
+    return p + 1;
+}
+
 static void read_trace(const char *path)
 {
     FILE *f = fopen(path, "r");
@@ -110,10 +153,10 @@ static void read_trace(const char *path)
     char line[1 << 16];
     while (fgets(line, sizeof line, f)) {
         long n;
-        char pc[16], usp[16], cyc[16], wait[16];
+        char pc[16], usp[16], cyc[16], wait[16], snd[16];
         int len;
-        if (line[0] == '#' ||
-            sscanf(line, "%ld %15s %15s %15s %15s %*s%n", &n, pc, usp, cyc, wait, &len) < 5)
+        if (line[0] == '#' || sscanf(line, "%ld %15s %15s %15s %15s %*s %15s%n", &n, pc, usp, cyc,
+                                     wait, snd, &len) < 6)
             continue;
         frame *fr = at(n);
         TraceFrames = n;
@@ -121,41 +164,45 @@ static void read_trace(const char *path)
         fr->usp = usp[0] == '-' ? 0 : (uint32_t)strtoul(usp, NULL, 16);
         fr->irq_cycle = cyc[0] == '-' ? 0 : (uint32_t)strtoul(cyc, NULL, 10);
         fr->wait_cycle = wait[0] == '-' ? 0 : (uint32_t)strtoul(wait, NULL, 10);
-        fr->echo = EchoLen;
-        unsigned v, count;
-        int used;
-        for (char *p = line + len; sscanf(p, " %x*%u%n", &v, &count, &used) == 2; p += used)
-            while (count--) {
-                if (EchoLen == EchoCap &&
-                    !(Echo = realloc(Echo, (EchoCap = EchoCap * 2 + 4096) * 2)))
-                    die("out of memory", "");
-                Echo[EchoLen++] = (uint16_t)v;
-            }
-        fr->echo_len = EchoLen - fr->echo;
+        char *p = line + len;
+        fr->snd_pc = (uint32_t)strtoul(snd, NULL, 16);
+        fr->echo = Echoes.n, fr->echo_len = read_runs(&p, &Echoes);
+        p = next_list(p, path);
+        fr->command = Commands.n, fr->command_len = read_runs(&p, &Commands);
+        p = next_list(p, path);
+        fr->reset = HoldsLen;
+        unsigned held, at_cycle;
+        for (int used; sscanf(p, " %u@%u%n", &held, &at_cycle, &used) == 2; p += used) {
+            if (HoldsLen == HoldsCap &&
+                !(Holds = realloc(Holds, (HoldsCap = HoldsCap * 2 + 64) * sizeof *Holds)))
+                die("out of memory", "");
+            Holds[HoldsLen++] = (hybrid_hold){.held = held, .cycle = at_cycle};
+        }
+        fr->reset_len = HoldsLen - fr->reset;
     }
     fclose(f);
 }
 
-static void read_symbols(void)
+static void read_symbols(symbols *s, const char *path)
 {
-    FILE *f = fopen("re/symbols.txt", "r");
+    FILE *f = fopen(path, "r");
     if (!f)
-        die("can't read re/symbols.txt; run from the repo root", "");
+        die("run from the repo root; can't read ", path);
     char line[256], kind[16];
     unsigned a;
-    while (fgets(line, sizeof line, f) && Syms < MAX_SYMBOLS)
-        if (line[0] != '#' && sscanf(line, "%x %63s %15s", &a, Sym[Syms].name, kind) == 3) {
-            Sym[Syms].addr = a;
-            Sym[Syms++].code = !strcmp(kind, "code");
+    while (fgets(line, sizeof line, f) && s->n < MAX_SYMBOLS)
+        if (line[0] != '#' && sscanf(line, "%x %63s %15s", &a, s->sym[s->n].name, kind) == 3) {
+            s->sym[s->n].addr = a;
+            s->sym[s->n++].code = !strcmp(kind, "code");
         }
     fclose(f);
 }
 
 /* The last symbol at or below a; the file is sorted. */
-static int symbol(uint32_t a)
+static int symbol(const symbols *s, uint32_t a)
 {
     int i = -1;
-    while (i + 1 < Syms && Sym[i + 1].addr <= a)
+    while (i + 1 < s->n && s->sym[i + 1].addr <= a)
         i++;
     return i;
 }
@@ -167,11 +214,11 @@ static bool settled(const frame *fr) { return fr->pc >= WAIT_SPIN && fr->pc <= W
 static uint32_t block_of(uint32_t pc)
 {
     static bool leader[0x60000 / 2], swept[MAX_SYMBOLS];
-    int s = symbol(pc);
-    if (s < 0 || !Sym[s].code || s + 1 >= Syms || Sym[s + 1].addr > 0x60000)
+    int s = symbol(&Main, pc);
+    if (s < 0 || !Main.sym[s].code || s + 1 >= Main.n || Main.sym[s + 1].addr > 0x60000)
         return 0;
     if (!swept[s])
-        timing_leaders(Sym[s].addr, Sym[s + 1].addr, leader + Sym[s].addr / 2);
+        timing_leaders(Main.sym[s].addr, Main.sym[s + 1].addr, leader + Main.sym[s].addr / 2);
     swept[s] = true;
     for (pc &= ~1u; !leader[pc / 2]; pc -= 2)
         ;
@@ -186,6 +233,25 @@ static void sync_for(long n)
     Sync.kind = !fr->pc ? SYNC_NONE : settled(fr) ? SYNC_SETTLED : SYNC_OVERRUN;
     Sync.pc = fr->pc, Sync.usp = fr->usp;
     Sync.block = Sync.kind == SYNC_OVERRUN && Traps ? block_of(fr->pc) : 0;
+    Sync.traced = true, Sync.snd_pc = fr->snd_pc;
+}
+
+static bool differs(long n, const char *side, const symbols *names, uint32_t a, uint8_t ref,
+                    uint8_t port)
+{
+    int s = symbol(names, a);
+    printf("parity: frame %ld: %s $%06X (%s+$%X) differs: reference $%02X, port $%02X\n", n, side,
+           a, s >= 0 ? names->sym[s].name : "?", s >= 0 ? a - names->sym[s].addr : a, ref, port);
+    return false;
+}
+
+/* True if the sound RAM matches dump n. */
+static bool compare_sound(long n, const uint8_t *dump)
+{
+    for (uint32_t a = SND_RAM; a < SND_STACK_DEAD; a++)
+        if (snd_mem[a] != dump[a - SND_RAM])
+            return differs(n, "sound", &Sound, a, dump[a - SND_RAM], snd_mem[a]);
+    return true;
 }
 
 /* True if mem matches dump n, in Dump, outside the dead stacks; else names
@@ -207,10 +273,7 @@ static bool compare(long n)
             if (mem[a] == *d || (clearing && (a & ~1u) == VBLANK_FLAG && *d == 0xFF) ||
                 (a < top && a >= usp - STACK_DEAD) || (a < isp && a >= isp - STACK_DEAD))
                 continue;
-            int s = symbol(a);
-            printf("parity: frame %ld: $%06X (%s+$%X) differs: reference $%02X, port $%02X\n", n, a,
-                   s >= 0 ? Sym[s].name : "?", s >= 0 ? a - Sym[s].addr : a, *d, mem[a]);
-            return false;
+            return differs(n, "main", &Main, a, *d, mem[a]);
         }
     return true;
 }
@@ -267,6 +330,20 @@ static void frontend(void)
     /* every frame's, in order: the stream is packed */
     if (!(Dump = ref_next(Ram)))
         die("ram.bin ends before this frame's dump, or is damaged", "");
+    const uint8_t *snd = ref_next(Snd);
+    if (!snd)
+        die("snd.bin ends before this frame's dump, or is damaged", "");
+    if (SndMisses > SndMissed)
+        printf("parity: sound model miss at frame %ld's line 240: reference $%06X, port $%06X\n", n,
+               fr->snd_pc, SndPc);
+    if (HandshakeMisses > HsMissed)
+        printf("parity: handshake miss by frame %ld's line 240\n", n);
+    SndMissed = SndMisses, HsMissed = HandshakeMisses;
+    if (SndPolling && snd_polling(fr->snd_pc)) {
+        if (!compare_sound(n, snd))
+            exit(1);
+        SndCompared++;
+    }
     if (Misses > Missed) {
         printf("parity: model miss by frame %ld's line 240\n", n);
         Missed = Misses;
@@ -282,10 +359,22 @@ static void frontend(void)
     /* The clock re-anchors only on a settled frame's IRQ 2: the spin is all waiting,
        so snapping it loses no work. An overrun match in a loop can be an earlier
        iteration than the reference's, and snapping there would lose the difference. */
-    Sync.echo = Echo + fr->echo, Sync.echo_len = fr->echo_len,
+    Sync.echo = Echoes.v + fr->echo, Sync.echo_len = fr->echo_len;
+    Sync.echo_left = Echoes.n - fr->echo;
+    Sync.command = Commands.v + fr->command, Sync.command_len = fr->command_len;
+    Sync.command_left = Commands.n - fr->command;
+    Sync.reset = Holds + fr->reset, Sync.reset_len = fr->reset_len;
     Sync.irq_cycle = settled(fr) ? fr->irq_cycle : 0, Sync.wait_cycle = fr->wait_cycle;
     if (n < Last)
         sync_for(n + 1);
+}
+
+static void frontier(const char *name, long f)
+{
+    if (f > 0)
+        printf("parity: %s: frame %ld\n", name, f < Last ? f : Last);
+    else
+        printf("parity: %s: none\n", name);
 }
 
 int main(int argc, char **argv)
@@ -307,6 +396,9 @@ int main(int argc, char **argv)
         printf("parity: skipped, no reference %s; `mise run capture` writes it\n", path);
         return 77;
     }
+    snprintf(path, sizeof path, "%s/snd.bin", ref);
+    if (!(Snd = ref_open(path, SND_RAM_SIZE)))
+        die("can't read ", path);
     char err[1024];
     if (!romset_load(dir, &Rs, err, sizeof err))
         die(err, "");
@@ -316,14 +408,15 @@ int main(int argc, char **argv)
     read_log(log, &dsw);
     snprintf(path, sizeof path, "%s/trace.txt", ref);
     read_trace(path);
-    read_symbols();
+    read_symbols(&Main, "re/symbols.txt");
+    read_symbols(&Sound, "re/symbols-sound.txt");
     Last = LogFrames < TraceFrames ? LogFrames : TraceFrames;
     if (Last < 1)
         die("no frames in ", log);
     if (LastShot > Last)
         die("a SHOT past the last frame of ", log);
 
-    hybrid_init(Rs.main, sizeof Rs.main, dsw);
+    hybrid_init(&Rs, dsw);
     for (int i = 0; i < 3; i++)
         wr16(0x080000 + 2u * (unsigned)i, Frames[1].in[i]);
     sync_for(1);
@@ -334,12 +427,15 @@ int main(int argc, char **argv)
 
     printf("parity: frames 1-%ld match in all %ld settled frames%s (%.1f s)\n", Last, Compared,
            Traps ? "" : ", untrapped", s);
+    printf("parity: sound RAM matches in all %ld settled sound frames\n", SndCompared);
     printf("parity: %ld screenshots match\n", Shots);
     printf("parity: model misses: %ld; the bar is 1 in 10,000 ticks%s\n", Misses,
            Misses * 10000 > Compared ? ", and this run is over it" : "");
-    if (Frontier > 0)
-        printf("parity: C frontier: frame %ld\n", Frontier < Last ? Frontier : Last);
-    else
-        puts("parity: C frontier: none");
+    printf("parity: sound model misses: %ld; the bar is 1 in 10,000 settled sound frames%s\n",
+           SndMisses, SndMisses * 10000 > SndSettled ? ", and this run is over it" : "");
+    printf("parity: handshake misses: %ld in %ld; the bar is 1 in 10,000%s\n", HandshakeMisses,
+           Handshakes, HandshakeMisses * 10000 > Handshakes ? ", and this run is over it" : "");
+    frontier("C frontier", Frontier);
+    frontier("sound C frontier", SndFrontier);
     return 0;
 }
