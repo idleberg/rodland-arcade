@@ -37,9 +37,16 @@ extern uint8_t mem[MEM_SIZE];
 #define GAME_ACTIVE 0x0F300Eu
 #define EPISODE 0x0F3046u
 #define EPISODE_SELECT 0x0F3048u
-#define ROUND 0x0F304Au         /* from 1, or -SPECIAL_ROUND in a special one */
-#define ROUND_BCD 0x0F304Eu     /* as it's shown */
-#define PLAYERS_ON 0x0F424Au    /* bit 0 player 1, bit 1 player 2 */
+#define ROUND 0x0F304Au     /* from 1, or -SPECIAL_ROUND in a special one */
+#define ROUND_BCD 0x0F304Eu /* as it's shown */
+#define P1_SCORE 0x0F4224u
+#define P2_SCORE 0x0F4228u
+#define PLAYERS_ON 0x0F424Au /* bit 0 player 1, bit 1 player 2 */
+#define ENEMIES 0x0F426Au    /* 10 of $A0 bytes */
+#define ENEMIES_LEFT 0x0F48ACu
+#define RISERS 0x0F51A2u /* the movers: 2 of each kind */
+#define DRIFTERS 0x0F51EAu
+#define BOBBERS 0x0F524Eu
 #define HISCORE_TABLE 0x0F60FCu /* 25 of 22 bytes: score, name, 2 more digits */
 
 /* Palette uploads waiting for the next vblank: four banks of 256 colours,
@@ -50,6 +57,8 @@ extern uint8_t mem[MEM_SIZE];
 #define SPRITE_TEMPLATE 0x016EFAu
 #define SPRITE_TABLE 0x0F8000u /* 128 sprites of 16 bytes, before they go to OBJ_RAM */
 #define SPRITE_TABLE_LEN 0x800u
+#define ENEMY_SPRITES 0x0F83A0u  /* in it: one an enemy */
+#define LADDER_SPRITES 0x0F8480u /* 8 ladders of 3 */
 
 static inline uint16_t rd16(uint32_t a)
 {

@@ -6,9 +6,7 @@
 
 #define RNG 0x0F301Cu
 #define HIGH_SCORE 0x0F3030u
-#define HIGH_NAME 0x0F3034u /* 8 characters, as words */
-#define P1_SCORE 0x0F4224u
-#define P2_SCORE 0x0F4228u
+#define HIGH_NAME 0x0F3034u     /* 8 characters, as words */
 #define MOVER_SPRITES 0x0F81D0u /* the risers', the drifters' or the bobbers': 2, and 2 below */
 
 /* $39C8, random: RNG stepped on, and its remainder by below, or 0 for a below
@@ -647,10 +645,7 @@ void objects_init(void)
 }
 
 /* The enemies. */
-#define ENEMIES 0x0F426Au     /* 10 of $A0 bytes */
 #define ENEMY_COUNT 0x0F48AAu /* the round's */
-#define ENEMIES_LEFT 0x0F48ACu
-#define ENEMY_SPRITES 0x0F83A0u
 
 static uint16_t up_to_5(uint16_t n) { return (int16_t)n < 5 ? n : 5; }
 
@@ -747,7 +742,6 @@ void enemies_init(void)
 }
 
 /* The ladders, which grow in when a round starts: up to 8 of 3 sprites. */
-#define LADDER_SPRITES 0x0F8480u
 #define LADDERS_STATE 0x0F4106u /* 0 to start, 1 growing, -1 there */
 #define LADDER_COUNT 0x0F4108u
 #define LADDERS_FRAME 0x0F410Au
@@ -936,9 +930,9 @@ static void movers_init(uint32_t entry, uint32_t state, unsigned words, bool bel
     charge(entry + (below ? 0x3E : 0x36), 4 + 60);
 }
 
-void risers_init(void) { movers_init(0x0177B8, 0x0F51A2, 18, false); }
-void drifters_init(void) { movers_init(0x017A7A, 0x0F51EA, 25, false); }
-void bobbers_init(void) { movers_init(0x017E26, 0x0F524E, 16, true); }
+void risers_init(void) { movers_init(0x0177B8, RISERS, 18, false); }
+void drifters_init(void) { movers_init(0x017A7A, DRIFTERS, 25, false); }
+void bobbers_init(void) { movers_init(0x017E26, BOBBERS, 16, true); }
 
 /* The round's list of a kind of mover, or 0 if it has none. Blocks from blk. */
 static uint32_t movers_list(uint32_t blk, uint32_t episode1, uint32_t episode2)
@@ -982,7 +976,7 @@ void risers_step(void)
     charge(0x0177F4, 96);
     unsigned extra = 4;
     for (uint32_t n = 0; n < 2; n++) {
-        uint32_t a = 0x0F51A2 + 0x24 * n, s = MOVER_SPRITES + 16 * n;
+        uint32_t a = RISERS + 0x24 * n, s = MOVER_SPRITES + 16 * n;
         charge(0x017808, 22);
         if (!rd16(a + 0x10)) {
             uint32_t list = movers_list(0x017810, 0x017934, 0x0179C2);
@@ -1056,7 +1050,7 @@ void bobbers_step(void)
     charge(0x017E6A, 96);
     unsigned extra = 4;
     for (uint32_t n = 0; n < 2; n++) {
-        uint32_t a = 0x0F524E + 0x20 * n, s = MOVER_SPRITES + 16 * n;
+        uint32_t a = BOBBERS + 0x20 * n, s = MOVER_SPRITES + 16 * n;
         charge(0x017E7E, 22);
         if (!rd16(a + 0x10)) {
             uint32_t list = movers_list(0x017E86, 0x017FE0, 0x01807A);

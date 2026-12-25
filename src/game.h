@@ -139,5 +139,7 @@ void drifters_init(void);
 void drifters_step(void);
 void bobbers_init(void);
 void bobbers_step(void);
+void collisions_step(void);
+void sprites_collide(uint32_t a, uint32_t b);
 
 #endif

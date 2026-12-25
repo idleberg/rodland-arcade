@@ -816,7 +816,7 @@ void attract_demo(void)
     charge(0x002DC6, 20);
     call_original(0x012FDC, 0x002DCC); /* the enemies */
     charge(0x002DCC, 20);
-    call_original(0x01129C, 0x002DD2); /* what touches what */
+    collisions_step();
     charge(0x002DD2, 20);
     ladders_step();
     charge(0x002DD8, 20);

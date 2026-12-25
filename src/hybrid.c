@@ -64,10 +64,11 @@ static void round_scroll_in_regs(void)
     set_reg(M68K_REG_D7, round_scroll_in(reg(M68K_REG_D7) & 0xFFFF));
 }
 
-/* Three longs on the stack above the return address. */
+/* Longs on the stack above the return address. */
 static uint32_t arg(unsigned n) { return rd32(reg(M68K_REG_A7) + 4 + 4 * n); }
 static void draw_map16_args(void) { draw_map16(arg(0), arg(1), (uint16_t)arg(2)); }
 static void draw_map32_args(void) { draw_map32(arg(0), arg(1), (uint16_t)arg(2)); }
+static void sprites_collide_args(void) { sprites_collide(arg(1), arg(0)); }
 
 /* Whole translations, which Musashi's calls and interrupts are trapped to.
    Those only part translated or called from C alone aren't here. */
@@ -101,6 +102,7 @@ static const struct {
     {0x00E49E, player1_clear, false},
     {0x00E4F8, player2_init, false},
     {0x00E5AA, player2_clear, false},
+    {0x01129C, collisions_step, false},
     {0x012DB0, enemies_init, false},
     {0x016B20, clear_scroll1, false},
     {0x016B40, clear_scroll2, false},
@@ -118,6 +120,7 @@ static const struct {
     {0x017AB6, drifters_step, false},
     {0x017E26, bobbers_init, false},
     {0x017E6A, bobbers_step, false},
+    {0x01ECE6, sprites_collide_args, false},
     {0x01EDC0, hiscore_init, false},
     {0x01F830, hiscore_check, false},
     {0x0215E2, power_on_test, false},

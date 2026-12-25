@@ -931,12 +931,128 @@ static bool test_movers(void)
     return ok;
 }
 
+static void port_sprites_collide(void) { sprites_collide(0x0F8040, 0x0F8080); }
+
+/* Two sprites at every distance along each axis around their boxes' edges, with
+   one box or three each; then one of them or both that can't be touched. */
+static bool test_sprites_collide(void)
+{
+    static const uint32_t Boxes[][2] = {
+        {0x020802, 0x020820}, {0x02087A, 0x020898}, {0x020898, 0x020898}, {0x020898, 0x02090C}};
+    bool ok = true;
+    for (int b = 0; b < 4; b++)
+        for (int k = 0; k < 2 * 97 + 3; k++) {
+            int d = k % 97 - 48, off = k < 2 * 97 ? 0 : k - 2 * 97 + 1;
+            setup();
+            args(0x0F8080, 0x0F8040, 0);
+            wr16(0x0F8040, off & 1 ? 0x0011 : 0x8011);
+            wr16(0x0F8080, off & 2 ? 0x0061 : 0x8061);
+            wr32(0x0F8044, Boxes[b][0]);
+            wr32(0x0F8084, Boxes[b][1]);
+            wr32(0x0F804A, 0x00800080);
+            wr16(0x0F808A, (uint16_t)(0x80 + (k < 97 ? d : 0)));
+            wr16(0x0F808C, (uint16_t)(0x80 + (k < 97 || off ? 0 : d)));
+            ok &= run("sprites_collide", 0x01ECE6, port_sprites_collide, 0, false);
+        }
+    return ok;
+}
+
+/* A number below n, for a layout: the same ones on every run of the test. */
+static uint32_t Dice;
+static uint16_t dice(uint32_t n)
+{
+    Dice ^= Dice << 13, Dice ^= Dice >> 17, Dice ^= Dice << 5;
+    return (uint16_t)(Dice % n);
+}
+
+/* n records of size bytes from a, each there or not, all close enough together
+   to touch about as often as not. */
+static void scatter(uint32_t a, uint32_t size, uint32_t n)
+{
+    for (; n--; a += size) {
+        wr16(a, dice(8) ? (uint16_t)(0x8000 | dice(0x100)) : 0x11);
+        wr16(a + 10, (uint16_t)(0x70 + dice(64)));
+        wr16(a + 12, (uint16_t)(0x70 + dice(64)));
+        wr16(a + 14, dice(3) ? 0x2D7 : 0);
+    }
+}
+
+/* A round under way with everything that can touch anything, anywhere. */
+static void setup_touching(uint32_t seed)
+{
+    static const uint16_t Doing[] = {7, 8, 8, 9}, Way[] = {2, 3, 3, 4};
+    static const uint32_t Score[] = {0,          0x9900,     0x9780,     0x999850,
+                                     0x00809800, 0x00819900, 0x12345680, 0x99999900};
+    setup_round(1, 1);
+    Dice = 0x9E3779B9u * (seed + 1);
+    scatter(0x0F4124, 0x80, 2);     /* the players */
+    scatter(0x0F426A, 0xA0, 10);    /* the enemies */
+    scatter(0x0F51A2, 0x24, 2);     /* the risers */
+    memset(mem + 0x0F51EA, 0, 100); /* the drifters, which no round has */
+    scatter(0x0F524E, 0x20, 2);     /* the bobbers */
+    scatter(0x0F8040, 0x10, 8);     /* the players' rods */
+    scatter(0x0F8210, 0x10, 25);    /* the shots, and the enemies' parts */
+    scatter(0x0F8480, 0x30, 8);     /* the ladders */
+    for (uint32_t p = 0; p < 2; p++) {
+        uint32_t a = 0x0F4124 + 0x80 * p;
+        wr16(a + 14, dice(8) ? 0x2D7 : 0);
+        wr16(a + 0x18, dice(3) ? 0 : 5);
+        wr16(a + 0x28, Doing[dice(4)]);
+        wr16(a + 0x30, Way[dice(4)]);
+        wr32(a + 0x54, dice(4) ? 0 : 0x80110000);
+        wr32(a + 0x66, 0x0F8060 + 0x40 * p + 0x10 * dice(2));
+        wr32(a + 0x6A, dice(3) ? 0x0F426A + 0xA0u * dice(5) : 0);
+    }
+    for (uint32_t e = 0; e < 10; e++) {
+        uint32_t a = 0x0F426A + 0xA0 * e;
+        wr32(a + 0x10, 0x0F83A0 + 0x10 * e);
+        wr32(a + 0x14, dice(3) ? 0x041C00 : 0x0467FE);
+        wr16(a + 0x1C, dice(4) ? 1 : 0);
+        for (uint32_t held = 0x74; held < 0x7C; held += 4)
+            if (!dice(3)) /* by one of the rods */
+                wr16(a + held, (uint16_t)(rd16(0x0F4124 + 0x80u * dice(2)) + 0x10));
+        wr32(a + 0x80, dice(4) ? 0 : 0x80610000);
+    }
+    wr16(0x0F48AC, (uint16_t)(1 + dice(5)));
+    wr16(GAME_ACTIVE, dice(4) ? 0xFFFF : 0);
+    wr32(0x0F4224, Score[dice(8)]);
+    wr32(0x0F4228, Score[dice(8)]);
+    wr16(0x0F4250, (uint16_t)(seed % 6));
+    wr16(0x0F3050, 0);
+}
+
+/* A tick of what touches what, in many layouts; then in each special round,
+   where the routines only those have are bare rts's. */
+static bool test_collisions(void)
+{
+    static const uint32_t Stub[] = {0x0120CA, 0x012326, 0x012670, 0x011634, 0x01200A,
+                                    0x012ADA, 0x012B58, 0x012BE6, 0x012CA0, 0x012D22};
+    bool ok = true;
+    char name[64];
+    for (uint32_t seed = 0; seed < 1200; seed++) {
+        setup_touching(seed);
+        snprintf(name, sizeof name, "collisions_step, layout %d", (int)seed);
+        ok &= run(name, 0x01129C, collisions_step, 1 << 7, false);
+    }
+    for (uint16_t special = 1; special <= 0x15; special++)
+        for (uint16_t turn = 0; turn < 4; turn++) {
+            setup_touching(turn);
+            for (int i = 0; i < 10; i++)
+                wr16(Stub[i], 0x4E75);
+            wr16(0x0F3050, special);
+            wr16(0x0F4252, turn);
+            snprintf(name, sizeof name, "collisions_step, special round $%X", special);
+            ok &= run(name, 0x01129C, collisions_step, 1 << 7, false);
+        }
+    return ok;
+}
+
 /* A tick of the demo with nothing under way, and the players, the enemies and
-   the objects bare rts's. */
+   the objects bare rts's, so that nothing is there to touch. */
 static void setup_demo(void)
 {
-    static const uint32_t Stub[] = {0x00E60C, 0x04B968, 0x012FDC, 0x01129C};
-    for (int i = 0; i < 4; i++)
+    static const uint32_t Stub[] = {0x00E60C, 0x04B968, 0x012FDC};
+    for (int i = 0; i < 3; i++)
         wr16(Stub[i], 0x4E75);
     wr16(0x0F0D5E, 0);
     wr16(0x0F0D72, 1);
@@ -945,6 +1061,9 @@ static void setup_demo(void)
     wr32(0x0F4120, 0x0F9000);
     wr16(0x0F4106, 0xFFFF);
     wr16(0x0F410A, 0);
+    memset(mem + 0x0F4124, 0, 0x130);     /* the players, and whose turn it is */
+    memset(mem + 0x0F426A, 0, 10 * 0xA0); /* the enemies */
+    wr16(0x0F3050, 0);
     for (uint32_t a = 0x0F51A2; a < 0x0F528E; a += 2)
         wr16(a, 0);
 }
@@ -1104,6 +1223,8 @@ static const struct {
     {"round", test_scroll_in},
     {"round", test_round_init},
     {"round", test_movers},
+    {"collisions", test_sprites_collide},
+    {"collisions", test_collisions},
     {"round", test_demo},
 };
 
