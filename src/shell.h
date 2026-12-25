@@ -6,7 +6,8 @@
 
 #include "romset.h"
 
-/* The shell (ADR 0012): the window, the inputs and the pace around the game. */
+/* The shell (ADR 0012): the window, the sound, the inputs and the pace
+   around the game. */
 
 /* Reads the config at file, or if that's NULL, at its place in SDL's preferences
    folder. The shell saves its changes there. Comes first. */
@@ -23,10 +24,10 @@ bool shell_rom(const char *dir, romset *rs);
 bool shell_open(const romset *rs);
 void shell_close(void);
 
-/* The host's line-240 call: shows the frame, waits for the next one's time and
-   reads the inputs into mem. F3 and quitting don't come back to the game, which
-   can't otherwise leave a scene loop: they longjmp to ShellExit, which main
-   sets, with one of the two. */
+/* The host's line-240 call: shows the frame, queues its audio, waits for the
+   next one's time and reads the inputs into mem. F3 and quitting don't come
+   back to the game, which can't otherwise leave a scene loop: they longjmp to
+   ShellExit, which main sets, with one of the two. */
 enum { SHELL_RESET = 1, SHELL_QUIT };
 extern jmp_buf ShellExit;
 void shell_line240(void);

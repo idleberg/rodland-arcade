@@ -3,6 +3,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "audio.h"
 #include "config.h"
 #include "mem.h"
 #include "video.h"
@@ -55,6 +56,9 @@ bool shell_open(const romset *rs)
         return false;
     }
     SDL_SetRenderVSync(Renderer, 1); /* a renderer without it still plays */
+    audio_open(Config.audio_frames);
+    audio_volume(Config.volume);
+    Due = SDL_GetTicksNS();
     return true;
 }
 
@@ -82,15 +86,17 @@ static void show(void)
     SDL_RenderPresent(Renderer);
 }
 
-/* SDL's timer, until the audio device takes over (ticket 20). */
+/* The audio device is the clock, or without one, SDL's timer (ADR 0013). */
 static void pace(void)
 {
+    int audio = audio_wait();
     Uint64 now = SDL_GetTicksNS();
     Due += FRAME_NS;
-    if (now < Due)
+    if (audio == AUDIO_NONE && now < Due)
         SDL_DelayPrecise(Due - now);
-    else if (now > Due + 5 * FRAME_NS)
-        Due = now; /* it stood still, as when the window is dragged: don't rush to catch up */
+    else if (audio == AUDIO_WAITED || now > Due + 5 * FRAME_NS)
+        Due = now; /* the device's time, or it stood still, as when the window is dragged: don't
+                      rush to catch up */
 }
 
 /* Unplugged pads give up their player, and the others take what's free, in
@@ -194,7 +200,7 @@ static void inputs(void)
 }
 
 /* The menu's own presses, whatever the bindings are. */
-enum { NAV_NONE, NAV_UP, NAV_DOWN, NAV_PICK, NAV_BACK };
+enum { NAV_NONE, NAV_UP, NAV_DOWN, NAV_LEFT, NAV_RIGHT, NAV_PICK, NAV_BACK };
 
 static int nav(const SDL_Event *e)
 {
@@ -204,6 +210,10 @@ static int nav(const SDL_Event *e)
             return NAV_UP;
         case SDL_SCANCODE_DOWN:
             return NAV_DOWN;
+        case SDL_SCANCODE_LEFT:
+            return NAV_LEFT;
+        case SDL_SCANCODE_RIGHT:
+            return NAV_RIGHT;
         case SDL_SCANCODE_Z:
             return NAV_PICK;
         case SDL_SCANCODE_ESCAPE:
@@ -217,6 +227,10 @@ static int nav(const SDL_Event *e)
             return NAV_UP;
         case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
             return NAV_DOWN;
+        case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
+            return NAV_LEFT;
+        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
+            return NAV_RIGHT;
         case SDL_GAMEPAD_BUTTON_SOUTH:
             return NAV_PICK;
         case SDL_GAMEPAD_BUTTON_EAST:
@@ -226,7 +240,7 @@ static int nav(const SDL_Event *e)
     return NAV_NONE;
 }
 
-enum { RESUME, CONTROLS_PAGE, FULLSCREEN, RESET, QUIT, MAIN_ROWS };
+enum { RESUME, CONTROLS_PAGE, FULLSCREEN, VOLUME, RESET, QUIT, MAIN_ROWS };
 /* the Controls page: each player's controls, and below them */
 enum { DEFAULTS = 2 * CONTROLS, BACK, CONTROLS_ROWS };
 
@@ -275,6 +289,13 @@ static bool bind(int p, int control, const SDL_Event *e)
     return true;
 }
 
+static void turn_volume(int by)
+{
+    Config.volume = SDL_clamp(Config.volume + by, 0, 100);
+    audio_volume(Config.volume);
+    save_config();
+}
+
 /* False once the menu closes. */
 static bool menu_event(const SDL_Event *e)
 {
@@ -287,6 +308,8 @@ static bool menu_event(const SDL_Event *e)
     int go = nav(e), rows = Menu.controls ? CONTROLS_ROWS : MAIN_ROWS;
     if (go == NAV_UP || go == NAV_DOWN)
         Menu.at = (Menu.at + (go == NAV_UP ? rows - 1 : 1)) % rows;
+    if ((go == NAV_LEFT || go == NAV_RIGHT) && !Menu.controls && Menu.at == VOLUME)
+        turn_volume(go == NAV_LEFT ? -10 : 10);
     if (go == NAV_BACK || (go == NAV_PICK && Menu.controls && Menu.at == BACK)) {
         if (!Menu.controls)
             return false;
@@ -375,14 +398,16 @@ static void highlight(int n, int line)
 
 static void draw_main(void)
 {
-    static const char *const Name[MAIN_ROWS] = {"Resume", "Controls", "Fullscreen", "Reset",
-                                                "Quit"};
+    static const char *const Name[MAIN_ROWS] = {"Resume", "Controls", "Fullscreen",
+                                                "Volume", "Reset",    "Quit"};
     for (int i = 0; i < MAIN_ROWS; i++) {
         highlight(i, 9 + 2 * i);
         SDL_RenderDebugText(Renderer, COL(9), COL(9 + 2 * i), Name[i]);
         if (i == FULLSCREEN)
             SDL_RenderDebugText(Renderer, COL(20), COL(9 + 2 * i),
                                 SDL_GetWindowFlags(Window) & SDL_WINDOW_FULLSCREEN ? "on" : "off");
+        if (i == VOLUME)
+            SDL_RenderDebugTextFormat(Renderer, COL(20), COL(9 + 2 * i), "< %d%% >", Config.volume);
     }
 }
 
@@ -466,6 +491,7 @@ static void events(void)
 
 void shell_line240(void)
 {
+    audio_frame(); /* before show, which waits for VSync */
     show();
     pace(); /* before the inputs, so the next frame has the latest */
     events();

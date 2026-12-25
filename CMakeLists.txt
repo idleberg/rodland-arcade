@@ -48,9 +48,9 @@ add_library(game STATIC src/game.c src/boot.c src/vblank.c
 target_include_directories(game PUBLIC src)
 
 # The shell (ADR 0012), around the hybrid now and the release build later.
-add_library(shell STATIC src/shell.c src/config.c)
+add_library(shell STATIC src/shell.c src/config.c src/audio.c)
 target_include_directories(shell PUBLIC src)
-target_link_libraries(shell PUBLIC game romset)
+target_link_libraries(shell PUBLIC game romset PRIVATE chips)
 
 add_executable(extract tools/extract.c)
 target_link_libraries(extract PRIVATE romset)

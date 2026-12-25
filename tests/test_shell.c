@@ -5,12 +5,23 @@
 
 #include <SDL3/SDL.h>
 
+#include "chips.h"
 #include "config.h"
 #include "hybrid.h"
 #include "mem.h"
 #include "shell.h"
 
 static romset Rs;
+
+/* Before each shell_open: SDL_Quit clears the hints. */
+static void headless(const char *audio_driver)
+{
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_AUDIO_DRIVER, audio_driver);
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    /* the virtual pads alone, not the developer's own */
+    SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, "0x1234/0x5678");
+}
 
 /* A virtual gamepad, as if plugged in now. */
 static SDL_Joystick *plug_in(void)
@@ -165,7 +176,9 @@ static const press Open = {SDL_SCANCODE_ESCAPE, SDL_GAMEPAD_BUTTON_GUIDE},
                    Back = {SDL_SCANCODE_ESCAPE, SDL_GAMEPAD_BUTTON_EAST},
                    Pick = {SDL_SCANCODE_Z, SDL_GAMEPAD_BUTTON_SOUTH},
                    Up = {SDL_SCANCODE_UP, SDL_GAMEPAD_BUTTON_DPAD_UP},
-                   Down = {SDL_SCANCODE_DOWN, SDL_GAMEPAD_BUTTON_DPAD_DOWN};
+                   Down = {SDL_SCANCODE_DOWN, SDL_GAMEPAD_BUTTON_DPAD_DOWN},
+                   Left = {SDL_SCANCODE_LEFT, SDL_GAMEPAD_BUTTON_DPAD_LEFT},
+                   Right = {SDL_SCANCODE_RIGHT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT};
 
 static void push(bool pad, press p)
 {
@@ -246,7 +259,7 @@ static void test_the_menu_pauses_the_game(void)
     }
 }
 
-/* Resume, Controls, Fullscreen, Reset, Quit. */
+/* Resume, Controls, Fullscreen, Volume, Reset, Quit. */
 static void test_the_menu_works_from_either_device(void)
 {
     for (int pad = 0; pad < 2; pad++) {
@@ -255,15 +268,15 @@ static void test_the_menu_works_from_either_device(void)
         push(pad, Open);
         push(pad, Back);
         assert(leaves() == 0);
-        push_pick(pad, 3);
-        assert(leaves() == SHELL_RESET);
         push_pick(pad, 4);
+        assert(leaves() == SHELL_RESET);
+        push_pick(pad, 5);
         assert(leaves() == SHELL_QUIT);
         push(pad, Open); /* round the top to Quit */
         push(pad, Up);
         push(pad, Pick);
         assert(leaves() == SHELL_QUIT);
-        push_pick(pad, 5); /* round the bottom to Resume */
+        push_pick(pad, 6); /* round the bottom to Resume */
         assert(leaves() == 0);
     }
 }
@@ -288,7 +301,8 @@ static void test_a_button_held_from_the_menu_waits_for_its_release(void)
 static bool same(const config *a, const config *b)
 {
     return (a->rom && b->rom ? strcmp(a->rom, b->rom) == 0 : a->rom == b->rom) &&
-           a->fullscreen == b->fullscreen && memcmp(a->key, b->key, sizeof a->key) == 0 &&
+           a->fullscreen == b->fullscreen && a->volume == b->volume &&
+           a->audio_frames == b->audio_frames && memcmp(a->key, b->key, sizeof a->key) == 0 &&
            memcmp(a->button, b->button, sizeof a->button) == 0;
 }
 
@@ -432,6 +446,125 @@ static void test_a_frame_takes_its_time(void)
     assert(ms > 59 * 17.796);
 }
 
+/* The shell again, on one of SDL's own audio drivers, or on none. Its devices take 10 ms at a
+   time, in scale times as long. */
+static void reopen(const char *driver, const char *scale)
+{
+    shell_close();
+    headless(driver);
+    SDL_SetHint(SDL_HINT_AUDIO_DUMMY_TIMESCALE, scale);
+    SDL_SetHint(SDL_HINT_AUDIO_DISK_OUTPUT_FILE, "test_shell.raw");
+    SDL_SetHint(SDL_HINT_AUDIO_FORMAT, "S16");
+    SDL_SetHintWithPriority(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "441", SDL_HINT_OVERRIDE);
+    assert(shell_open(&Rs));
+}
+
+/* Every frame's audio from here on: each chip at a level of its own. */
+static void chips_at(float left, float right, float oki1, float oki2)
+{
+    ChipsAudio.ym_len = 973;
+    ChipsAudio.oki_len[0] = ChipsAudio.oki_len[1] = 539;
+    for (int i = 0; i < 973; i++)
+        ChipsAudio.ym[i][0] = left, ChipsAudio.ym[i][1] = right;
+    for (int i = 0; i < 539; i++)
+        ChipsAudio.oki[0][i] = oki1, ChipsAudio.oki[1][i] = oki2;
+}
+
+static double frames_ms(int n)
+{
+    Uint64 t0 = SDL_GetTicksNS();
+    while (n--)
+        shell_line240();
+    double ms = (double)(SDL_GetTicksNS() - t0) / 1e6;
+    SDL_Log("the frames took %.1f ms", ms);
+    return ms;
+}
+
+/* Whether the device got at least 100 ms of this level. */
+static bool heard(double left, double right)
+{
+    size_t size;
+    int n = 0;
+    Sint16 *s = SDL_LoadFile("test_shell.raw", &size);
+    assert(s);
+    for (size_t i = 0; i < size / 4; i++)
+        n += SDL_fabs(s[2 * i] / 32768.0 - left) < 0.002 &&
+             SDL_fabs(s[2 * i + 1] / 32768.0 - right) < 0.002;
+    SDL_free(s);
+    return n >= 4410;
+}
+
+/* MAME's routes for the board: the YM2151 in stereo at 0.80, each OKI on both sides at 0.30. */
+static void test_the_chips_are_mixed_as_on_the_board(void)
+{
+    reopen("disk", "1");
+    chips_at(0.5f, -0.25f, 0.4f, 0.2f);
+    frames_ms(30);
+    shell_close(); /* it ends the file */
+    assert(heard(0.58, -0.02));
+    /* four voices at once: past 1 before its gain, and no clipping after it */
+    reopen("disk", "1");
+    chips_at(0, 0, 3, 0);
+    frames_ms(30);
+    shell_close();
+    assert(heard(0.9, 0.9));
+}
+
+/* Moves the menu's volume so many steps. */
+static void turn(bool pad, press way, int steps)
+{
+    push(pad, Open);
+    for (int i = 0; i < 3; i++)
+        push(pad, Down);
+    while (steps--)
+        push(pad, way);
+    push(pad, Back);
+    assert(leaves() == 0);
+}
+
+static void test_the_volume_is_heard_and_saved(void)
+{
+    chips_at(0.5f, -0.25f, 0.4f, 0.2f);
+    for (int pad = 0; pad < 2; pad++) {
+        reopen("disk", "1");
+        turn(pad, Left, 5);
+        assert(saved().volume == 50);
+        frames_ms(30);
+        shell_close();
+        assert(heard(0.145, -0.005)); /* half way by ear is a quarter of the level */
+        reopen("disk", "1");
+        turn(pad, Left, 7); /* it stops at both ends */
+        assert(saved().volume == 0);
+        turn(pad, Right, 12);
+        assert(saved().volume == 100);
+        shell_close();
+    }
+}
+
+/* A device that takes twice as long makes the game take twice as long. */
+static void test_the_audio_device_paces_the_game(void)
+{
+    reopen("dummy", "2");
+    frames_ms(5);
+    double ms = frames_ms(60);
+    assert(ms > 2 * 58 * 17.796);
+    shell_close();
+}
+
+/* As when a wireless one goes away: the game waits a second for it, then goes on by the timer
+   until it's back. */
+static void test_a_stuck_audio_device_doesnt_stop_the_game(void)
+{
+    reopen("dummy", "150"); /* 1.5 seconds between each time it takes some */
+    assert(frames_ms(1) > 990);
+    double ms = frames_ms(20);
+    assert(ms > 18 * 17.796 && ms < 900);
+    int n = 0;
+    while (frames_ms(1) < 500) /* it waits again: the device is back */
+        assert(++n < 200);
+    shell_close();
+}
+
 static void idle(void)
 {
     wr16(IO_SYSTEM, 0xFFFF);
@@ -484,6 +617,8 @@ static void test_the_config_round_trips(void)
         SDL_free(back.rom);
     }
     c.fullscreen = true;
+    c.volume = 0;
+    c.audio_frames = 10;
     c.button[1][LEFT] = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER;
     c.button[0][START] = SDL_GAMEPAD_BUTTON_INVALID;
     /* every key it takes, = and # among them */
@@ -523,7 +658,12 @@ static void test_a_bad_config_line_is_skipped_and_logged(void)
                                  "p1_key_button2 = Escape\n" /* the menu's */
                                  "p1_pad_button1 = dpup\n"   /* always moves */
                                  "p1_pad_button2 = guide\n"
-                                 "rom =\n" /* line 11 */
+                                 "rom =\n"
+                                 "volume = 101\n"
+                                 "volume = 5O\n"
+                                 "volume =\n"
+                                 "audio_frames = 0\n" /* line 15 */
+                                 "volume = 35\n"
                                  "p2_key_start = space\n"
                                  "p2_pad_start = none";
     assert(SDL_SaveFile(File, Edited, sizeof Edited - 1));
@@ -536,14 +676,15 @@ static void test_a_bad_config_line_is_skipped_and_logged(void)
     SDL_SetLogOutputFunction(log, userdata);
 
     want.rom = "/this one";
+    want.volume = 35;
     want.key[1][START] = SDL_SCANCODE_SPACE;
     want.button[1][START] = SDL_GAMEPAD_BUTTON_INVALID;
     assert(same(&c, &want));
     SDL_free(c.rom);
-    for (int line = 1; line <= 13; line++) {
+    for (int line = 1; line <= 18; line++) {
         char text[16];
         SDL_snprintf(text, sizeof text, "line %d:", line);
-        assert(!!strstr(Logged, text) == (line >= 4 && line <= 11));
+        assert(!!strstr(Logged, text) == (line >= 4 && line <= 15));
     }
 }
 
@@ -559,10 +700,7 @@ int main(int argc, char **argv)
         test_reset_boots_the_game_again();
         return 0;
     }
-    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
-    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
-    /* the virtual pads alone, not the developer's own */
-    SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, "0x1234/0x5678");
+    headless("none"); /* there isn't one */
     SDL_RemovePath("test_shell.txt");
     shell_config("test_shell.txt");
     assert(shell_open(&Rs));
@@ -581,6 +719,9 @@ int main(int argc, char **argv)
     test_a_frame_takes_its_time();
     test_the_config_round_trips();
     test_a_bad_config_line_is_skipped_and_logged();
-    shell_close();
+    test_the_chips_are_mixed_as_on_the_board();
+    test_the_volume_is_heard_and_saved();
+    test_the_audio_device_paces_the_game();
+    test_a_stuck_audio_device_doesnt_stop_the_game();
     return 0;
 }
