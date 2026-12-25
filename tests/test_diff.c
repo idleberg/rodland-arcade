@@ -1047,12 +1047,194 @@ static bool test_collisions(void)
     return ok;
 }
 
-/* A tick of the demo with nothing under way, and the players, the enemies and
-   the objects bare rts's, so that nothing is there to touch. */
+static void port_draw_text_wide(void)
+{
+    Result = draw_text_wide(In[8], (uint16_t)In[0], (uint16_t)In[1], (uint16_t)In[2]);
+}
+static void port_ground_find(void) { Result = ground_find(In[9], In[7] & 0xFFFF); }
+
+/* Both layers of a map with nothing in most places, and else one of what
+   ground_find tells apart. */
+static void setup_ground(void)
+{
+    static const uint16_t Tile[] = {0x001, 0x049, 0x04A, 0x05B, 0x05C, 0x060, 0x061, 0x869,
+                                    0x86A, 0x879, 0x87A, 0xA4F, 0xA50, 0xA57, 0xA58, 0x05D};
+    static const uint32_t From[][2] = {
+        {0x090000, 0x094000}, {0x091010, 0x095010}, {0x092400, 0x097C1E}, {0x090800, 0x0963E0}};
+    static const uint16_t Colour[] = {0, 0x1000, 0x5000, 0xF000};
+    for (uint32_t a = 0x090000; a < 0x098000; a += 2)
+        wr16(a, (dice(2) ? 0 : Tile[dice(16)]) | Colour[dice(4)]);
+    uint32_t from = dice(4);
+    wr32(0x0F2FEE, From[from][0]);
+    wr32(0x0F2FFE, From[from][1]);
+}
+
+/* What the players' own part is built from: the text, the ground at every kind of
+   place, as the players and as the others ask for it, and the shots. */
+static bool test_player_leaves(void)
+{
+    bool ok = true;
+    static const uint32_t Text[] = {0x00EB5A, 0x00EB66}; /* the last is its 0 */
+    for (int i = 0; i < 2; i++) {
+        setup_round(1, 1);
+        In[0] = 28, In[1] = 11, In[2] = 5 * (uint32_t)i, In[8] = Text[i];
+        ok &= run("draw_text_wide", 0x000EB2, port_draw_text_wide, 1 << 7, false) &&
+              result_alike("draw_text_wide", 0xFFFFFFFF);
+    }
+    setup_round(1, 1);
+    ok &= run("shots_clear", 0x01688C, shots_clear, 0, false);
+    static const uint16_t Special[] = {0, 0, 0, 1, 0x14};
+    for (uint32_t seed = 0; seed < 2000; seed++) {
+        setup_round((uint16_t)(1 + seed % 2), 1);
+        Dice = 0x9E3779B9u * (seed + 1);
+        setup_ground();
+        wr16(0x0F3050, Special[dice(5)]);
+        In[7] = seed & 4 ? 0xFFFF : 0;
+        In[9] = 0x0F8440;
+        /* off the screen too, where the first look to the side isn't kept on it */
+        wr16(0x0F844A, dice(8) ? dice(0x100) : dice(2) ? 0x180 : 0xFFF0);
+        wr16(0x0F844C, dice(0x100));
+        char name[32];
+        snprintf(name, sizeof name, "ground_find, layout %d", (int)seed);
+        ok &=
+            run(name, 0x010DE6, port_ground_find, 1 << 7, false) && result_alike(name, 0xFFFFFFFF);
+    }
+    return ok;
+}
+
+/* A frame of a player's animation, or the word that ends it. */
+static uint16_t some_frame(uint32_t p, uint16_t doing)
+{
+    uint32_t frames = rd32((p ? 0x01052A : 0x01049A) + 8u * doing) + 8, n = 0;
+    while (rd16(frames + 2 * n) && rd16(frames + 2 * n) < 0xFFFE)
+        n++;
+    return dice(n + 1);
+}
+
+/* A round under way with the two players anywhere, doing anything. */
+static void setup_players(uint32_t seed)
+{
+    static const uint16_t Doing[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17};
+    static const uint16_t Lives[] = {1, 1, 2, 3, 6, 7, 0xFFFF, 0};
+    static const uint16_t Immune[] = {0, 0, 1, 2, 60, 61, 120, 121, 180, 181, 200};
+    static const uint16_t Special[] = {0, 0, 0, 0, 0, 0, 1, 0x14};
+    static const uint16_t Edge[] = {0xFFE8, 0xFFF0, 0xFFF1, 0xFF, 0x100, 0x110, 0x111};
+    static const uint16_t Stick[] = {0, 1, 2, 4, 5, 6, 8, 9, 10}; /* and not two ways at once */
+    static const uint8_t Service[] = {1, 3, 4, 11, 12, 13, 14, 15, 16};
+    Dice = 0x9E3779B9u * (seed + 1);
+    uint16_t special = Special[dice(8)];
+    bool doors = !special && !dice(4); /* round 15 of episode 1 has them */
+    setup_round(doors ? 1 : 1 + dice(2), special ? (uint16_t)-special : doors ? 15 : 1);
+    setup_ground();
+    for (int i = 0; i < 9; i++)
+        wr16(rd32(0x00132A + 4u * Service[i]), 0x4E75);
+    scatter(0x0F426A, 0xA0, 10); /* the enemies */
+    scatter(0x0F8040, 0x10, 8);  /* the players' rods */
+    for (uint32_t e = 0; e < 10; e++)
+        wr32(0x0F426A + 0xA0 * e + 0x78, dice(2) ? 0 : dice(2) ? 0x80210000 : 0x80410000);
+    wr16(0x0F3050, special);
+    wr16(0x0F3052, dice(4) ? 0 : 1);
+    wr16(0x0F48AA, dice(8) ? 5 : 0);
+    wr16(0x0F48AC, dice(4) ? 1 + dice(5) : 0);
+    wr16(0x0F48AE, dice(6) ? 0 : 5);
+    wr16(0x0F6328, 0);
+    wr16(CREDITS, dice(3) ? (uint16_t)(dice(3) ? 0x10 : 0x99) : 0);
+    wr16(PLAYERS_ON, dice(4));
+    wr16(SYSTEM_HELD, dice(4));
+    wr16(0x0F4248, dice(0x20));
+    wr16(0x0F306A, 0);
+    if (!dice(16)) /* another version's lives */
+        wr16(0x0F3012, 1);
+    for (uint32_t p = 0; p < 2; p++) {
+        uint32_t a = 0x0F4124 + 0x80 * p, s = 0x0F8440 + 0x10 * p;
+        uint16_t doing = Doing[dice(17)], type = (uint16_t)(0x8011 + 0x20 * p);
+        uint32_t door = rd32(0x017628 + 4 * 15) + 2 + 4u * dice(4);
+        for (uint32_t i = 0; i < 0x80; i += 2)
+            wr16(a + i, 0);
+        wr16(s, type);
+        wr16(s + 8, (uint16_t)(2 + p + 0x40 * dice(2)));
+        wr16(s + 10, doors ? rd16(door) : 8 + dice(0xF8));
+        wr16(s + 12, doors ? rd16(door + 2) : 0x2C + dice(0xA8));
+        wr16(s + 14, dice(16) ? 0x42 : 0);
+        for (uint32_t i = 0; i < 16; i += 2)
+            wr16(a + i, rd16(s + i));
+        if (!dice(16)) /* just in: no sprite of the last tick's */
+            wr16(a, 0);
+        if (doing == 14)
+            wr16(a + 10, Edge[dice(7)]);
+        wr16(a + 0x14, dice(8) ? 1 : 0);
+        wr16(a + 0x16, Lives[dice(8)]);
+        wr16(a + 0x18, Immune[dice(11)]);
+        wr16(a + 0x1A, 0x42);
+        wr32(a + 0x1E, dice(0x10000));
+        wr32(a + 0x22, dice(0x10000));
+        wr16(a + 0x26, dice(2) ? 0 : dice(0x40));
+        wr16(a + 0x28, doing);
+        wr16(a + 0x2A, dice(4) ? doing : 0);
+        wr32(a + 0x2C, dice(0x10000));
+        wr16(a + 0x30, some_frame(p, doing));
+        wr16(a + 0x32, dice(2) ? 0 : dice(2) ? 1 : 0xFFFF);
+        wr16(a + 0x34, dice(3));
+        wr16(a + 0x36, dice(0x200));
+        wr16(a + 0x40, doing);
+        wr32(a + 0x44, dice(4) ? (uint32_t)dice(8) << 13 | (dice(3) ? 0x80000000 : 0) : 0);
+        wr16(a + 0x48, dice(16) ? 0 : 0x8061);
+        wr16(a + 0x60, dice(16) ? 0 : 1);
+        for (uint32_t on = 0x54; on < 0x60; on += 4)
+            wr16(a + on, dice(16) ? 0 : 0x8011);
+        wr32(a + 0x66, 0x0F8040 + 0x40 * p);
+        wr32(a + 0x6A, dice(3) ? 0 : 0x0F426A + 0xA0u * dice(5));
+        wr16(a + 0x6E, dice(3)); /* a ladder on its way: up to its last frame */
+        if (rd16(a + 0x6E)) {
+            wr16(a + 0x70, dice(8));
+            wr32(a + 0x72, dice(2) ? 0x8000 : 0);
+        }
+        wr16(a + 0x76, dice(2) ? 0 : dice(2) ? 0x8000 : 0x8078);
+        wr16(a + 0x78, dice(3) ? 0 : 1);
+        wr16(p ? 0x0F0006 : 0x0F0000,
+             (uint16_t)((dice(8) ? Stick[dice(9)] : dice(16)) | (dice(2) ? 0 : 0x10 * dice(4))));
+        for (uint32_t i = 0; i < 5; i++)
+            wr16(0x0F4234 + 10 * p + 2 * i, dice(8) ? 0 : 1);
+
+        wr16(0x0F4230 + 2 * p, dice(2) ? 0 : dice(0x20));
+        if (!doors && !dice(4)) { /* the rod put out at the first enemy */
+            int reach = rd16(s + 8) & 0x40 ? 0x24 : -0x24;
+            wr16(s + 10, (uint16_t)(rd16(0x0F4274) - reach + dice(16) - 8));
+            wr16(s + 12, (uint16_t)(rd16(0x0F4276) + dice(16) - 8));
+            wr32(a + 10, rd32(s + 10));
+            wr16(a + 0x28, 12);
+            wr16(a + 0x32, 0);
+            wr16(a + 0x26, 0);
+            wr16(p ? 0x0F0006 : 0x0F0000, 0x10);
+        }
+        ground_find(s, true); /* the flower here, if there's one, is known */
+        if (dice(2))
+            wr32(0x0F6064 + 4u * dice(16), rd32(0x0F424C));
+    }
+}
+
+/* A tick of the players in many layouts, and then a few more. */
+static bool test_players(void)
+{
+    bool ok = true;
+    char name[64];
+    for (uint32_t seed = 0; seed < 3000 && ok; seed++) {
+        setup_players(seed);
+        for (int t = 0; t < 2 && ok; t++) {
+            snprintf(name, sizeof name, "players_step, layout %d, tick %d", (int)seed, t);
+            /* on from the port's own memory: run has just found it the same */
+            ok &= run(name, 0x00E60C, players_step, 1 << 7, false);
+        }
+    }
+    return ok;
+}
+
+/* A tick of the demo with nothing under way and no player in, and the enemies and the
+   objects bare rts's, so that nothing is there to touch. */
 static void setup_demo(void)
 {
-    static const uint32_t Stub[] = {0x00E60C, 0x04B968, 0x012FDC};
-    for (int i = 0; i < 3; i++)
+    static const uint32_t Stub[] = {0x04B968, 0x012FDC};
+    for (int i = 0; i < 2; i++)
         wr16(Stub[i], 0x4E75);
     wr16(0x0F0D5E, 0);
     wr16(0x0F0D72, 1);
@@ -1076,7 +1258,7 @@ static bool board_demo(bool port, uint32_t at)
     return board_frame(port, at);
 }
 
-/* The demo with the players, the enemies and the objects bare rts's: its first
+/* The demo with the enemies and the objects bare rts's: its first
    tick, with the round's setup, for each episode's three, and a later one. */
 static bool test_demo(void)
 {
@@ -1223,6 +1405,8 @@ static const struct {
     {"round", test_scroll_in},
     {"round", test_round_init},
     {"round", test_movers},
+    {"players", test_player_leaves},
+    {"players", test_players},
     {"collisions", test_sprites_collide},
     {"collisions", test_collisions},
     {"round", test_demo},

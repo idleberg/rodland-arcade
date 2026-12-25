@@ -34,6 +34,8 @@ extern uint8_t mem[MEM_SIZE];
 #define CREDITS 0x0F0D62u
 #define SOUND_REQUEST 0x0F0D64u
 #define COIN_A_COINS 0x0F0D72u
+#define MAP1 0x0F2FEEu /* the map in layer 1's tile RAM */
+#define MAP2 0x0F2FFEu /* and in layer 2's */
 #define GAME_ACTIVE 0x0F300Eu
 #define EPISODE 0x0F3046u
 #define EPISODE_SELECT 0x0F3048u
@@ -41,12 +43,14 @@ extern uint8_t mem[MEM_SIZE];
 #define ROUND_BCD 0x0F304Eu /* as it's shown */
 #define P1_SCORE 0x0F4224u
 #define P2_SCORE 0x0F4228u
-#define PLAYERS_ON 0x0F424Au /* bit 0 player 1, bit 1 player 2 */
-#define ENEMIES 0x0F426Au    /* 10 of $A0 bytes */
+#define PLAYERS_ON 0x0F424Au  /* bit 0 player 1, bit 1 player 2 */
+#define ENEMIES 0x0F426Au     /* 10 of $A0 bytes */
+#define ENEMY_COUNT 0x0F48AAu /* the round's */
 #define ENEMIES_LEFT 0x0F48ACu
 #define RISERS 0x0F51A2u /* the movers: 2 of each kind */
 #define DRIFTERS 0x0F51EAu
 #define BOBBERS 0x0F524Eu
+#define FLOWERS 0x0F6064u       /* where each is in tile RAM, up to 16 */
 #define HISCORE_TABLE 0x0F60FCu /* 25 of 22 bytes: score, name, 2 more digits */
 
 /* Palette uploads waiting for the next vblank: four banks of 256 colours,

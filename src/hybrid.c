@@ -52,6 +52,11 @@ static void draw_text_regs(void)
     set_reg(M68K_REG_D7, draw_text(reg(M68K_REG_A0), (uint16_t)reg(M68K_REG_D0),
                                    (uint16_t)reg(M68K_REG_D1), (uint16_t)reg(M68K_REG_D2)));
 }
+static void draw_text_wide_regs(void)
+{
+    set_reg(M68K_REG_D7, draw_text_wide(reg(M68K_REG_A0), (uint16_t)reg(M68K_REG_D0),
+                                        (uint16_t)reg(M68K_REG_D1), (uint16_t)reg(M68K_REG_D2)));
+}
 static void draw_number_regs(void)
 {
     draw_number(reg(M68K_REG_A0), (uint16_t)reg(M68K_REG_D0), (uint16_t)reg(M68K_REG_D1),
@@ -59,6 +64,10 @@ static void draw_number_regs(void)
 }
 static void draw_credits_regs(void) { draw_credits((uint16_t)reg(M68K_REG_D5)); }
 static void warp_find_regs(void) { set_reg(M68K_REG_D7, warp_find(reg(M68K_REG_D7))); }
+static void ground_find_regs(void)
+{
+    set_reg(M68K_REG_D7, ground_find(reg(M68K_REG_A1), reg(M68K_REG_D7) & 0xFFFF));
+}
 static void round_scroll_in_regs(void)
 {
     set_reg(M68K_REG_D7, round_scroll_in(reg(M68K_REG_D7) & 0xFFFF));
@@ -86,6 +95,7 @@ static const struct {
     {0x00085A, fill_words_regs, false},
     {0x000D5A, obj_ram_build_regs, false},
     {0x000E78, draw_text_regs, false},
+    {0x000EB2, draw_text_wide_regs, false},
     {0x000EEC, draw_number_regs, false},
     {0x00136E, bookkeeping_clear, false},
     {0x0022FA, game_main, false},
@@ -102,8 +112,11 @@ static const struct {
     {0x00E49E, player1_clear, false},
     {0x00E4F8, player2_init, false},
     {0x00E5AA, player2_clear, false},
+    {0x00E60C, players_step, false},
+    {0x010DE6, ground_find_regs, false},
     {0x01129C, collisions_step, false},
     {0x012DB0, enemies_init, false},
+    {0x01688C, shots_clear, false},
     {0x016B20, clear_scroll1, false},
     {0x016B40, clear_scroll2, false},
     {0x016B60, clear_scroll3, false},

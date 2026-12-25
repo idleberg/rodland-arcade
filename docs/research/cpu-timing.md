@@ -86,3 +86,19 @@ Lining up main's `$84308` writes with MAME's showed that sync re-anchored the cl
 - With both, main's `$84308` writes in attract land on MAME's cycle 79% of the time, and all but 9 of the rest within 6.
 - **A tick that enters `wait_vblank` just before line 240 is in time.** C charges the `clr` with its block, so line 240 came at `$71E`, before the spin, and counted as a model miss. The early clock had hidden it.
 - The model misses are now 0, 0, 0, 4 and 2 (`attract`, `smoke`, `freeplay`, `episode1`, `episode2`). In three of `episode1`'s, the port enters `wait_vblank` 1 to 17 cycles after line 240, where MAME takes IRQ 2 in the spin.
+
+## Later: `muls` (2026-12-25)
+
+A 68000's `muls` takes 38 cycles and 2 for each change of bit in its source, read with a 0 below its lowest bit. Musashi leaves out the last change of a positive source, the one from its top set bit to the 0 above it, and so comes out 2 short.
+
+- **Measured** in MAME 0.289, with breakpoints around the three `muls Dn,Dn` in the players' code, over attract:
+
+  | Source | MAME |
+  | --- | --- |
+  | 0 | 38 |
+  | 1 to 4, 6 to 8 | 42 |
+  | 5, 9, 10 | 46 |
+
+- **Now corrected in `src/timing.c`** for `muls Dn,Dn`: 2 more for a source above 0. Every other source mode stays as Musashi has it.
+- **Not measured:** negative sources, which are left as Musashi has them.
+- The model misses stay at 0, 0, 0, 4 and 2 (`attract`, `smoke`, `freeplay`, `episode1`, `episode2`).

@@ -1,16 +1,7 @@
 /* What touches what, once a tick, in a round and in the demo. Charges as in
    game.c. */
+#include "actors.h"
 #include "game.h"
-#include "mem.h"
-
-/* What the original has from +0 in a sprite's or an actor's record. A pass
-   sets the boxes it goes by, then reads what they touched. */
-#define TYPE 0x0 /* negative while it can be touched, and what it is in the low byte */
-#define HIT 0x2  /* the other's type, and a bit from $8000 down for each own box it's in */
-#define BOXES 0x4
-#define X 0xA
-#define Y 0xC
-#define TILE 0xE /* 0: it isn't there */
 
 /* How far apart two boxes' centres are along one axis, doubled, against what
    they reach together. The original's words, so it wraps. neg is the
@@ -76,41 +67,8 @@ void sprites_collide(uint32_t a, uint32_t b)
     wr16(b + HIT, bhit);
 }
 
-/* The two players' states, $80 bytes each. */
-#define P1_STATE 0x0F4124u
-#define P_IMMUNE 0x18  /* ticks left in which nothing touches them */
-#define P_DOING 0x28   /* 8 and 9: swinging the rod */
-#define P_WAY 0x30     /* 3 and 4: each way of a swing */
-#define P_MISSED 0x32  /* -1: the rod has let go, or there's nothing on it */
-#define P_LADDERS 0x44 /* each of these four and P_ON_RISER is two HITs */
-#define P_HURT 0x48
-#define P_NEAR 0x4C
-#define P_CAUGHT 0x50
-#define P_ON_RISER 0x54 /* on a riser: the ladders don't count */
-#define P_ROD 0x66      /* the last of the rod's sprites */
-#define P_HELD 0x6A     /* the enemy on it */
-
-/* The enemies', $A0 bytes each. */
-#define E_SPRITE 0x10
-#define E_RECORD 0x14
-#define E_HARMS 0x1C /* 0: it does the players nothing */
-#define E_LADDERS 0x6C
-#define E_HURTS 0x70
-#define E_NEAR 0x74
-#define E_CAUGHT 0x78
-#define E_ON_RISER 0x80
-#define E_THROWN 0x92
-#define E_THROWN_FOR 0x94
-
-#define SPECIAL_ROUND 0x0F3050u
 #define COLLISION_TURN 0x0F4250u /* 0-5: which of the six groups is next */
 #define SPECIAL_TURN 0x0F4252u
-#define PLAYER_SPRITES 0x0F8440u
-#define SHOT_SPRITES 0x0F8210u /* the enemies' shots', 5 */
-#define PART_SPRITES 0x0F8260u /* the enemies' own other parts', 20 */
-
-static uint32_t player(uint32_t p) { return P1_STATE + 0x80 * p; }
-static uint32_t enemy(uint32_t e) { return ENEMIES + 0xA0 * e; }
 
 /* Both HITs into a record at to, a's first. */
 static void keep_hits(uint32_t to, uint32_t a, uint32_t b)
@@ -381,9 +339,9 @@ static bool rod_catches(uint32_t p, uint32_t blk, uint32_t a, uint32_t rod, uint
         }
     }
     charge(blk + 0xC0, 26);
-    if (rd16(a + P_WAY) != 3) {
+    if (rd16(a + P_FRAME) != 3) {
         charge(blk + 0xC8, -2 + 26);
-        if (rd16(a + P_WAY) != 4) {
+        if (rd16(a + P_FRAME) != 4) {
             charge(blk + 0xD0, -2 + 10);
             return false;
         }
@@ -402,7 +360,7 @@ static bool rod_catches(uint32_t p, uint32_t blk, uint32_t a, uint32_t rod, uint
     if (rd16(GAME_ACTIVE))
         score_200(blk + 0x112, P1_SCORE + 4 * p);
     charge(blk + 0x172, 110);
-    wr16(a + P_MISSED, 0xFFFF);
+    wr16(a + P_BUSY, 0xFFFF);
     wr32(a + P_CAUGHT, 0);
     wr32(a + P_HELD, 0);
     return false;
@@ -485,7 +443,7 @@ static void player_rod(uint32_t p)
         charge(tail + 0x21E, -2 + 14);
         if (!caught) {
             charge(tail + 0x222, -2 + 16);
-            wr16(a + P_MISSED, 0xFFFF);
+            wr16(a + P_BUSY, 0xFFFF);
         }
     }
     charge(tail + 0x228, 92);

@@ -42,14 +42,20 @@ static bool reg_bitop(unsigned op)
 
 int timing_step(void)
 {
-    unsigned pc = m68k_get_reg(NULL, M68K_REG_PC), op = m68k_read_memory_16(pc), fix = 0;
+    unsigned pc = m68k_get_reg(NULL, M68K_REG_PC), op = m68k_read_memory_16(pc);
+    int fix = 0;
     if (reg_bitop(op)) {
         unsigned bit = op & 0x0100
                            ? m68k_get_reg(NULL, (m68k_register_t)(M68K_REG_D0 + (op >> 9 & 7)))
                            : m68k_read_memory_16(pc + 2);
-        fix = (bit & 31) < 16 ? 2 : 0;
+        fix = (bit & 31) < 16 ? -2 : 0;
+    } else if ((op & 0xF1F8) == 0xC1C0) {
+        /* muls Dn,Dn: 2 for each change of bit in the source, where Musashi leaves out
+           the last one of a positive number */
+        if ((int16_t)m68k_get_reg(NULL, (m68k_register_t)(M68K_REG_D0 + (op & 7))) > 0)
+            fix = 2;
     }
-    return m68k_execute(1) - (int)fix; /* below an instruction's cycles runs exactly one */
+    return m68k_execute(1) + fix; /* below an instruction's cycles runs exactly one */
 }
 
 timing_insn timing_count(uint32_t pc)

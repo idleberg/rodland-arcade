@@ -310,26 +310,38 @@ void draw_map32(uint32_t map, uint32_t dst, uint16_t base)
     charge(0x016CF4, 4 + 104);
 }
 
-/* $E78: text, bytes to a 0, on layer 3 from column x, row y, in one of 16
-   colours. Returns the address past its 0; the original does in D7.
+/* $E78, $EB2: text, bytes or words to a 0, on layer 3 from column x, row y, in one
+   of 16 colours. Returns the address past its 0; the original does in D7.
    $F0D5E, which main clears and nothing else writes, would stop it after one
    character, and draw_number after one digit. */
-uint32_t draw_text(uint32_t text, uint16_t x, uint16_t y, uint16_t colour)
+static uint32_t draw_chars(uint32_t blk, uint32_t text, uint16_t x, uint16_t y, uint16_t colour,
+                           bool wide)
 {
-    charge(0x000E78, 120);
+    charge(blk, 120);
     uint32_t dst = SCROLL3_RAM + (uint32_t)(int16_t)(x << 6) + (uint32_t)(int16_t)(y * 2);
     uint16_t top = (uint16_t)(colour >> 4 | colour << 12);
     for (;; dst += 0x40) {
-        charge(0x000E8C, 18);
-        uint8_t c = mem[text++];
+        charge(blk + 0x14, 18);
+        uint16_t c = wide ? rd16(text) : mem[text];
+        text += wide ? 2 : 1;
         if (!c)
             break;
-        charge(0x000E92, 2 + 46);
-        wr16(dst, c | top);
-        charge(0x000EA4, 2 + 22);
+        charge(blk + 0x1A, 2 + 46);
+        wr16(dst, (c & 0xFFF) | top);
+        charge(blk + 0x2C, 2 + 22);
     }
-    charge(0x000EAA, 80);
+    charge(blk + 0x32, 80);
     return text;
+}
+
+uint32_t draw_text(uint32_t text, uint16_t x, uint16_t y, uint16_t colour)
+{
+    return draw_chars(0x000E78, text, x, y, colour, false);
+}
+
+uint32_t draw_text_wide(uint32_t text, uint16_t x, uint16_t y, uint16_t colour)
+{
+    return draw_chars(0x000EB2, text, x, y, colour, true);
 }
 
 /* draw_number's blocks for each digit of a word: which half it's in, the digits
@@ -416,11 +428,17 @@ void draw_number(uint32_t src, uint16_t x, uint16_t y, uint16_t colour, unsigned
     charge(0x000F44, 108);
 }
 
-/* The two from a record in ROM: x, y and colour as longs, then the text; or
+/* The three from a record in ROM: x, y and colour as longs, then the text; or
    then the digits and the number's address. The caller charges the loads. */
 void draw_text_at(uint32_t rec)
 {
     draw_text(rec + 12, (uint16_t)rd32(rec), (uint16_t)rd32(rec + 4), (uint16_t)rd32(rec + 8));
+}
+
+uint32_t draw_text_wide_at(uint32_t rec)
+{
+    return draw_text_wide(rec + 12, (uint16_t)rd32(rec), (uint16_t)rd32(rec + 4),
+                          (uint16_t)rd32(rec + 8));
 }
 
 void draw_number_at(uint32_t rec)

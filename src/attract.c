@@ -810,7 +810,7 @@ void attract_demo(void)
     charge(0x002DB4, 20);
     demo_input();
     charge(0x002DBA, 20);
-    call_original(0x00E60C, 0x002DC0); /* the players */
+    players_step();
     charge(0x002DC0, 20);
     call_original(0x04B968, 0x002DC6); /* the round's objects */
     charge(0x002DC6, 20);

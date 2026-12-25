@@ -206,11 +206,8 @@ void player2_init(void) { player_init(1, 0x00E4F8); }
 /* The round's map. It's drawn beside the last one, off screen, and scrolled in
    over a few ticks, or put straight on it: rounds 1, 3 and 10 of episode 1, and
    the first of each stretch of episode 2. */
-#define MAP1 0x0F2FEEu       /* the map in layer 1's tile RAM */
-#define MAP1_RIGHT 0x0F2FF2u /* its right half */
-#define MAP2 0x0F2FFEu       /* and in layer 2's */
+#define MAP1_RIGHT 0x0F2FF2u /* the right half of MAP1 */
 #define MAP2_RIGHT 0x0F3002u
-#define FLOWERS 0x0F6064u /* where each is in tile RAM, up to 16 */
 #define SCROLL_IN_ON 0x0F63A2u
 #define SCROLL_IN_ROUND 0x0F63A4u /* from 0, and one on once it's in */
 #define SCROLL_IN_X 0x0F63A8u     /* a tick's step */
@@ -645,8 +642,6 @@ void objects_init(void)
 }
 
 /* The enemies. */
-#define ENEMY_COUNT 0x0F48AAu /* the round's */
-
 static uint16_t up_to_5(uint16_t n) { return (int16_t)n < 5 ? n : 5; }
 
 /* $12DB0: the round's enemies, up to 5, from its list of records: where the

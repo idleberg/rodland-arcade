@@ -8,4 +8,4 @@ We rejected the model alone: MAME left under 50 cycles to spare in 1 of 7,442 at
 
 Superseded in part by ADR 0011: `sound_update` reads the echo through the bus, with the sound side caught up to that read's cycle, instead of being told the echo's cycle in advance.
 
-Amended: more than four instructions differ. Long `add`, `sub`, `and` and `or` from a register to a register, and `suba.w` with an immediate, are corrected too. The master runs back `add.l Dn,Dn`; the rest follow the 68000 manual and aren't measured against MAME (`docs/research/cpu-timing.md`).
+Amended: more than four instructions differ. Long `add`, `sub`, `and` and `or` from a register to a register, and `suba.w` with an immediate, are corrected too. `muls` from a data register with a positive source is too, as measured in MAME. The master runs back `add.l Dn,Dn`; the rest follow the 68000 manual and aren't measured against MAME (`docs/research/cpu-timing.md`).

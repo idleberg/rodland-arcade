@@ -89,5 +89,17 @@ int main(void)
         fprintf(stderr, "timing: bclr D0,D1: Musashi %d and %d, MAME 8 and 10\n", lo, hi);
         fails++;
     }
+    /* and muls by its source, here in D2 */
+    static const int Muls[][2] = {{0, 38}, {1, 42}, {2, 42}, {3, 42}, {5, 46}, {10, 46}};
+    for (int i = 0; i < 6; i++) {
+        Mem[AT] = 0xC3, Mem[AT + 1] = 0xC2; /* muls.w D2,D1 */
+        m68k_set_reg(M68K_REG_PC, AT), m68k_set_reg(M68K_REG_D2, (unsigned)Muls[i][0]);
+        int cycles = timing_step();
+        if (cycles != Muls[i][1] || !timing_count(AT).dyn) {
+            fprintf(stderr, "timing: muls.w D2,D1 by %d: Musashi %d, MAME %d\n", Muls[i][0], cycles,
+                    Muls[i][1]);
+            fails++;
+        }
+    }
     return fails ? 1 : 0;
 }
