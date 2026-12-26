@@ -3,12 +3,7 @@
 #include "actors.h"
 #include "game.h"
 
-#define ROUND_SECONDS 0x0F306Cu
-#define ROUND_SECONDS_BCD 0x0F3070u
-#define ENEMIES_GONE 0x0F48AEu
-#define ENEMIES_TURN 0x0F48B0u /* 1: each turns into TURNED, -1: and back */
-#define LATE_ENEMIES 0x0F48B2u /* 1 once the five that come late are in */
-#define LATE_LIVES 0x0F48B4u   /* the lives each player had then */
+#define LATE_LIVES 0x0F48B4u /* the lives each player had then */
 
 /* The shots, 5 of 34 bytes. */
 #define SHOTS 0x0F48C2u

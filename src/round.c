@@ -5,6 +5,8 @@
 #include "game.h"
 #include "mem.h"
 
+#include <string.h>
+
 #define RNG 0x0F301Cu
 #define HIGH_SCORE 0x0F3030u
 #define HIGH_NAME 0x0F3034u /* 8 characters, as words */
@@ -134,15 +136,93 @@ void high_name_load(void)
 
 /* The players. */
 
-#define HISCORE_PLAYERS 0x0F6322u /* bit 0 player 1, bit 1 player 2 */
-#define HISCORE_DUE 0x0F6324u     /* start on the table's new entries */
-#define HISCORE_STEP 0x0F6328u    /* how far they are; 0 none on */
-#define HISCORE_BEST 0x0F632Eu    /* each player's best score... */
-#define HISCORE_ROUND 0x0F6336u   /* ...and the round it was in */
-#define PLAYER_ROUND 0x0F422Cu    /* each player's */
+#define HISCORE_PLACED 0x0F6326u /* whose names to ask for, as HISCORE_PLAYERS */
+#define HISCORE_NAMES 0x0F633Au  /* where each player's goes */
+#define HISCORE_RANKS 0x0F6346u  /* and its place, from 0 */
+#define HISCORE_PLACE 0x0F6380u
 
-/* $1F830: keeps each player's best score, until the name entry is due. Its
-   steps, through the table at $1F8AA, are on the original. */
+/* $1F8BA, step 0 of the name entry: each player's best score into the table, the
+   higher first, with spaces for its name. A level one goes above those from the same
+   round or an earlier one. The next step is only for a score that got in. */
+static void hiscore_place(void)
+{
+    uint32_t p = 0;
+    charge(0x01F8BA, 76);
+    wr16(HISCORE_PLACED, 0);
+    uint32_t best1 = rd32(HISCORE_BEST), best2 = rd32(HISCORE_BEST + 4);
+    if (best1 <= best2) {
+        charge(0x01F8D2, 2 + 10);
+        if (best1 != best2) {
+            charge(0x01F8D6, 2 + 18);
+            p = 1;
+        } else {
+            charge(0x01F8DE, 42);
+            if (rd16(HISCORE_ROUND) < rd16(HISCORE_ROUND + 2)) {
+                charge(0x01F8EE, 2 + 8);
+                p = 1;
+            }
+        }
+    }
+    charge(0x01F8F2, 52);
+    wr16(HISCORE_PLACE, 0);
+    uint32_t rec = HISCORE_TABLE;
+    for (int i = 0; i < 2; i++, p ^= 1) {
+        charge(0x01F906, 78);
+        if (p)
+            charge(0x01F926, 2 + 64);
+        int32_t score = (int32_t)rd32(HISCORE_BEST + 4 * p);
+        uint16_t round = rd16(HISCORE_ROUND + 2 * p);
+        charge(0x01F940, 16);
+        uint16_t place = rd16(HISCORE_PLACE);
+        for (;; place++, rec += 22) {
+            charge(0x01F946, 18);
+            if (place >= 25)
+                break;
+            charge(0x01F94E, 2 + 24);
+            int32_t there = (int32_t)rd32(rec);
+            bool below = score < there;
+            if (!below) {
+                charge(0x01F954, 2 + 10);
+                if (score == there) {
+                    charge(0x01F958, 2 + 22);
+                    below = (int16_t)round < (int16_t)rd16(rec + 20);
+                }
+            }
+            if (below) {
+                charge(0x01F960, (score == there ? 2 : 0) + 26);
+                continue;
+            }
+            charge(0x01F968, 36);
+            for (uint32_t n = 24u - place; n; n--) {
+                charge(0x01F97A, 10);
+                charge(0x01F97E, 2 + 138);
+            }
+            memmove(mem + rec + 22, mem + rec, 22 * (24u - place));
+            charge(0x01F97A, 10);
+            charge(0x01F98E, 140);
+            wr32(rec, (uint32_t)score);
+            wr32(HISCORE_NAMES + 4 * p, rec + 4);
+            for (uint32_t c = 4; c < 20; c += 2)
+                wr16(rec + c, 0x20);
+            wr16(rec + 20, round);
+            wr16(HISCORE_RANKS + 2 * p, place);
+            wr16(HISCORE_PLACED, (uint16_t)(rd16(HISCORE_PLACED) | (p + 1)));
+            rec += 22;
+            break;
+        }
+        charge(0x01F9B4, 34);
+        wr16(HISCORE_PLACE, (uint16_t)(place + 1));
+    }
+    charge(0x01F9C2, 4 + 26);
+    if (rd16(HISCORE_PLACED)) {
+        charge(0x01F9CC, 2 + 20);
+        wr16(HISCORE_STEP, 1);
+    }
+    charge(0x01F9D4, 16);
+}
+
+/* $1F830: keeps each player's best score, until the name entry is due. Its steps go
+   through the table at $1F8AA, and all but the first are on the original. */
 void hiscore_check(void)
 {
     static const uint32_t Blk[2][2] = {{0x01F83E, 0x01F84E}, {0x01F862, 0x01F872}};
@@ -161,7 +241,10 @@ void hiscore_check(void)
     }
     if (on || rd16(HISCORE_DUE)) {
         charge(0x01F890, (on ? 0 : 2) + 72);
-        call_original_saved(rd32(0x01F8AA + 4u * rd16(HISCORE_STEP)), 0x01F8A4);
+        if (rd16(HISCORE_STEP))
+            call_original_saved(rd32(0x01F8AA + 4u * rd16(HISCORE_STEP)), 0x01F8A4);
+        else
+            hiscore_place();
     }
     charge(0x01F8A4, 140);
 }
@@ -638,6 +721,17 @@ void objects_init(void)
     charge(0x04E258, 140);
 }
 
+/* $4E25E: none of the 16 flowers' points show any more. It clears a word too many. */
+void objects_other(void)
+{
+    charge(0x04E25E, 48);
+    for (uint32_t a = FLOWER_SHOWN; a <= FLOWER_SHOWN + 32; a += 2) {
+        charge(0x04E26E, 28);
+        wr16(a, 0xFFFF);
+    }
+    charge(0x04E276, -2 + 44);
+}
+
 /* The enemies. */
 static uint16_t up_to_5(uint16_t n) { return (int16_t)n < 5 ? n : 5; }
 
@@ -733,8 +827,24 @@ void enemies_init(void)
     charge(0x012F3A, 2 + 100);
 }
 
+/* $12F84: no enemies. */
+void enemies_clear(void)
+{
+    charge(0x012F84, 72);
+    for (uint32_t e = 0; e < 10; e++) {
+        charge(0x012F98, 124);
+        for (uint32_t i = 0; i < 16; i += 2)
+            wr16(ENEMY_SPRITES + 16 * e + i, i == X || i == Y ? 0x180 : 0);
+        for (uint32_t i = 0; i < 0xA0; i += 2) {
+            charge(0x012FC6, 22);
+            wr16(ENEMIES + 0xA0 * e + i, 0);
+        }
+        charge(0x012FCC, 4 + 26);
+    }
+    charge(0x012FD6, 4 + 60);
+}
+
 /* The ladders, which grow in when a round starts: up to 8 of 3 sprites. */
-#define LADDERS_STATE 0x0F4106u /* 0 to start, 1 growing, -1 there */
 #define LADDER_COUNT 0x0F4108u
 #define LADDERS_FRAME 0x0F410Au
 #define LADDERS_CLOCK 0x0F410Cu /* its high word turns 1 every other tick */
@@ -895,6 +1005,26 @@ uint32_t warp_find(uint32_t pos)
     }
     charge(0x017622, extra + 68);
     return pos;
+}
+
+/* $7FAE: a round's own sprites off: the ladders, the movers and the warp doors. */
+void round_sprites_clear(void)
+{
+    static const struct {
+        uint32_t blk, a, n;
+        unsigned next_c;
+    } Clear[3] = {{0x007FBC, LADDER_SPRITES, 24, 20},
+                  {0x007FDE, MOVER_SPRITES, 4, 20},
+                  {0x008000, WARP_SPRITES, 4, 44}};
+    charge(0x007FAE, 44);
+    for (int k = 0; k < 3; k++) {
+        for (uint32_t i = 0; i < 16 * Clear[k].n; i += 4) {
+            if (i % 16 == 0)
+                charge(Clear[k].blk, 118);
+            wr32(Clear[k].a + i, 0);
+        }
+        charge(Clear[k].blk + 0x18, 4 + Clear[k].next_c);
+    }
 }
 
 /* Three kinds of decoration that move by themselves, two of each at most, on

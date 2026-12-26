@@ -39,6 +39,8 @@ void (*Frontend)(void);
 
 static unsigned reg(int r) { return m68k_get_reg(NULL, (m68k_register_t)r); }
 static void set_reg(int r, unsigned v) { m68k_set_reg((m68k_register_t)r, v); }
+static bool Jumped; /* the C has gone on in the original: no rts for it */
+
 static void clear_data_regs(void)
 {
     for (int r = 0; r < 8; r++)
@@ -85,6 +87,19 @@ static void round_scroll_in_regs(void)
     set_reg(M68K_REG_D7, round_scroll_in(reg(M68K_REG_D7) & 0xFFFF));
 }
 
+/* A game, from the scene Musashi has come to: up to its end, or to where the original goes
+   on. The scenes there count on A5, as it stands, and on clear high words in the data
+   registers. */
+static void game_session_regs(void)
+{
+    uint32_t on = game_session(reg(M68K_REG_PC));
+    if (on) {
+        clear_data_regs();
+        set_reg(M68K_REG_PC, on);
+        Jumped = true;
+    }
+}
+
 /* Longs on the stack above the return address. */
 static uint32_t arg(unsigned n) { return rd32(reg(M68K_REG_A7) + 4 + 4 * n); }
 static void draw_map16_args(void) { draw_map16(arg(0), arg(1), (uint16_t)arg(2)); }
@@ -114,12 +129,17 @@ static const struct {
     {0x002B00, match_input_code_regs, false},
     {0x0039EC, sound_update, false},
     {0x003CBE, sound_reset, false},
+    {0x003D06, game_session_regs, false},
+    {0x004166, game_session_regs, false},
+    {0x0044D2, game_session_regs, false},
+    {0x007514, game_session_regs, false},
     {0x0078F2, draw_credits_regs, false},
     {0x0079E4, draw_high_score, false},
     {0x007A7E, high_score_load, false},
     {0x007A8A, high_name_load, false},
     {0x007ADE, draw_scene, false},
     {0x007E24, ladders_step, false},
+    {0x007FAE, round_sprites_clear, false},
     {0x00E3EC, player1_init, false},
     {0x00E49E, player1_clear, false},
     {0x00E4F8, player2_init, false},
@@ -128,6 +148,7 @@ static const struct {
     {0x010DE6, ground_find_regs, false},
     {0x01129C, collisions_step, false},
     {0x012DB0, enemies_init, false},
+    {0x012F84, enemies_clear, false},
     {0x012FDC, enemies_step, false},
     {0x01688C, shots_clear, false},
     {0x016B20, clear_scroll1, false},
@@ -153,6 +174,7 @@ static const struct {
     {0x029D2C, round_scroll_in_regs, false},
     {0x04B968, objects_step_regs, false},
     {0x04E228, objects_init, false},
+    {0x04E25E, objects_other, false},
 };
 
 static int64_t Line240;          /* when frame Frame's line 240 came; the next is a frame on */
@@ -169,7 +191,6 @@ static bool MainHold;            /* $84300 bit 4 as main last wrote it */
 static long ResetsAhead;         /* main's changes of it, less the reference's so far */
 static long ResetsCounted;       /* ...as a miss was last counted for it */
 static bool Ran;                 /* Musashi has run some of the main program */
-static bool Jumped;              /* the C has gone on in the original: no rts for it */
 static long Last;                /* the frame hybrid_run runs to... */
 static jmp_buf Reached;          /* ...and its way out: attract_loop never returns */
 static int8_t Trap[ROM_END / 2]; /* 1 + the translation of each address, or 0 */

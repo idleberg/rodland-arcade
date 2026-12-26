@@ -189,7 +189,7 @@ void coin_switches(void)
 }
 
 /* abcd with X clear, as Musashi does it: the BCD sum of two bytes. */
-static uint8_t abcd(unsigned src, unsigned dst)
+uint8_t abcd(unsigned src, unsigned dst)
 {
     unsigned sum = (src & 15) + (dst & 15);
     if (sum > 9)
@@ -198,6 +198,13 @@ static uint8_t abcd(unsigned src, unsigned dst)
     if (sum > 0x99)
         sum -= 0xA0;
     return (uint8_t)sum;
+}
+
+/* One fewer: sbcd, on the low byte alone. */
+void credits_take(void)
+{
+    uint16_t credits = rd16(CREDITS);
+    wr16(CREDITS, (credits & 0xFF00) | ((credits - (credits & 15 ? 1 : 7)) & 0xFF));
 }
 
 /* credits_update's coin A or B: one ratio's coins off the pending count and
@@ -249,9 +256,176 @@ void rng_step(void)
     wr16(RNG, (uint16_t)(rd16(RNG) + 0x156F));
 }
 
-/* $130A: runs bookkeeping service n (0-16) through the table at $132A. Only
-   the two that boot and vblank call are translated: the rest go to the
-   original, without the caller's registers. */
+/* What the bookkeeping has on the games played: a score, the minutes it took and the
+   round it ended in, as a long, a long and a word. */
+#define GAME_LAST 0x0F22C2u /* the one just over; its time comes in frames */
+#define GAME_BEST 0x0F22DAu
+#define GAME_WORST 0x0F22E4u
+#define GAME_LONGEST 0x0F22EEu /* minutes */
+#define COINS_USED 0x0F22FCu
+#define GAMES_CONTINUED 0x0F22F8u
+#define GAME_LIST 0x0F22FEu /* best first, each in 8 bytes: the minutes in a word */
+#define GAME_LIST_COUNT 0x0F2F7Eu
+#define GAME_LIST_MAX 400
+#define SCORE_COUNTS 0x0F2F86u /* the games by score, 16 words... */
+#define TIME_COUNTS 0x0F2FA6u  /* ...by minutes... */
+#define ROUND_COUNTS 0x0F2FC4u /* ...and by round, those past 16 with it */
+#define PLAY_TIME 0x0F22CEu    /* a long a player, in frames */
+#define PLAY_TIME_ON 0x0F22D6u /* a word a player */
+#define FRAMES_A_MINUTE 3371u
+
+static int order(uint32_t a, uint32_t b) { return (a > b) - (a < b); }
+
+/* The last game against the one at a: by score, then time, then round, with what's
+   after the first compare at blk. tie: it took the rounds to tell. */
+static int game_order(uint32_t blk, uint32_t a, bool *tie)
+{
+    *tie = false;
+    int o = order(rd32(GAME_LAST), rd32(a));
+    if (o > 0)
+        return o;
+    charge(blk, 2 + 10);
+    if (o)
+        return o;
+    charge(blk + 0x04, 2 + 52);
+    o = order(rd32(GAME_LAST + 4), rd32(a + 4));
+    if (o > 0)
+        return o;
+    charge(blk + 0x14, 2 + 10);
+    if (o)
+        return o;
+    charge(blk + 0x18, 2 + 42);
+    *tie = true;
+    return order(rd16(GAME_LAST + 8), rd16(a + 8));
+}
+
+static void game_keep(uint32_t blk, uint32_t a, unsigned extra)
+{
+    charge(blk, extra + 100);
+    for (uint32_t i = 0; i < 10; i += 2)
+        wr16(a + i, rd16(GAME_LAST + i));
+}
+
+/* Counts v at counts, by the first of 15 limits it's below or past them all. The
+   limits' loop is at blk, and after it comes a block of done_c. */
+static void game_count(uint32_t blk, unsigned done_c, uint32_t limits, uint32_t v, uint32_t counts)
+{
+    unsigned extra = 4;
+    uint32_t i = 0;
+    for (; i < 15; i++) {
+        charge(blk, 24);
+        if (v < rd32(limits + 4 * i)) {
+            extra = 0;
+            break;
+        }
+        charge(blk + 6, 2 + 14);
+    }
+    charge(blk + 12, extra + done_c);
+    add16(counts + 2 * i, 1);
+}
+
+/* $13A6, service 4: a game is over. */
+static void bookkeeping_game(void)
+{
+    bool tie;
+    charge(0x0013A6, 416);
+    wr32(GAME_LAST + 4, rd32(GAME_LAST + 4) / FRAMES_A_MINUTE);
+    if (game_order(0x0013DC, GAME_BEST, &tie) > 0)
+        game_keep(0x001404, GAME_BEST, tie ? 2 : 0);
+
+    charge(0x001422, 30);
+    bool any = rd32(GAME_WORST);
+    for (uint32_t i = 0; i < 2 && !any; i++) { /* only half of the minutes */
+        charge(0x00142C + 10 * i, 2 + 26);
+        any = rd16(GAME_WORST + 4 + 4 * i);
+    }
+    tie = false;
+    if (any)
+        charge(0x001444, 52);
+    else
+        charge(0x001440, 2 + 10);
+    if (!any || game_order(0x001454, GAME_WORST, &tie) < 0)
+        game_keep(0x00147C, GAME_WORST, tie ? 2 : 0);
+
+    uint32_t score = rd32(GAME_LAST), minutes = rd32(GAME_LAST + 4);
+    uint16_t round = rd16(GAME_LAST + 8);
+    charge(0x00149A, 52);
+    if (minutes > rd32(GAME_LONGEST)) {
+        charge(0x0014AA, 2 + 20);
+        wr32(GAME_LONGEST, minutes);
+    }
+    charge(0x0014B0, 48);
+    game_count(0x0014C4, 60, 0x001572, score, SCORE_COUNTS);
+    game_count(0x0014E6, 44, 0x0015AE, minutes, TIME_COUNTS);
+    uint32_t n = 16;
+    for (;; n--) {
+        charge(0x001502, 14);
+        if (round >= n)
+            break;
+        charge(0x001508, 2 + 14);
+        if (n == 1) /* round 0 counts as 1 */
+            break;
+        charge(0x00150E, 2 + 18);
+    }
+    charge(0x001512, 96);
+    add16(ROUND_COUNTS + 2 * n, 1);
+
+    uint32_t rest = minutes << 16 | round, at = GAME_LIST, end = GAME_LIST_COUNT;
+    for (;; at += 8) {
+        charge(0x001534, 16);
+        if (at >= end) {
+            charge(0x001570, 16);
+            return;
+        }
+        charge(0x00153A, 2 + 24);
+        int o = order(score, rd32(at));
+        if (o > 0)
+            break;
+        charge(0x001540, 2 + 10);
+        if (!o) {
+            charge(0x001544, 2 + 28);
+            if (rest >= rd32(at + 4))
+                break;
+        }
+        charge(0x00154C, (o ? 0 : 2) + 14);
+    }
+    charge(0x001550, 12);
+    uint32_t from = end - 8;
+    do {
+        charge(0x001554, 38);
+        from -= 4;
+        wr32(from + 8, rd32(from));
+    } while (from > at);
+    charge(0x00155A, -2 + 54);
+    wr32(at, score);
+    wr32(at + 4, rest);
+    if (rd16(GAME_LIST_COUNT) < GAME_LIST_MAX) {
+        charge(0x00156A, 2 + 20);
+        add16(GAME_LIST_COUNT, 1);
+    }
+    charge(0x001570, 16);
+}
+
+/* $1388, $139C: one more. */
+static void bookkeeping_count(uint32_t blk, uint32_t count)
+{
+    charge(blk, 40);
+    add16(count, 1);
+}
+
+/* $1B4E and on: a player's time played from 0 again, running, or stopped. */
+static void bookkeeping_timer(uint32_t p, unsigned what)
+{
+    static const uint8_t At[3] = {0, 8, 0x12};
+    charge(0x001B4E + 0x1A * p + At[what], what ? 36 : 44);
+    if (what)
+        wr16(PLAY_TIME_ON + 2 * p, what == 1 ? 0xFFFF : 0);
+    else
+        wr32(PLAY_TIME + 4 * p, 0);
+}
+
+/* $130A: runs bookkeeping service n (0-16) through the table at $132A. Those the
+   port doesn't call yet go to the original, without the caller's registers. */
 void bookkeeping_call(unsigned service)
 {
     charge(0x00130A, 154);
@@ -261,8 +435,27 @@ void bookkeeping_call(unsigned service)
     case 0:
         bookkeeping_clear();
         break;
+    case 1:
+        bookkeeping_count(0x001388, COINS_USED);
+        break;
+    case 3:
+        bookkeeping_count(0x00139C, GAMES_CONTINUED);
+        break;
+    case 4:
+        bookkeeping_game();
+        break;
     case 10:
         bookkeeping_tick();
+        break;
+    case 11:
+    case 12:
+    case 13:
+        bookkeeping_timer(0, service - 11);
+        break;
+    case 14:
+    case 15:
+    case 16:
+        bookkeeping_timer(1, service - 14);
         break;
     default:
         call_original(rd32(0x00132A + 4 * service), 0x001324);
@@ -284,15 +477,14 @@ void bookkeeping_clear(void)
     charge(0x001386, 16);
 }
 
-/* $1B2C, service 10: ticks the two vblank counters at $F22CE and $F22D2,
-   each while its enable word ($F22D6, $F22D8) is set. */
+/* $1B2C, service 10: each player's time played, while it's running. */
 void bookkeeping_tick(void)
 {
     for (uint32_t i = 0; i < 2; i++) {
         charge(0x001B2C + 0x10 * i, 26);
-        if (rd16(0x0F22D6 + 2 * i)) {
+        if (rd16(PLAY_TIME_ON + 2 * i)) {
             charge(0x001B36 + 0x10 * i, 2 + 28);
-            wr32(0x0F22CE + 4 * i, rd32(0x0F22CE + 4 * i) + 1);
+            add32(PLAY_TIME + 4 * i, 1);
         }
     }
     charge(0x001B4C, 16);

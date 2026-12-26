@@ -39,13 +39,11 @@
 #define FRUIT 0x0F5948u          /* the last one's, 1-5 */
 #define RICOCHET_DROPS 0x0F5D22u /* ricochets still to split */
 #define SPRITES_WERE 0x0F596Cu   /* the objects' sprites as of the last tick */
-#define DROP_TURNS 0x0F60A4u     /* how far each of the lists of drops is */
 
 /* The flowers' state: a word each in the four lists, as in FLOWERS_PICKED. */
 #define FLOWERS_ON 0x0F6016u
 #define FLOWERS_CLOCK 0x0F6018u
 #define FLOWERS_FRAME 0x0F601Au
-#define FLOWER_SHOWN 0x0F601Cu  /* ticks its points have shown for, or -1 once gone */
 #define FLOWER_POINTS 0x0F603Cu /* which, from 1 */
 #define FLOWERS_RUN 0x0F605Cu   /* a word a player: how many they've picked, up to 5 */
 #define FLOWER_AT 0x0F6060u     /* the one being seen to, doubled */

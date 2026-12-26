@@ -1,5 +1,4 @@
-/* Attract: the loop and its states. The players, the enemies, the objects
-   and the collisions in the demo are still on the original. Charges as in game.c.
+/* Attract: the loop and its states. Charges as in game.c.
 
    main sets $F0D7A to 1 and $F3012, $F3014 and $F3016 to 0, and nothing else
    writes them. Where the original tests them, only the way it goes is here:
@@ -10,13 +9,9 @@
 #define ATTRACT_STATE 0x0F2FE6u
 #define ATTRACT_TICKS 0x0F2FE8u /* the state's ticks left; 0 on its first tick */
 #define ATTRACT_DEMO 0x0F2FEAu  /* which of three demos is next */
-#define INPUT_CODE_STEP 0x0F3018u
-#define P1_HELD WORK_RAM /* its first word */
-#define P1_PRESSED 0x0F0002u
+#define P1_HELD WORK_RAM        /* its first word */
 #define P2_HELD 0x0F0006u
-#define P2_PRESSED 0x0F0008u
-#define DEMO_INPUT 0x0F4120u /* the next of the demo's inputs */
-#define PALETTE_CYCLE 0x0F519Cu
+#define DEMO_INPUT 0x0F4120u  /* the next of the demo's inputs */
 #define DEMO_INPUTS 0x0F9000u /* where they're loaded, a tick's two words after another */
 
 /* The three layers at 0, 0 with these flags, and layer 3's tile size on top. */
@@ -31,13 +26,6 @@ static void scroll_home(uint16_t flags)
         wr16(Layer[i][1], 0);
         wr16(Layer[i][2], i == 2 ? flags | 0x10 : flags);
     }
-}
-
-/* Queues 256 colours from src for palette bank n at the next vblank. */
-static void queue_palette(uint32_t n, uint32_t src)
-{
-    wr32(PALETTE_BANKS + 6 * n + 2, src);
-    wr16(PALETTE_BANKS + 6 * n, 1);
 }
 
 /* cols columns of rows words from src, down each column in turn, into tile
@@ -87,8 +75,9 @@ static void player_clear(uint32_t entry, uint32_t sprite, uint32_t state, uint16
 void player1_clear(void) { player_clear(0x00E49E, 0x0F8440, 0x0F4124, 0xFFFE); }
 void player2_clear(void) { player_clear(0x00E5AA, 0x0F8450, 0x0F41A4, 0xFFFD); }
 
-/* The story (scene 0 of the text scenes from $217DC, the only one attract
-   shows): pages of text, typed a character at a time over a picture. */
+/* The text scenes, through the table at $217F2: pages of text, typed a character at
+   a time over a picture. Scene 0 is attract's story, and 1 and 6 start a game, in
+   episode 1 and 2. The others are on the original. */
 #define STORY_SCENE 0x0F6382u /* the scene's offset in the tables */
 #define STORY_PAGES 0x0F6384u
 #define STORY_TICKS 0x0F6386u /* on this page */
@@ -112,12 +101,12 @@ static uint32_t story_entry(uint32_t table)
 
 /* $2204A, the end of $2201C: queues the page's palette and draws its picture on
    layer 2. The original also allows for no picture and for one ending at $25B56,
-   which no page of the story has.
+   which no page of these scenes has.
    extra: falling through to its first block. */
 static void story_picture(unsigned extra)
 {
     charge(0x02204A, extra + 118);
-    queue_palette(1, 0x023AD2);
+    queue_palette(1, rd16(STORY_SCENE) == 4 * 6 ? 0x023ED2 : 0x023AD2);
     wr16(STORY_DRAWN, 1);
     charge(0x022076, -2 + 12);
     charge(0x02207C, 76);
@@ -149,6 +138,16 @@ static void story_animate(uint32_t blk, unsigned blk_c)
     }
 }
 
+/* The first $200 bytes of a layer to 0. */
+static void story_clear(uint32_t blk, uint32_t layer)
+{
+    for (uint32_t i = 0; i < 0x200; i += 4) {
+        if (i % 16 == 0)
+            charge(blk, 64);
+        wr32(layer + i, 0);
+    }
+}
+
 /* $21FB4: the text off, and the next page. True after the last. */
 static bool story_next_page(void)
 {
@@ -170,14 +169,15 @@ static bool story_next_page(void)
     return done;
 }
 
-/* $217DC: starts the story, or runs one tick of it. True once it's over. The
-   original takes start and returns the end in D7. */
-bool story_step(bool start)
+/* $217DC for scene 0, and $2185C or $2196E: starts scene n, or runs one tick of it.
+   True once it's over. The original takes start and returns the end in D7. */
+bool story_step(unsigned n, bool start)
 {
-    charge(0x0217DC, 64);
-    charge(0x021832, 102);
-    wr16(STORY_SCENE, 0);
-    wr16(STORY_PAGES, 4);
+    if (!n)
+        charge(0x0217DC, 64);
+    charge(n == 0 ? 0x021832 : n == 1 ? 0x02185C : 0x02196E, 102);
+    wr16(STORY_SCENE, (uint16_t)(4 * n));
+    wr16(STORY_PAGES, n == 1 ? 3 : 4);
     wr16(STORY_TYPE_MASK, 7);
     wr16(STORY_TYPE_SHIFT, 2);
     charge(0x021BAC, 26);
@@ -195,12 +195,12 @@ bool story_step(bool start)
         wr16(STORY_BUTTON, 0);
         wr16(STORY_HOLD, 0);
         wr16(STORY_WAIT, 60);
-        charge(0x021C34, 28);
-        for (uint32_t a = SCROLL2_RAM; a < SCROLL2_RAM + 0x200; a += 16) {
-            charge(0x021C42, 64);
-            for (uint32_t i = 0; i < 16; i += 4)
-                wr32(a + i, 0);
+        if (n) {
+            charge(0x021C1A, -2 + 28);
+            story_clear(0x021C28, SCROLL1_RAM);
         }
+        charge(0x021C34, (n ? -2 : 0) + 28);
+        story_clear(0x021C42, SCROLL2_RAM);
     }
     charge(0x021C4E, (start ? -2 : 0) + 34);
 
@@ -290,11 +290,11 @@ void attract_story(void)
         draw_map16(0x04A9BA, SCROLL1_RAM, 0xC00);
         charge(0x002602, 16);
         charge(0x002608, 28);
-        story_step(true);
+        story_step(0, true);
     }
     charge(0x002612, 44);
     wr16(ATTRACT_TICKS, 300);
-    bool done = story_step(false);
+    bool done = story_step(0, false);
     charge(0x002622, 14);
     if (done) {
         charge(0x002626, -2 + 20);
@@ -832,7 +832,7 @@ void attract_demo(void)
 }
 
 /* From attract_loop, with credits or a start button in free play: the game,
-   on the original, and the default episode again after it. extra: falling
+   and the default episode again after it. extra: falling
    through to its first block. */
 static void attract_start(unsigned extra)
 {

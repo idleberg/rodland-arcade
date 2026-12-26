@@ -3,10 +3,8 @@
 #include "actors.h"
 #include "game.h"
 
-#define EXTRA_LETTERS 0x0F4230u  /* a word a player: the letters of EXTRA they have */
 #define PLAYER_TICKS 0x0F4248u   /* the texts of a player who's out blink by it */
 #define GROUND_FLOWER 0x0F424Cu  /* the flower tile ground_find found last */
-#define PLAYERS_DONE 0x0F306Au   /* bit 0 player 1, bit 1 player 2: danced to the end */
 #define PLACED_SPRITES 0x0F85A0u /* 3 a player, for the ladder being placed */
 
 /* What a player can be doing: P_DOING, P_NEXT, and the animations' order. */
@@ -1573,7 +1571,6 @@ static void player_ladder(uint32_t a, uint32_t s)
 static void join(uint32_t p)
 {
     uint32_t blk = p ? 0x00E744 : 0x00E6E8;
-    uint16_t credits = rd16(CREDITS);
     charge(0x00E6D8, 2 + 32);
     if (p)
         player2_init();
@@ -1582,8 +1579,8 @@ static void join(uint32_t p)
     charge(0x00E6DE, 34);
     charge(blk, (p ? 0 : -2) + 112);
     wr32(P1_SCORE + 4 * p, 0);
-    wr16(0x0F60A4 + 2 * p, 0);
-    wr16(0x0F60A8 + 2 * p, 0);
+    wr16(DROP_TURNS + 2 * p, 0);
+    wr16(DROP_TURNS + 4 + 2 * p, 0);
     bookkeeping_call(1);
     charge(blk + 0x20, 64);
     bookkeeping_call(p ? 14 : 11);
@@ -1593,8 +1590,7 @@ static void join(uint32_t p)
     bookkeeping_call(3);
     charge(blk + 0x56, p ? 20 : 30);
     charge(0x00E79E, 46);
-    /* sbcd, on the low byte alone */
-    wr16(CREDITS, (credits & 0xFF00) | ((credits - (credits & 15 ? 1 : 7)) & 0xFF));
+    credits_take();
 }
 
 /* $E60C, once a tick: both players. */

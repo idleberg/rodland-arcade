@@ -22,8 +22,9 @@ void at_block(uint32_t block);
 
 /* Also the host's: the 68000's registers and modes, which translated code
    leaves alone, and the code still on the original. The call sites of
-   call_original and jump_original are what's left to translate, and the
-   release build can't link while any remain (milestone 1's ticket 12). */
+   call_original and jump_original are what's left to translate, as are the
+   addresses game_session hands back, and the release build can't link while
+   any remain (milestone 1's ticket 12). */
 
 /* Runs the original routine at addr on the registers as they stand, as its
    jsr would, and returns when it does. ret is that jsr's return address: it's
@@ -88,6 +89,8 @@ void read_player_inputs(void);
 void coinage_read(void);
 void coin_switches(void);
 void credits_update(void);
+void credits_take(void);
+uint8_t abcd(unsigned src, unsigned dst);
 void rng_step(void);
 uint16_t game_random(uint16_t below); /* random, $39C8 */
 void bookkeeping_call(unsigned service);
@@ -103,6 +106,7 @@ void clear_scroll3(void);
 void sprites_init(void);
 void obj_ram_build(uint32_t layout);
 void clear_sprites(void);
+void queue_palette(uint32_t n, uint32_t src);
 void palette_load_banks(void);
 void palette_upload(void);
 void palette_fade_step(void);
@@ -125,7 +129,7 @@ void attract_demo(void);
 void insert_coin_text(void);
 void demo_load(void);
 void demo_input(void);
-bool story_step(bool start);
+bool story_step(unsigned n, bool start);
 void match_input_code(uint32_t code);
 void title_code(void);
 bool hiscore_screen_step(bool start);
@@ -137,6 +141,8 @@ void player2_clear(void);
 void player1_init(void);
 void player2_init(void);
 void hiscore_check(void);
+uint32_t game_session(uint32_t at);
+void episode_select(void);
 void draw_credits(uint16_t ticks);
 void draw_high_score(void);
 void draw_scene(void);
@@ -144,7 +150,10 @@ void high_score_load(void);
 void high_name_load(void);
 bool round_scroll_in(bool start);
 void objects_init(void);
+void objects_other(void);
 void enemies_init(void);
+void enemies_clear(void);
+void round_sprites_clear(void);
 void ladders_step(void);
 void warps_init(void);
 uint32_t warp_find(uint32_t pos);

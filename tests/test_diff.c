@@ -528,7 +528,8 @@ static bool test_sound(void)
 
 /* The two screens that take start in D7, and return their end there. */
 static bool Done;
-static void port_story_step(void) { Done = story_step(In[7] != 0); }
+static unsigned StoryScene; /* 0, 1 or 6 */
+static void port_story_scene(void) { Done = story_step(StoryScene, In[7] != 0); }
 static void port_hiscore_screen_step(void) { Done = hiscore_screen_step(In[7] != 0); }
 
 static bool ends_alike(const char *name)
@@ -552,9 +553,11 @@ static void setup_attract(void)
 
 static bool story_case(const char *name, uint32_t start)
 {
+    /* 0 by its table, as attract has it */
+    uint32_t entry = StoryScene ? rd32(0x0217F2 + 4 * StoryScene) : 0x0217DC;
     In[7] = start;
     /* D0, D1, D6, D7, A0-A2 */
-    return run(name, 0x0217DC, port_story_step, 0xC3 | 7 << 8, false) && ends_alike(name);
+    return run(name, entry, port_story_scene, 0xC3 | 7 << 8, false) && ends_alike(name);
 }
 
 /* A page of the story, with nothing going on. */
@@ -572,26 +575,31 @@ static void setup_story(uint16_t page)
 static bool test_story(void)
 {
     bool ok = true;
-    setup_attract();
-    ok &= story_case("story_step, start", 0xFFFF);
-    for (uint16_t page = 0; page < 4; page++) {
-        setup_story(page);
-        wr16(0x0F638A, 0);
-        ok &= story_case("story_step, new page", 0);
-        for (uint16_t hold = 1; hold < 3; hold++) {
+    static const unsigned Scene[3] = {0, 1, 6};
+    for (int s = 0; s < 3; s++) {
+        StoryScene = Scene[s];
+        setup_attract();
+        ok &= story_case("story_step, start", 0xFFFF);
+        for (uint16_t page = 0; page < (StoryScene == 1 ? 3 : 4); page++) {
             setup_story(page);
-            wr16(0x0F6390, hold);
-            ok &= story_case("story_step, hold", 0);
-        }
-        /* every character, up to the 0 that sets the hold */
-        for (uint16_t ticks = 7;; ticks += 8) {
-            setup_story(page);
-            wr16(0x0F6386, ticks);
-            ok &= story_case("story_step, typing", 0);
-            if (rd16(0x0F6390) || !ok)
-                break;
+            wr16(0x0F638A, 0);
+            ok &= story_case("story_step, new page", 0);
+            for (uint16_t hold = 1; hold < 3; hold++) {
+                setup_story(page);
+                wr16(0x0F6390, hold);
+                ok &= story_case("story_step, hold", 0);
+            }
+            /* every character, up to the 0 that sets the hold */
+            for (uint16_t ticks = 7;; ticks += 8) {
+                setup_story(page);
+                wr16(0x0F6386, ticks);
+                ok &= story_case("story_step, typing", 0);
+                if (rd16(0x0F6390) || !ok)
+                    break;
+            }
         }
     }
+    StoryScene = 0;
     /* button 1, for each player, up to the tick that skips the page */
     for (uint16_t down = 0; down < 4; down++)
         for (int p = 0; p < 2; p++)
@@ -817,8 +825,9 @@ static bool test_player_init(void)
                 wr32(0x0F6332, Best[b / 3]);
                 wr16(0x0F6324, due);
                 wr16(0x0F6328, step);
-                wr16(rd32(0x01F8AA + 4u * step), 0x4E75);
-                ok &= run("hiscore_check", 0x01F830, hiscore_check, 0, false);
+                if (step)
+                    wr16(rd32(0x01F8AA + 4u * step), 0x4E75);
+                ok &= run("hiscore_check", 0x01F830, hiscore_check, 1 << 7, false);
             }
     return ok;
 }
@@ -1006,6 +1015,84 @@ static void scatter(uint32_t a, uint32_t size, uint32_t n)
     }
 }
 
+/* The palette fades, up, down and out, at each step of a pass, over and between
+   every pair of colours; with the pass or the whole fade ending, or not. */
+static bool test_fades(void)
+{
+    bool ok = true;
+    for (uint16_t step = 0; step < 16; step++)
+        for (int k = 0; k < 12; k++) {
+            setup();
+            wr16(0x0F4984, k & 1 ? 0xFFFF : 1);
+            wr32(0x0F4986, WORK_RAM + 0x1000);
+            wr32(0x0F498A, WORK_RAM + 0x1200);
+            wr16(0x0F4990, k & 2 ? 1 : 2); /* passes left */
+            wr16(0x0F4992, step);
+            wr16(0x0F4994, k & 4 ? 3 : 0); /* where the next one starts */
+            if (k & 8)                     /* there already */
+                memcpy(mem + WORK_RAM + 0x1000, mem + PALETTE_RAM, 0x400);
+            ok &= run("palette_fade_step", 0x017056, palette_fade_step, 0, false);
+        }
+    for (uint16_t step = 0; step < 4; step++)
+        for (int k = 0; k < 4; k++) {
+            setup();
+            wr16(0x0F498E, 1);
+            wr16(0x0F4990, k & 1 ? 1 : 2);
+            wr16(0x0F4992, step);
+            wr16(0x0F4994, k & 2 ? 1 : 0);
+            for (uint32_t i = 0; i < 0x800; i += 16) /* some of them at 0 */
+                wr16(PALETTE_RAM + i, rd16(PALETTE_RAM + i) & 0x0F0F);
+            ok &= run("palette_fade_out_step", 0x017200, palette_fade_out_step, 0, false);
+        }
+    return ok;
+}
+
+static void port_bookkeeping_call(void) { bookkeeping_call(In[0]); }
+
+/* The services the game calls. The one that takes a game in, 4, has the last one's
+   figures near enough to the best, the worst and the list's for ties. */
+static bool test_bookkeeping(void)
+{
+    bool ok = true;
+    static const uint8_t Service[] = {1, 3, 11, 12, 13, 14, 15, 16};
+    for (int i = 0; i < 8; i++) {
+        setup();
+        In[0] = Service[i];
+        ok &= run("bookkeeping_call", 0x00130A, port_bookkeeping_call, 0, false);
+    }
+    static const uint32_t Score[] = {0, 0x1000, 0x5000, 0x20000, 0x150000, 0x99999999};
+    for (uint32_t seed = 0; seed < 1500; seed++) {
+        setup();
+        Dice = 0x9E3779B9u * (seed + 1);
+        /* score, minutes and round of the game just over, then of the best and the worst */
+        static const uint32_t At[3] = {0x0F22C2, 0x0F22DA, 0x0F22E4};
+        for (int i = 0; i < 3; i++) {
+            uint32_t minutes = dice(3);
+            wr32(At[i], Score[dice(6)]);
+            wr32(At[i] + 4, i ? minutes : minutes * 3371 + dice(3371));
+            wr16(At[i] + 8, dice(20));
+        }
+        if (!dice(4)) /* longer than any interval of the table */
+            wr32(0x0F22C6, 3371u * (30 + dice(100)));
+        if (!dice(4)) /* no worst yet */
+            memset(mem + 0x0F22E4, 0, 10);
+        if (!dice(8))
+            wr32(0x0F22E4, 0);
+        wr32(0x0F22EE, dice(4));
+        uint32_t used = dice(8); /* of the list, best first */
+        wr16(0x0F2F7E, dice(8) ? (uint16_t)used : 400);
+        for (uint32_t i = 0; i < 400; i++) {
+            wr32(0x0F22FE + 8 * i, !dice(16) && i < used ? rd32(0x0F22C2) : 0);
+            wr32(0x0F2302 + 8 * i, i < used ? (uint32_t)dice(3) << 16 | dice(20) : 0);
+        }
+        if (!dice(8)) /* full of better ones */
+            memset(mem + 0x0F22FE, 0xFF, 3200);
+        In[0] = 4;
+        ok &= run("bookkeeping_call, a game over", 0x00130A, port_bookkeeping_call, 0, false);
+    }
+    return ok;
+}
+
 /* A round under way with everything that can touch anything, anywhere. */
 static void setup_touching(uint32_t seed)
 {
@@ -1149,14 +1236,11 @@ static void setup_players(uint32_t seed)
     static const uint16_t Special[] = {0, 0, 0, 0, 0, 0, 1, 0x14};
     static const uint16_t Edge[] = {0xFFE8, 0xFFF0, 0xFFF1, 0xFF, 0x100, 0x110, 0x111};
     static const uint16_t Stick[] = {0, 1, 2, 4, 5, 6, 8, 9, 10}; /* and not two ways at once */
-    static const uint8_t Service[] = {1, 3, 4, 11, 12, 13, 14, 15, 16};
     Dice = 0x9E3779B9u * (seed + 1);
     uint16_t special = Special[dice(8)];
     bool doors = !special && !dice(4); /* round 15 of episode 1 has them */
     setup_round(doors ? 1 : 1 + dice(2), special ? (uint16_t)-special : doors ? 15 : 1);
     setup_ground();
-    for (int i = 0; i < 9; i++)
-        wr16(rd32(0x00132A + 4u * Service[i]), 0x4E75);
     scatter(0x0F426A, 0xA0, 10); /* the enemies */
     scatter(0x0F8040, 0x10, 8);  /* the players' rods */
     for (uint32_t e = 0; e < 10; e++)
@@ -1694,6 +1778,376 @@ static bool test_demo(void)
     return ok;
 }
 
+/* The two best scores onto the table, or not: either first, alike, off its end, and
+   level with others there, whose round tells. */
+static bool test_hiscore_place(void)
+{
+    bool ok = true;
+    for (uint32_t seed = 0; seed < 1000; seed++) {
+        setup_attract();
+        Dice = 0x9E3779B9u * (seed + 1);
+        uint32_t top = dice(4) ? 0x5000 : 0x90000000; /* a negative one, too */
+        for (uint32_t i = 0; i < 25; i++) {
+            wr32(HISCORE_TABLE + 22 * i, top - 0x10 * (i / 2));
+            wr16(HISCORE_TABLE + 22 * i + 20, (uint16_t)(20 - i % 2));
+        }
+        for (uint32_t p = 0; p < 2; p++) {
+            wr32(0x0F632E + 4 * p, dice(8) ? top + 0x20 - 8u * dice(30) : 0);
+            wr16(0x0F6336 + 2 * p, 18 + dice(5));
+        }
+        if (!dice(4))
+            wr32(0x0F6332, rd32(0x0F632E));
+        wr16(0x0F6324, 1);
+        wr16(0x0F6328, 0);
+        wr32(0x0F4224, 0);
+        wr32(0x0F4228, 0);
+        ok &= run("hiscore_check, placing", 0x01F830, hiscore_check, 1 << 7, false);
+    }
+    return ok;
+}
+
+/* What a game has besides the round's own routines: the text over it and what clears
+   its sprites. */
+static bool test_session_leaves(void)
+{
+    bool ok = true;
+    setup();
+    ok &= run("round_sprites_clear", 0x007FAE, round_sprites_clear, 0, false);
+    setup();
+    ok &= run("enemies_clear", 0x012F84, enemies_clear, 0, false);
+    setup();
+    ok &= run("objects_other", 0x04E25E, objects_other, 0, false);
+    /* the code for the other episode, right and wrong, from each of its steps */
+    for (uint16_t episode = 1; episode < 3; episode++)
+        for (uint16_t step = 0; step < 3; step++)
+            for (int k = 0; k < 3; k++) {
+                setup_attract();
+                wr16(EPISODE_SELECT, episode);
+                wr16(0x0F3018, step);
+                uint16_t right = rd16((episode == 1 ? 0x002B84u : 0x002B7Eu) + 2u * step);
+                wr16(0x0F0002, k == 1 ? right : 0);
+                wr16(0x0F0008, k == 2 ? 0x80 : 0);
+                ok &= run("episode_select", 0x0029D2, episode_select, 1 | 1 << 8, false);
+            }
+    return ok;
+}
+
+/* A game's scenes, each from the original's address for it, up to one of StopAt or to
+   ExitAt, where the port hands over to the original. */
+static uint32_t SessionAt, SessionOn;
+static uint32_t StopAt[4], ExitAt;
+static int64_t BlockBefore; /* the port's clock at its last block */
+static int StopVisit, FramesOf[2];
+static struct {
+    int frame;
+    uint32_t a;
+    uint16_t v;
+} Poke; /* a word that changes at the nth frame, as an input would */
+
+static void port_session(void) { SessionOn = game_session(SessionAt); }
+
+/* Every frame comes as it's waited for, with what vblank would have done in the end:
+   the palette's banks loaded, its fades over, at every third, and the last command
+   echoed. */
+static bool board_session(bool port, uint32_t at)
+{
+    uint8_t *m = side(port);
+    if (at == 0x00072E) {
+        static const uint32_t Bank[] = {0x0F496C, 0x0F4972, 0x0F4978, 0x0F497E};
+        for (int i = 0; i < 4; i++)
+            memset(m + Bank[i], 0, 2);
+        m[VBLANK_FLAG] = 0xFF;
+        memcpy(m + 0x080008, m + VREG_SOUND_LATCH, 2);
+        if (++FramesOf[port] == Poke.frame)
+            m[Poke.a] = (uint8_t)(Poke.v >> 8), m[Poke.a + 1] = (uint8_t)Poke.v;
+        if (FramesOf[port] % 3 == 0)
+            memset(m + FADE_ON, 0, 2), memset(m + FADE_OUT, 0, 2);
+    }
+    if (!port && at == ExitAt)
+        return true;
+    for (int i = 0; i < 4; i++)
+        if (at == StopAt[i] && ++Visits[port] == StopVisit) {
+            if (port) /* it has charged the block already, and the original hasn't */
+                Clock = BlockBefore;
+            return true;
+        }
+    if (port)
+        BlockBefore = Clock;
+    return false;
+}
+
+static void session_stops(uint32_t a, uint32_t b, uint32_t c, uint32_t d, int visit)
+{
+    /* no address is 1 */
+    StopAt[0] = a, StopAt[1] = b ? b : 1, StopAt[2] = c ? c : 1, StopAt[3] = d ? d : 1;
+    StopVisit = visit;
+    ExitAt = 0;
+    Poke.frame = 0;
+}
+
+static bool session_case(const char *name, uint32_t at)
+{
+    SessionAt = at;
+    SessionOn = 0;
+    FramesOf[0] = FramesOf[1] = 0;
+    Board = board_session;
+    In[13] = WORK_RAM;
+    bool ok = run(name, at, port_session, ALL_REGS, false);
+    if (SessionOn != ExitAt) {
+        fprintf(stderr, "diff: %s: goes on at $%06X, not $%06X\n", name, SessionOn, ExitAt);
+        ok = false;
+    }
+    return ok;
+}
+
+/* Round 1 of each episode under way, as the start screen leads to it. */
+static uint8_t InRound[2][MEM_SIZE];
+
+static void setup_in_round(uint32_t seed)
+{
+    memcpy(mem, InRound[seed & 1], MEM_SIZE);
+    wr16(SYSTEM_HELD, 0); /* the START it began with */
+    Board = NULL;
+    Dice = 0x9E3779B9u * (seed + 1);
+}
+
+/* The start screen to round 1, in the default episode and in the other, for each
+   player; the story is skipped with the button. */
+static bool test_session_start(void)
+{
+    bool ok = true;
+    char name[64];
+    for (int k = 8; k--;) {
+        uint16_t episode = 1 + (k & 1), select = k & 2 ? 3 - episode : episode;
+        setup_attract();
+        memset(mem + WORK_RAM + 0x10, 0, 0x7000);
+        wr16(0x0F0D7A, 1);
+        hiscore_init();
+        wr16(IO_DSW, 0xBFFF);
+        wr16(EPISODE, episode);
+        wr16(EPISODE_SELECT, select);
+        wr32(0x0F0000, 0);
+        wr32(0x0F0004, 0);
+        wr32(0x0F0008, 0);
+        wr16(SYSTEM_HELD, 0);
+        wr16(IO_P1, 0xFFEF);
+        wr16(CREDITS, k & 1 ? 0x10 : 0x12);
+        wr16(GAME_ACTIVE, 0xFFFF);
+        wr16(SOUND_REQUEST, 0x600);
+        /* what the start clears */
+        for (uint32_t a = 0x0F60A4; a < 0x0F60AC; a += 2)
+            wr16(a, 0x5555);
+        for (uint32_t a = 0x0F4224; a < 0x0F4230; a += 2)
+            wr16(a, 0x5555);
+        for (uint32_t a = HISCORE_BEST; a < 0x0F633A; a += 2)
+            wr16(a, 0x5555);
+        wr16(0x0F3066, 0x5555);
+        session_stops(0x004382, 0, 0, 0, 1);
+        Poke.frame = 11, Poke.a = SYSTEM_HELD, Poke.v = k & 4 ? 2 : 1;
+        snprintf(name, sizeof name, "game_session, episode %d, chosen %d, player %d", episode,
+                 select, k & 4 ? 2 : 1);
+        ok &= session_case(name, 0x003D06);
+        if (k < 2)
+            memcpy(InRound[k], mem, MEM_SIZE);
+    }
+    return ok;
+}
+
+/* Every round's start, with one player or two, and its music on already or not. */
+static bool test_session_rounds(void)
+{
+    bool ok = true;
+    char name[64];
+    for (uint32_t k = 0; k < 62; k++) {
+        uint16_t round = (uint16_t)(k / 2), music = 0;
+        for (int on = 0; on < 2; on++) {
+            setup_in_round(k);
+            wr16(ROUND, round);
+            wr16(ROUND_BCD, (uint16_t)(round / 10 << 4 | round % 10));
+            if (on) {
+                player2_init();
+                wr16(SOUND_MUSIC, music);
+            }
+            session_stops(0x004382, 0, 0, 0, 1);
+            snprintf(name, sizeof name, "game_session, episode %d, round %d, music %d",
+                     (int)(k & 1) + 1, round + 1, on);
+            ok &= session_case(name, 0x004166);
+            music = rd16(SOUND_MUSIC);
+        }
+    }
+    return ok;
+}
+
+/* A tick of a round and where it leads, with the clock anywhere near what it does
+   something at, and the players there, dancing, done or out. */
+static bool test_session_tick(void)
+{
+    static const uint16_t Seconds[] = {10, 54, 55, 58, 59, 60, 61, 98};
+    bool ok = true;
+    char name[64];
+    for (uint32_t seed = 0; seed < 600; seed++) {
+        setup_in_round(seed);
+        if (dice(2))
+            player2_init();
+        uint16_t s = Seconds[dice(8)];
+        wr16(ROUND_SECONDS, s);
+        wr16(ROUND_SECONDS_BCD, (uint16_t)((s + 1) / 10 << 4 | (s + 1) % 10));
+        wr16(ROUND_TICKS, dice(2) ? 59 : 5);
+        wr16(0x0F307A, s + dice(2));
+        for (uint32_t p = 0; p < 2; p++)
+            if (!dice(4))
+                wr16(player(p) + P_CLEARED, 0x8078);
+        if (!dice(4))
+            wr16(PLAYERS_DONE, dice(4));
+        if (!dice(8))
+            wr16(PLAYERS_ON, 0);
+        wr16(FLOWERS_DONE, dice(4) ? 0 : 1);
+        wr16(LATE_ENEMIES, dice(4) ? 0 : 1);
+        for (uint32_t p = 0; p < 2; p++)
+            if (!dice(3))
+                wr16(player(p) + P_LIVES, 0), wr16(player(p) + P_IN, 0);
+        session_stops(0x004382, 0x005398, 0x0044D2, 0x007514, 2);
+        snprintf(name, sizeof name, "game_session, tick %d", (int)seed);
+        ok &= session_case(name, 0x004382);
+    }
+    return ok;
+}
+
+/* Where the original goes next: into a scene, whose sound_reset is the first call, a
+   special round or the next round. */
+static bool board_next(bool port, uint32_t at)
+{
+    return !port && (at == 0x003CBE || at == 0x004AE6 || at == 0x004166);
+}
+
+/* The end of each round, by the scores, the special rounds there have been, and whether
+   the episode was chosen with the code. */
+static bool test_session_next(void)
+{
+    static const uint32_t Score[] = {0, 0x29999, 0x30000, 0x40000, 0x60000, 0x80000};
+    bool ok = true;
+    char name[80];
+    for (uint32_t k = 0; k < 2 * 31 * 6 * 3 && ok; k++) {
+        uint16_t round = 1 + k / 2 % 31;
+        uint32_t score = Score[k / 62 % 6], kind = k / 372;
+        setup_in_round(k);
+        wr16(ROUND, round);
+        wr32(kind == 1 ? P2_SCORE : P1_SCORE, score);
+        wr16(0x0F3066, kind == 2 ? 0xE : 0);
+        wr16(0x0F3044, kind == 1);
+        memcpy(Orig, mem, MEM_SIZE);
+        Board = board_next;
+        orig_call(0x0044D2, false);
+        uint32_t next = reg(M68K_REG_PC);
+        session_stops(0x004166, 0, 0, 0, 1);
+        ExitAt = next == 0x003CBE ? 0x004506 : next == 0x004AE6 ? 0x0047E0 : 0;
+        snprintf(name, sizeof name, "game_session, episode %d, round %d over, score $%X, kind %d",
+                 (int)(k & 1) + 1, round, score, (int)kind);
+        ok &= session_case(name, 0x0044D2);
+    }
+    return ok;
+}
+
+/* The last flower picked: the enemies turned, the time that lasts, and each way out of
+   it, in the first of its two loops and in the second. */
+static bool test_session_flowers(void)
+{
+    static const struct {
+        uint32_t at, exit;
+        int frame;       /* when a player's letters are all there, their lives gone... */
+        uint8_t p, what; /* 1 letters, 2 lives, 3 the round over; 4 the enemies already turned */
+    } Case[] = {
+        {0x005398, 0, 0, 0, 0},         {0x005398, 0x005818, 90, 0, 1},
+        {0x005398, 0x006694, 90, 1, 1}, {0x00550A, 0, 0, 0, 0},
+        {0x00550A, 0x005818, 61, 0, 1}, {0x00550A, 0x006694, 61, 1, 1},
+        {0x00550A, 0x006694, 5, 1, 1},  {0x00550A, 0, 5, 0, 2},
+        {0x00550A, 0, 6, 0, 3},         {0x005398, 0, 0, 0, 4},
+    };
+    bool ok = true;
+    char name[64];
+    for (uint32_t k = 0; k < 2 * 10 * 2; k++) {
+        int c = (int)(k / 2 % 10), both = k >= 20 || Case[c].p;
+        setup_in_round(k);
+        if (both)
+            player2_init();
+        bool turned = Case[c].at == 0x00550A || Case[c].what == 4;
+        wr16(FLOWERS_DONE, turned ? 0xFFFF : 1);
+        wr16(0x0F3074, 24); /* a short one */
+        if (turned) {
+            wr16(0x0F3076, 1);
+            wr16(0x0F3078, 60);
+        }
+        session_stops(0x004382, 0x0044D2, 0x007514, 0, 1);
+        ExitAt = Case[c].exit;
+        Poke.frame = Case[c].frame;
+        Poke.a = Case[c].what == 1   ? EXTRA_LETTERS + 2u * Case[c].p
+                 : Case[c].what == 2 ? P1_STATE + P_LIVES
+                                     : PLAYERS_DONE;
+        Poke.v = Case[c].what == 1 ? 0x1F : Case[c].what == 2 ? 0 : both ? 3 : 1;
+        snprintf(name, sizeof name, "game_session, the flowers done, case %d, players %d", c,
+                 both + 1);
+        ok &= session_case(name, Case[c].at);
+    }
+    return ok;
+}
+
+/* Everybody out: the ten seconds to go on in, run out, hurried along or used, from a
+   round, its flowers and special rounds; and the end of the game, on noise where it
+   clears. */
+static bool test_session_over(void)
+{
+    static const uint16_t Special[] = {0, 0, 0x10, 5};
+    bool ok = true;
+    char name[64];
+    for (uint32_t k = 0; k < 2 * 4 * 6; k++) {
+        uint16_t special = Special[k / 2 % 4];
+        int how = (int)(k / 8); /* 0-2 out: in time, by a button; 3 and 4 START, 5 no credit */
+        setup_in_round(k);
+        memset(mem + P1_STATE, 0, 0x100);
+        wr16(PLAYERS_ON, 0);
+        wr16(SPECIAL_ROUND, special);
+        wr16(FLOWERS_DONE, k / 2 % 4 == 1 ? 0xFFFF : 0);
+        wr16(CREDITS, how == 5 ? 0 : 0x10);
+        wr32(HISCORE_BEST, 0);
+        wr32(HISCORE_BEST + 4, 0);
+        wr32(P1_SCORE, 0x100);
+        wr32(P2_SCORE, 0x100);
+        session_stops(0x004382, 0x00550A, 0, 0, 1);
+        if (how >= 3 && how < 5) {
+            Poke.frame = 70, Poke.a = SYSTEM_HELD, Poke.v = how == 3 ? 1 : 2;
+            ExitAt = special ? 0x004E2C : 0;
+        } else if (how) {
+            Poke.frame = 20, Poke.a = how == 2 ? P2_PRESSED : P1_PRESSED, Poke.v = 0x10;
+            for (uint32_t a = 0x0F3052; a < 0x0F3062; a += 2)
+                wr16(a, 0x5555);
+            wr16(LATE_ENEMIES, 0x5555);
+            wr16(ENEMIES_TURN, 0x5555);
+            wr16(PLAYERS_DONE, 0x5555);
+            for (uint32_t a = EXTRA_LETTERS; a < PLAYERS_ON - 2; a += 2)
+                wr16(a, 0x5555);
+            for (uint32_t a = 0x0F0018; a < 0x0F0030; a += 4) /* the layers' scroll */
+                wr16(a, 0x55);
+            wr16(0x0F3074, 0x5555);
+            wr32(0x0F3076, 0x55555555);
+        }
+        snprintf(name, sizeof name, "game_session, all out, special %d, way %d", special, how);
+        ok &= session_case(name, 0x007514);
+    }
+    return ok;
+}
+
+/* InRound comes first. */
+static bool test_session(void)
+{
+    bool ok = test_session_start();
+    ok &= test_session_rounds();
+    ok &= test_session_tick();
+    ok &= test_session_next();
+    ok &= test_session_flowers();
+    ok &= test_session_over();
+    return ok;
+}
+
 /* Frames as they're waited for, and the stop as attract_loop comes round:
    at the port's charge there, and in the original past the same cycles. */
 static bool board_tick(bool port, uint32_t at)
@@ -1803,6 +2257,8 @@ static const struct {
     {"boot", test_waits},
     {"boot", test_inputs},
     {"attract", test_leaves},
+    {"attract", test_fades},
+    {"attract", test_bookkeeping},
     {"attract", test_attract_leaves},
     {"attract", test_sound},
     {"attract", test_story},
@@ -1822,6 +2278,9 @@ static const struct {
     {"objects", test_objects},
     {"enemies", test_enemies},
     {"round", test_demo},
+    {"session", test_hiscore_place},
+    {"session", test_session_leaves},
+    {"session", test_session},
 };
 
 /* test_diff [group]: all of them, or one group's. */

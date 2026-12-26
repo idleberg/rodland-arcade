@@ -4,7 +4,6 @@
 #include "mem.h"
 
 #define SOUND_ECHO 0x0F301Eu
-#define SOUND_MUSIC 0x0F3020u /* the music's code, in group 0 */
 #define COIN_SOUND 0x41Fu
 
 /* Sends code and polls for its echo, tries - 1 times at most, blocks from

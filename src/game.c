@@ -139,6 +139,13 @@ void clear_sprites(void)
     charge(0x016EF4, 4 + 60);
 }
 
+/* Queues 256 colours from src for palette bank n at the next vblank. */
+void queue_palette(uint32_t n, uint32_t src)
+{
+    wr32(PALETTE_BANKS + 6 * n + 2, src);
+    wr16(PALETTE_BANKS + 6 * n, 1);
+}
+
 /* $16F0A: queues the four palette banks. The last one depends on the episode
    and on $F3012. */
 void palette_load_banks(void)
@@ -189,32 +196,134 @@ void palette_upload(void)
     charge(0x017054, 16);
 }
 
-/* These palette jobs in vblank are translated only while they're off: on, each
-   runs on the original from its entry, called by vblank at ret - 6.
-   Each saves registers, tests its flag, and restores them. */
-static void palette_job_off(uint32_t entry, uint32_t ret, uint32_t flag, unsigned test,
-                            uint32_t exit, unsigned restore)
+/* A fade goes over all 512 colours in passes, 16 blocks of 32 or 4 of 128, one block a
+   frame. A pass moves each of a colour's three high nibbles by 1. */
+
+/* The end of a frame's part of a fade, blocks from blk: true once it's the last. */
+static bool fade_next(uint32_t blk, uint16_t blocks)
 {
-    if (rd16(flag)) {
-        call_original(entry, ret);
-        return;
+    charge(blk, 50);
+    wr16(FADE_BLOCK, (uint16_t)(rd16(FADE_BLOCK) + 1));
+    if ((int16_t)rd16(FADE_BLOCK) < blocks)
+        return false;
+    charge(blk + 0x10, -2 + 46);
+    wr16(FADE_BLOCK, 0);
+    if (rd16(FADE_FROM)) {
+        charge(blk + 0x1E, -2 + 28);
+        wr16(FADE_BLOCK, rd16(FADE_FROM));
     }
-    charge(entry, test);
-    charge(exit, restore);
+    charge(blk + 0x28, 30);
+    wr16(FADE_PASSES, (uint16_t)(rd16(FADE_PASSES) - 1));
+    return (int16_t)rd16(FADE_PASSES) <= 0;
+}
+
+/* $17158, $171AC: a block of 32 colours nearer to those at src. */
+static void fade_block(uint32_t blk, uint32_t dst, uint32_t src, int step)
+{
+    charge(blk, 8);
+    for (uint32_t i = 0; i < 64; i += 2) {
+        uint16_t was = rd16(dst + i), to = rd16(src + i), now = to & 0xF;
+        for (unsigned n = 0; n < 3; n++) {
+            uint16_t mask = (uint16_t)(0xF000 >> 4 * n), part = was & mask;
+            charge(blk + (n == 0 ? 0x04 : 0x10 + 0x10 * n), n == 0 ? 62 : 30);
+            if (part != (to & mask)) {
+                charge(blk + 0x0C + 0x10 * (n + 1), -2 + 8);
+                part = (uint16_t)(part + step * (0x1000 >> 4 * n));
+            }
+            now |= part;
+        }
+        charge(blk + 0x40, 46);
+        wr16(dst + i, now);
+    }
+    charge(blk + 0x52, 4 + 16);
 }
 
 /* $17056 */
-void palette_fade_step(void) { palette_job_off(0x017056, 0x00396E, 0x0F4984, 106, 0x017112, 100); }
-
-/* $17200 */
-void palette_fade_out_step(void)
+void palette_fade_step(void)
 {
-    palette_job_off(0x017200, 0x003974, 0x0F498E, 90, 0x017264, 84);
+    charge(0x017056, 106);
+    if (rd16(FADE_ON)) {
+        charge(0x017064, 2 + 112);
+        unsigned block = rd16(FADE_BLOCK);
+        uint32_t src = rd32(FADE_TO);
+        if (block & 8) {
+            charge(0x017088, -2 + 20);
+            src = rd32(FADE_TO + 4);
+        }
+        for (unsigned bit = 0; bit < 3; bit++) {
+            charge(0x01708E + 12 * bit, 20);
+            if (block & 4 >> bit) {
+                charge(0x017094 + 12 * bit, -2 + 16);
+                src += 0x100u >> bit;
+            }
+        }
+        charge(0x0170B2, 26);
+        uint32_t dst = rd32(0x017118 + 4 * block);
+        if (rd16(FADE_ON) & 0x8000) {
+            charge(0x0170C0, 18);
+            fade_block(0x0171AC, dst, src, -1);
+        } else {
+            charge(0x0170BA, -2 + 18);
+            fade_block(0x017158, dst, src, 1);
+            charge(0x0170BE, 10);
+        }
+        if (fade_next(0x0170C4, 16)) {
+            charge(0x0170F4, -2 + 124);
+            wr16(FADE_ON, 0);
+            wr32(FADE_TO, 0);
+            wr32(FADE_TO + 4, 0);
+            wr32(FADE_BLOCK, 0); /* and FADE_FROM */
+            wr16(FADE_PASSES, 0);
+        }
+    }
+    charge(0x017112, 100);
 }
 
-/* $172B6. On, it clobbers the interrupted code's A2 (docs/research/frame-scheduling.md);
-   the original still does that, on the registers as they stand. */
-void palette_blink_step(void) { palette_job_off(0x0172B6, 0x003980, 0x0F4996, 58, 0x01737C, 52); }
+/* $17200: all 512 colours towards black, a pass over 4 blocks of 128. */
+void palette_fade_out_step(void)
+{
+    charge(0x017200, 90);
+    if (rd16(FADE_OUT)) {
+        charge(0x01720E, 2 + 74);
+        uint32_t dst = rd32(0x01726A + 4u * rd16(FADE_BLOCK));
+        charge(0x01727A, 8);
+        for (uint32_t i = 0; i < 0x100; i += 2) {
+            uint16_t was = rd16(dst + i), now = was & 0xF;
+            for (unsigned n = 0; n < 3; n++) {
+                uint16_t part = was & 0xF000 >> 4 * n;
+                charge(n == 0 ? 0x01727E : 0x017284 + 10 * n, n == 0 ? 34 : 18);
+                if (part) {
+                    charge(0x01728A + 10 * n, -2 + 8);
+                    part = (uint16_t)(part - (0x1000 >> 4 * n));
+                }
+                now |= part;
+            }
+            charge(0x0172A2, 46);
+            wr16(dst + i, now);
+        }
+        charge(0x0172B4, 4 + 16);
+        if (fade_next(0x017222, 4)) {
+            charge(0x017252, -2 + 68);
+            wr16(FADE_OUT, 0);
+            wr32(FADE_BLOCK, 0);
+            wr16(FADE_PASSES, 0);
+        }
+    }
+    charge(0x017264, 84);
+}
+
+/* $172B6, translated only while it's off: on, it runs on the original, called by
+   vblank. There it clobbers the interrupted code's A2 (docs/research/frame-scheduling.md),
+   and still does, on the registers as they stand. */
+void palette_blink_step(void)
+{
+    if (rd16(0x0F4996)) {
+        call_original(0x0172B6, 0x003980);
+        return;
+    }
+    charge(0x0172B6, 58);
+    charge(0x01737C, 52);
+}
 
 /* $173A2: the title's 8 cycling colours, the next of 7 sets every 8 frames.
    The flag is 1 to start and -1 once it's running. */
