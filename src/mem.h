@@ -43,6 +43,7 @@ extern uint8_t mem[MEM_SIZE];
 #define ROUND_BCD 0x0F304Eu /* as it's shown */
 #define P1_SCORE 0x0F4224u
 #define P2_SCORE 0x0F4228u
+#define NEW_LETTERS 0x0F4234u /* 5 words a player: the letters of EXTRA they've just got */
 #define PLAYERS_ON 0x0F424Au  /* bit 0 player 1, bit 1 player 2 */
 #define ENEMIES 0x0F426Au     /* 10 of $A0 bytes */
 #define ENEMY_COUNT 0x0F48AAu /* the round's */
@@ -50,8 +51,10 @@ extern uint8_t mem[MEM_SIZE];
 #define RISERS 0x0F51A2u /* the movers: 2 of each kind */
 #define DRIFTERS 0x0F51EAu
 #define BOBBERS 0x0F524Eu
-#define FLOWERS 0x0F6064u       /* where each is in tile RAM, up to 16 */
-#define HISCORE_TABLE 0x0F60FCu /* 25 of 22 bytes: score, name, 2 more digits */
+#define FLOWERS_PICKED 0x0F594Cu /* each flower's player, 1 or 2 */
+#define FLOWERS 0x0F6064u        /* where each is in tile RAM, up to 16 */
+#define HISCORE_TABLE 0x0F60FCu  /* 25 of 22 bytes: score, name, 2 more digits */
+#define FLOWER_COUNT 0x0F63B8u   /* left */
 
 /* Palette uploads waiting for the next vblank: four banks of 256 colours,
    each a flag word and a source pointer, 6 bytes apart. */
@@ -76,6 +79,8 @@ static inline void wr16(uint32_t a, uint16_t v)
     mem[a] = (uint8_t)(v >> 8);
     mem[a + 1] = (uint8_t)v;
 }
+
+static inline void add16(uint32_t a, uint16_t n) { wr16(a, (uint16_t)(rd16(a) + n)); }
 
 static inline uint32_t rd32(uint32_t a) { return (uint32_t)rd16(a) << 16 | rd16(a + 2); }
 

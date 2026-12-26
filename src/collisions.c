@@ -281,23 +281,23 @@ static void ride(const riders *r)
     charge(r->entry + r->miss + 0x1E, 4 + 76);
 }
 
-/* 200 points, in BCD. The original's shifts leave the top bit of the first and
-   of the third pair of digits where the next pair's abcd adds it: so 1 more
+/* Adds points to a score, both in BCD, in the code that starts at blk, whose first
+   block the caller charges. The original's shifts leave the top bit of the score's
+   first and of its third pair of digits where the next pair's abcd adds it: so 1 more
    there if that pair is 80 or above. */
-static void score_200(uint32_t blk, uint32_t score)
+void score_add(uint32_t blk, uint32_t score, uint32_t points)
 {
     static const struct {
         uint8_t blk, c;
-    } Next[4] = {{0x1E, 64}, {0x2E, 72}, {0x42, 68}, {0x54, 50}};
+    } Next[4] = {{0x1A, 64}, {0x2A, 72}, {0x3E, 68}, {0x50, 50}};
     uint32_t was = rd32(score), now = 0;
     unsigned carry = 0;
-    charge(blk, 2 + 76);
     for (unsigned i = 0; i < 4; i++) {
-        unsigned pair = was >> 8 * i & 0xFF, add = carry + (i == 1 ? 2 : 0);
+        unsigned pair = was >> 8 * i & 0xFF, add = (points >> 8 * i & 0xFF) + carry;
         if (i & 1)
             add += was >> (8 * i - 1) & 1;
         unsigned sum = pair + add;
-        if ((pair & 15) + add > 9)
+        if ((pair & 15) + (add & 15) > 9)
             sum += 6;
         if (sum > 0x99)
             sum += 0x60;
@@ -357,8 +357,10 @@ static bool rod_catches(uint32_t p, uint32_t blk, uint32_t a, uint32_t rod, uint
     }
     charge(blk + 0xFC, 78);
     wr16(SOUND_REQUEST, (uint16_t)(0x336 + p));
-    if (rd16(GAME_ACTIVE))
-        score_200(blk + 0x112, P1_SCORE + 4 * p);
+    if (rd16(GAME_ACTIVE)) {
+        charge(blk + 0x112, 2 + 76);
+        score_add(blk + 0x116, P1_SCORE + 4 * p, 0x200);
+    }
     charge(blk + 0x172, 110);
     wr16(a + P_BUSY, 0xFFFF);
     wr32(a + P_CAUGHT, 0);

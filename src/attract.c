@@ -812,9 +812,9 @@ void attract_demo(void)
     charge(0x002DBA, 20);
     players_step();
     charge(0x002DC0, 20);
-    call_original(0x04B968, 0x002DC6); /* the round's objects */
+    objects_step();
     charge(0x002DC6, 20);
-    call_original(0x012FDC, 0x002DCC); /* the enemies */
+    call_original_cleared(0x012FDC, 0x002DCC); /* the enemies */
     charge(0x002DCC, 20);
     collisions_step();
     charge(0x002DD2, 20);

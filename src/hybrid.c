@@ -39,6 +39,11 @@ void (*Frontend)(void);
 
 static unsigned reg(int r) { return m68k_get_reg(NULL, (m68k_register_t)r); }
 static void set_reg(int r, unsigned v) { m68k_set_reg((m68k_register_t)r, v); }
+static void clear_data_regs(void)
+{
+    for (int r = 0; r < 8; r++)
+        set_reg(M68K_REG_D0 + r, 0);
+}
 
 /* Routines that take their arguments in registers, called from Musashi. */
 static void fill_words_regs(void)
@@ -67,6 +72,13 @@ static void warp_find_regs(void) { set_reg(M68K_REG_D7, warp_find(reg(M68K_REG_D
 static void ground_find_regs(void)
 {
     set_reg(M68K_REG_D7, ground_find(reg(M68K_REG_A1), reg(M68K_REG_D7) & 0xFFFF));
+}
+/* Its callers on the original go on to the enemies, there too, with the data
+   registers' high words clear. */
+static void objects_step_regs(void)
+{
+    objects_step();
+    clear_data_regs();
 }
 static void round_scroll_in_regs(void)
 {
@@ -138,6 +150,7 @@ static const struct {
     {0x01F830, hiscore_check, false},
     {0x0215E2, power_on_test, false},
     {0x029D2C, round_scroll_in_regs, false},
+    {0x04B968, objects_step_regs, false},
     {0x04E228, objects_init, false},
 };
 
@@ -519,6 +532,12 @@ void call_original(uint32_t addr, uint32_t ret)
     set_reg(M68K_REG_PC, pc);
 }
 
+void call_original_cleared(uint32_t addr, uint32_t ret)
+{
+    clear_data_regs();
+    call_original(addr, ret);
+}
+
 /* The registers go on the stack as movem.l D0-D6/A0-A6, -(A7) has them. */
 void call_original_saved(uint32_t addr, uint32_t ret)
 {
@@ -533,6 +552,24 @@ void call_original_saved(uint32_t addr, uint32_t ret)
         if (i != 7)
             set_reg(M68K_REG_D0 + i, r[i]);
     set_reg(M68K_REG_A7, sp);
+}
+
+/* The data registers are 0, as the original's step clears them, but for those it
+   counts the objects in. */
+uint32_t call_original_object(uint32_t addr, uint32_t ret, uint16_t i, uint32_t a, uint32_t s)
+{
+    unsigned sp = reg(M68K_REG_A7);
+    clear_data_regs();
+    set_reg(M68K_REG_D0, i);
+    set_reg(M68K_REG_D5, (uint16_t)(i << 5));
+    set_reg(M68K_REG_A0, a);
+    set_reg(M68K_REG_A1, addr);
+    set_reg(M68K_REG_A4, s);
+    for (int r = 6; r--;)
+        push(reg(M68K_REG_D0 + r), 4);
+    call_original(addr, ret);
+    set_reg(M68K_REG_A7, sp);
+    return reg(M68K_REG_A4);
 }
 
 void push_return(uint32_t ret) { push(ret, 4); }

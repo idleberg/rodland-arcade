@@ -21,6 +21,7 @@
 #define STACK_DEAD 0x200u
 #define USER_STACK 0x0F8000u /* enter_user_mode's */
 #define ALL_REGS 0x7FFFu
+#define OBJECTS_CLOBBER 0x1FFFu /* D0-A4 */
 
 static romset Rs;
 static uint8_t Orig[MEM_SIZE]; /* the original's memory, as Musashi sees it */
@@ -98,7 +99,14 @@ void call_original(uint32_t addr, uint32_t ret)
     exit(1);
 }
 
+void call_original_cleared(uint32_t addr, uint32_t ret) { call_original(addr, ret); }
 void call_original_saved(uint32_t addr, uint32_t ret) { call_original(addr, ret); }
+uint32_t call_original_object(uint32_t addr, uint32_t ret, uint16_t i, uint32_t a, uint32_t s)
+{
+    (void)i, (void)a;
+    call_original(addr, ret);
+    return s;
+}
 void push_return(uint32_t ret)
 {
     (void)ret;
@@ -1229,13 +1237,183 @@ static bool test_players(void)
     return ok;
 }
 
-/* A tick of the demo with nothing under way and no player in, and the enemies and the
-   objects bare rts's, so that nothing is there to touch. */
+/* What an object can be doing, and what its state is below in each: the angle or
+   which of its lot it is, the frame, the ticks, and who's to have it. */
+static const struct {
+    uint32_t handler;
+    uint16_t n, frame, count;
+    bool waits;
+} Object[] = {
+    {0x04BDC4, 1, 45, 46, true}, /* a letter */
+    {0x04BFB4, 1, 1, 1, true},     {0x04C0A4, 1, 4, 1, false},    {0x04C1B4, 1, 3, 1, false},
+    {0x04C2D8, 1, 1, 1, true},     {0x04C3EC, 1, 4, 1, false},    {0x04C4DC, 1, 3, 1, false},
+    {0x04C5A4, 1, 1, 1, true},     {0x04C608, 0x90, 4, 1, false}, {0x04CA54, 1, 3, 1, false},
+    {0x04CB16, 1, 1, 1, true},     {0x04CC18, 7, 4, 1, false},    {0x04CD7C, 1, 3, 1, false},
+    {0x04CE3E, 1, 1, 1, true},     {0x04D064, 8, 7, 2, false},    {0x04D21A, 1, 1, 1, true},
+    {0x04D340, 1, 4, 0xD0, false}, {0x04D486, 1, 1, 1, true},     {0x04D65A, 8, 4, 1, false},
+    {0x04D88C, 1, 1, 1, true},     {0x04D8F4, 1, 1, 1, false},    {0x04D93C, 1, 1, 1, true},
+    {0x04D9A4, 1, 1, 1, false},    {0x04D9EC, 1, 1, 1, true},     {0x04DA54, 1, 1, 1, false},
+    {0x04DA9C, 1, 1, 1, true},     {0x04DB04, 1, 1, 1, false},    {0x04DB4C, 1, 1, 1, true},
+    {0x04DBB4, 1, 1, 1, false},
+};
+#define OBJECT_KINDS (sizeof Object / sizeof *Object)
+#define LAST_OBJECT 0x0F58B2u
+
+/* A coordinate, 16.16: most in the middle, where the enemies are, some at each edge. */
+static uint32_t some_place(void)
+{
+    static const uint16_t Edge[] = {0xFFBE, 0xFFD0, 0,     0x0E,  0x10,  0x18,
+                                    0xEE,   0xF0,   0x12F, 0x131, 0x1FF, 0x201};
+    uint32_t at = dice(6) ? 0x60 + dice(0x60) : Edge[dice(12)];
+    return at << 16 | dice(0x10000);
+}
+
+/* Something in BCD, with no more to add than it takes to carry. */
+static uint32_t some_score(void)
+{
+    uint32_t v = 0;
+    for (int i = 0; i < 8; i++)
+        v = v << 4 | (dice(2) ? 9 - dice(2) : dice(10));
+    return v;
+}
+
+/* A round under way with up to 20 objects doing anything, one more to come, and
+   the flowers in any state. */
+static void setup_objects(uint32_t seed)
+{
+    static const uint16_t Who[] = {0x13, 0x14, 0x15, 0x23, 0x24, 0x25};
+    static const uint16_t Clock1[] = {0, 1, 3, 4, 7, 8, 0x3F, 0x40, 0x5F, 0x60};
+    setup_round((uint16_t)(1 + seed % 2), (uint16_t)(1 + seed / 2 % 31));
+    Dice = 0x9E3779B9u * (seed + 1);
+    setup_ground();
+    memset(mem + 0x0F58D2, 0, 0x0F5946 - 0x0F58D2);
+    scatter(0x0F8440, 0x10, 2);  /* the players */
+    scatter(0x0F426A, 0xA0, 10); /* the enemies */
+    scatter(0x0F8210, 0x10, 25); /* the shots, and the enemies' parts */
+    for (uint32_t s = 0x0F596C; s;
+         s = s == 0x0F596C ? 0x0F8090 : 0) { /* the last tick's, and this one's */
+        scatter(s, 0x10, 20);
+        for (uint32_t i = 0; i < 20; i++)
+            wr32(s + 0x10 * i + 4, 0x020916 + 10u * dice(13));
+    }
+    if (dice(2)) /* no player in reach, so that they last */
+        wr32(0x0F844A, 0x01800180), wr32(0x0F845A, 0x01800180);
+    uint32_t full = dice(4); /* every slot is taken in one of four */
+    for (uint32_t i = 0; i < 20; i++) {
+        uint32_t a = 0x0F5652 + 0x20 * i, k = dice(OBJECT_KINDS);
+        for (uint32_t w = 0; w < 0x20; w += 2)
+            wr16(a + w, 0);
+        if (full && dice(2))
+            continue;
+        wr16(a, dice(8) ? (uint16_t)(1 + dice(20)) : 0xFFFF);
+        wr32(a + 2, Object[k].handler);
+        wr32(a + 6, some_place());
+        wr32(a + 10, some_place());
+        wr32(a + 14, (dice(8) - 4u) << 16 | dice(0x10000));
+        wr32(a + 18, (dice(8) - 4u) << 16 | dice(0x10000));
+        wr16(a + 22, dice(Object[k].n));
+        wr16(a + 24, Clock1[dice(10)]);
+        wr16(a + 26, dice(Object[k].frame));
+        wr16(a + 28, dice(Object[k].count));
+        if (dice(4) && Object[k].handler == 0x04C608)
+            wr16(a + 22, (uint16_t)(0x7A + dice(8)));
+        if (Object[k].handler == 0x04BDC4 && !dice(4))
+            wr16(a + 28, 44);
+        if (Object[k].handler == 0x04D340 && !dice(4))
+            wr16(a + 28, 0xCF);
+        wr16(a + 30, Object[k].waits ? dice(3) : Who[dice(6)]);
+    }
+    wr16(0x0F3050, 0);
+    wr16(0x0F48AC, dice(8) ? 1 + dice(5) : 0);
+    wr16(GAME_ACTIVE, dice(4) ? 0xFFFF : 0);
+    wr32(0x0F4224, some_score());
+    wr32(0x0F4228, some_score());
+    wr16(0x0F591E,
+         dice(3) ? (uint16_t)(dice(3) ? dice(2) << 8 : dice(16) << 8) | (1 + dice(2)) : 0);
+    wr16(0x0F5920, 0x40 + dice(0x80));
+    wr16(0x0F5922, 0x40 + dice(0x80));
+    wr16(0x0F5948, dice(6));
+    wr16(0x0F5C94, dice(3));
+    wr16(0x0F6004, dice(3));
+    wr16(0x0F3010, dice(4));
+    for (uint32_t i = 0; i < 4; i++) /* what came last in each list */
+        wr16(0x0F60A4 + 2 * i, dice(19));
+    /* the flowers: how many there are, and each there, just picked, or gone */
+    uint32_t flowers = 1 + dice(16);
+    wr16(0x0F6016, dice(2));
+    wr16(0x0F6018, dice(0x21));
+    wr16(0x0F601A, dice(4));
+    wr16(0x0F605C, dice(6));
+    wr16(0x0F605E, dice(6));
+    wr16(0x0F63B8, 1 + dice(3));
+    wr16(0x0F3072, 0);
+    for (uint32_t i = 0; i < 16; i++) {
+        wr32(0x0F6064 + 4 * i, i < flowers ? 0x094000 + 2u * dice(0x2000) : 0xFFFFFFFF);
+        wr16(0x0F594C + 2 * i, dice(3) ? 0 : 1 + dice(2));
+        wr16(0x0F601C + 2 * i, dice(2) ? 0 : dice(4) ? 1 + dice(0x3F) : 0xFFFF);
+        wr16(0x0F603C + 2 * i, 1 + dice(5));
+    }
+}
+
+/* A special round's routines of its own leave where the sprites to clear start
+   past the last one. They're bare rts's here, so it's done for them. */
+static bool board_special(bool port, uint32_t at)
+{
+    if (at == 0x04BD02 && !Visits[port]++ && !(orig_read(0x0F5ECA, 2) & 1)) {
+        uint8_t *m = side(port);
+        m[0x0F5CBA] = 0x83, m[0x0F5CBB] = 0xB0;
+        m[0x0F6002] = 0x84, m[0x0F6003] = 0xA0;
+    }
+    return false;
+}
+
+/* The round's objects over a few ticks, in many layouts; then in each special
+   round, where what only those have is a bare rts, and so is every object. */
+static bool test_objects(void)
+{
+    bool ok = true;
+    char name[64];
+    for (uint32_t seed = 0; seed < 2000 && ok; seed++) {
+        setup_objects(seed);
+        for (int t = 0; t < 3 && ok; t++) {
+            if (!rd16(LAST_OBJECT)) { /* taken, or a split could run on into what follows */
+                wr16(LAST_OBJECT, 1);
+                wr32(LAST_OBJECT + 2, 0x04D88C);
+                wr16(LAST_OBJECT + 30, 2);
+            }
+            snprintf(name, sizeof name, "objects_step, layout %d, tick %d", (int)seed, t);
+            ok &= run(name, 0x04B968, objects_step, OBJECTS_CLOBBER, false);
+        }
+    }
+    for (uint32_t special = 1; special <= 0x14 && ok; special++)
+        for (uint32_t seed = 0; seed < 20 && ok; seed++) {
+            if (special > 7 && special < 0x10)
+                continue;
+            setup_objects(seed);
+            uint32_t step = special == 0x14 ? 0x058D8C
+                            : special > 7   ? rd32(0x04B9EE + 4 * (special & 15))
+                                            : rd32(0x04B9D2 + 4 * (special - 1));
+            wr16(step, 0x4E75);
+            wr16(0x04CD7C, 0x4E75);
+            for (uint32_t i = 0; i < 20; i++)
+                wr32(0x0F5654 + 0x20 * i, 0x04CD7C);
+            wr16(EPISODE, special > 7 && (special != 0x14 || seed & 1) ? 2 : 1);
+            wr16(0x0F3050, (uint16_t)special);
+            wr16(0x0F5ECA, dice(5));
+            wr16(0x0F591E, 0); /* what a drop would be isn't stubbed */
+            Board = board_special;
+            snprintf(name, sizeof name, "objects_step, special round %d, layout %d", (int)special,
+                     (int)seed);
+            ok &= run(name, 0x04B968, objects_step, OBJECTS_CLOBBER, false);
+        }
+    return ok;
+}
+
+/* A tick of the demo with nothing under way and no player or object in, and the enemies
+   a bare rts, so that nothing is there to touch. */
 static void setup_demo(void)
 {
-    static const uint32_t Stub[] = {0x04B968, 0x012FDC};
-    for (int i = 0; i < 2; i++)
-        wr16(Stub[i], 0x4E75);
+    wr16(0x012FDC, 0x4E75);
     wr16(0x0F0D5E, 0);
     wr16(0x0F0D72, 1);
     wr16(ROUND, 1);
@@ -1243,23 +1421,17 @@ static void setup_demo(void)
     wr32(0x0F4120, 0x0F9000);
     wr16(0x0F4106, 0xFFFF);
     wr16(0x0F410A, 0);
-    memset(mem + 0x0F4124, 0, 0x130);     /* the players, and whose turn it is */
-    memset(mem + 0x0F426A, 0, 10 * 0xA0); /* the enemies */
+    memset(mem + 0x0F4124, 0, 0x130);               /* the players, and whose turn it is */
+    memset(mem + 0x0F426A, 0, 10 * 0xA0);           /* the enemies */
+    memset(mem + 0x0F5652, 0, 0x0F6062 - 0x0F5652); /* the objects */
+    wr32(0x0F6064, 0xFFFFFFFF);                     /* and no flowers */
     wr16(0x0F3050, 0);
     for (uint32_t a = 0x0F51A2; a < 0x0F528E; a += 2)
         wr16(a, 0);
 }
 
-/* board_frame, and D1 as the objects' routine leaves it, for the ladders. */
-static bool board_demo(bool port, uint32_t at)
-{
-    if (!port && at == 0x002DC6)
-        m68k_set_reg(M68K_REG_D1, 0);
-    return board_frame(port, at);
-}
-
-/* The demo with the enemies and the objects bare rts's: its first
-   tick, with the round's setup, for each episode's three, and a later one. */
+/* The demo with the enemies a bare rts: its first tick, with the round's setup, for each episode's
+ * three, and a later one. */
 static bool test_demo(void)
 {
     bool ok = true;
@@ -1275,7 +1447,7 @@ static bool test_demo(void)
                 wr16(0x0F2FE8, Ticks[k]);
                 wr16(0x0F2FEA, demo);
                 wr16(GAME_ACTIVE, 0);
-                Board = board_demo;
+                Board = board_frame;
                 char name[64];
                 snprintf(name, sizeof name, "attract_demo, episode %d, demo %d, case %d", episode,
                          demo, k);
@@ -1409,6 +1581,7 @@ static const struct {
     {"players", test_players},
     {"collisions", test_sprites_collide},
     {"collisions", test_collisions},
+    {"objects", test_objects},
     {"round", test_demo},
 };
 

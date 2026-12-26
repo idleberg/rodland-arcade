@@ -4,10 +4,8 @@
 #include "game.h"
 
 #define EXTRA_LETTERS 0x0F4230u  /* a word a player: the letters of EXTRA they have */
-#define NEW_LETTERS 0x0F4234u    /* 5 words a player: the ones they've just got */
 #define PLAYER_TICKS 0x0F4248u   /* the texts of a player who's out blink by it */
 #define GROUND_FLOWER 0x0F424Cu  /* the flower tile ground_find found last */
-#define FLOWERS_PICKED 0x0F594Cu /* each flower's player, 1 or 2 */
 #define PLAYERS_DONE 0x0F306Au   /* bit 0 player 1, bit 1 player 2: danced to the end */
 #define PLACED_SPRITES 0x0F85A0u /* 3 a player, for the ladder being placed */
 

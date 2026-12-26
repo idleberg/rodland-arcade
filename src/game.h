@@ -30,8 +30,16 @@ void at_block(uint32_t block);
    on the stack in the reference too, if the routine waits for a frame. */
 void call_original(uint32_t addr, uint32_t ret);
 
+/* The same with D0-D7 at 0, for routines that count on their high words being clear. */
+void call_original_cleared(uint32_t addr, uint32_t ret);
+
 /* The same where the original saves D0-D6 and A0-A6 around the jsr. */
 void call_original_saved(uint32_t addr, uint32_t ret);
+
+/* The same for the i'th of the round's objects, by what its record at a says it's
+   doing, with D0-D5 saved around it: s is where its sprite goes. Returns where the
+   next one does. */
+uint32_t call_original_object(uint32_t addr, uint32_t ret, uint16_t i, uint32_t a, uint32_t s);
 
 /* Around a call from C to C whose callee still calls the original: the jsr's
    return address on the stack, so that the original runs at its own depth. */
@@ -146,5 +154,7 @@ uint32_t ground_find(uint32_t s, bool narrow);
 void shots_clear(void);
 void collisions_step(void);
 void sprites_collide(uint32_t a, uint32_t b);
+void score_add(uint32_t blk, uint32_t score, uint32_t points);
+void objects_step(void);
 
 #endif

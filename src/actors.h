@@ -65,9 +65,11 @@
 
 #define SPECIAL_ROUND 0x0F3050u
 #define PLAYER_SPRITES 0x0F8440u
-#define ROD_SPRITES 0x0F8010u  /* 4 a player */
-#define SHOT_SPRITES 0x0F8210u /* the enemies' shots', 5 */
-#define PART_SPRITES 0x0F8260u /* the enemies' own other parts', 20 */
+#define ROD_SPRITES 0x0F8010u    /* 4 a player */
+#define SHOT_SPRITES 0x0F8210u   /* the enemies' shots', 5 */
+#define OBJECT_SPRITES 0x0F8090u /* the round's objects', 20 */
+#define MOVER_SPRITES 0x0F81D0u  /* the risers', the drifters' or the bobbers': 2, and 2 below */
+#define PART_SPRITES 0x0F8260u   /* the enemies' own other parts', 20 */
 
 static inline uint32_t player(uint32_t p) { return P1_STATE + 0x80 * p; }
 static inline uint32_t enemy(uint32_t e) { return ENEMIES + 0xA0 * e; }

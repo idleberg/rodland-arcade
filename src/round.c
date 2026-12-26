@@ -1,13 +1,13 @@
 /* A round: what sets it up, and the parts of its tick that aren't the players,
    the enemies or the objects. The demo and the game share them. Charges as in
    game.c. */
+#include "actors.h"
 #include "game.h"
 #include "mem.h"
 
 #define RNG 0x0F301Cu
 #define HIGH_SCORE 0x0F3030u
-#define HIGH_NAME 0x0F3034u     /* 8 characters, as words */
-#define MOVER_SPRITES 0x0F81D0u /* the risers', the drifters' or the bobbers': 2, and 2 below */
+#define HIGH_NAME 0x0F3034u /* 8 characters, as words */
 
 /* $39C8, random: RNG stepped on, and its remainder by below, or 0 for a below
    of 0 or less. The original takes below and returns in D7. */
@@ -216,14 +216,11 @@ void player2_init(void) { player_init(1, 0x00E4F8); }
 #define SCROLLED1_Y 0x0F63AEu
 #define SCROLLED2_X 0x0F63B4u /* and layer 2, at up to twice the step */
 #define SCROLLED2_Y 0x0F63B6u
-#define FLOWER_COUNT 0x0F63B8u
 #define MAP2_WIDE 0x0F63BAu /* the right half is in the next page */
 #define MAP1_WIDE 0x0F63BCu
 #define MAP_COLS 0x0F63BEu   /* episode 2's, less one */
 #define MAP_GROUPS 0x0F63C0u /* of 4 rows, less one */
 #define MAP1_DRAW 0x0F63C4u  /* where episode 2 draws it */
-
-static void add16(uint32_t a, uint16_t n) { wr16(a, (uint16_t)(rd16(a) + n)); }
 
 static void round_palettes(uint32_t bank0)
 {
@@ -628,7 +625,7 @@ void objects_init(void)
         }
         charge(Clear[i].blk + 6, -2 + Clear[i].next_c);
     }
-    objects_hide(0x04F5C6, 0x0F8090);
+    objects_hide(0x04F5C6, OBJECT_SPRITES);
     charge(0x04F5E6, -2 + 18);
     for (uint32_t i = 0; i < 20; i++) {
         charge(0x04F5EE, 58);
