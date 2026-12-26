@@ -51,17 +51,54 @@
 #define P_CLEARED 0x76 /* bit 15, and the ticks left once the round is cleared */
 #define P_WARPED 0x78  /* 1: up has to be let go before the next door */
 
-/* The enemies', $A0 bytes each. */
+/* The enemies', $A0 bytes each. From +0, a copy as in the players'. */
 #define E_SPRITE 0x10
 #define E_RECORD 0x14
-#define E_HARMS 0x1C /* 0: it does the players nothing */
+#define E_FIRST_RECORD 0x18
+#define E_HARMS 0x1C /* 0 or less: it's over, and does the players nothing */
+#define E_IN 0x1E    /* 0 once it's gone */
+#define E_KIND 0x20
+#define E_PACE 0x22   /* 0-16: which of its kind's plans it picks from... */
+#define E_PLAN_N 0x24 /* ...the eight of that, and which it was */
+#define E_PLAYER 0x26 /* the one it's after, 1 or 2 */
+#define E_TARGET_X 0x28
+#define E_TARGET_Y 0x2A
+#define E_PLAN 0x2C /* $41-$4B */
+#define E_PLAN_TICKS 0x2E
+#define E_SPEED_N 0x30 /* what the speeds start from */
+#define E_SPEED 0x32   /* these four are 16.16 a tick */
+#define E_CLIMB_N 0x36
+#define E_CLIMB 0x38
+#define E_PACES 0x3C /* the animation's */
+#define E_CLIMB_PACES 0x40
+#define E_DROP 0x44   /* what it leaves, or 0 for any */
+#define E_X_PART 0x46 /* as P_X_PART */
+#define E_Y_PART 0x4A
+#define E_STICK 0x4E /* where it wants to go, as a player's input */
+#define E_WAS_STICK 0x50
+#define E_DOING 0x52 /* enemies.c's */
+#define E_WAS_DOING 0x54
+#define E_CLOCK 0x56 /* 16.16 */
+#define E_FRAME 0x5A
+#define E_BUSY 0x5C  /* the animation is to be seen through */
+#define E_ENDED 0x5E /* it has come to its end */
+#define E_DX 0x60    /* 16.16 a tick */
+#define E_DY 0x64
+#define E_NEXT 0x68 /* E_DOING, and the sprite's FLAGS, from the end of this tick */
+#define E_NEXT_FLAGS 0x6A
 #define E_LADDERS 0x6C
 #define E_HURTS 0x70
 #define E_NEAR 0x74
 #define E_CAUGHT 0x78
 #define E_ON_RISER 0x80
-#define E_THROWN 0x92
-#define E_THROWN_FOR 0x94
+#define E_ON_DRIFTER 0x84
+#define E_ON_BOBBER 0x88
+#define E_SIDES 0x8C  /* as P_SIDES */
+#define E_BLOWS 0x8E  /* how many; $100 and $200 for whose; bit 15 from one to the next swing */
+#define E_THROWN 0x92 /* off the rod: 1 or, off the left side, -1 */
+#define E_ANGLE 0x94  /* of that, or of a flier's way */
+#define E_SHOT 0x96   /* the one it has out, or its other parts' first sprite */
+#define E_WARPED 0x9C /* 1: up has to be let go before the next door */
 
 #define SPECIAL_ROUND 0x0F3050u
 #define PLAYER_SPRITES 0x0F8440u

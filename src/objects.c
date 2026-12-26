@@ -29,12 +29,7 @@
 #define OBJECTS_DRAWN 0x0F590Cu /* sprites so far this tick */
 #define SPECIAL_DRAWN 0x0F590Eu /* the same for a special round's own */
 #define OBJECTS_GONE 0x0F5912u  /* sprites to hide after the last one */
-/* Not 0: an enemy's end leaves something. The low byte is 1 if it was player 1's, and
-   the high one goes to drop_kind. */
-#define DROP_BY 0x0F591Eu
-#define DROP_X 0x0F5920u
-#define DROP_Y 0x0F5922u
-#define BLAST_SPOTS 0x0F5926u /* x and y of the four far blasts */
+#define BLAST_SPOTS 0x0F5926u   /* x and y of the four far blasts */
 #define SPLIT_WAY 0x0F5936u
 /* 1 by a player. Or 1 past a side of the screen, and 2 past the top or the bottom. */
 #define TOUCHED 0x0F593Au
@@ -54,9 +49,6 @@
 #define FLOWER_POINTS 0x0F603Cu /* which, from 1 */
 #define FLOWERS_RUN 0x0F605Cu   /* a word a player: how many they've picked, up to 5 */
 #define FLOWER_AT 0x0F6060u     /* the one being seen to, doubled */
-#define FLOWERS_DONE 0x0F3072u  /* 1 with the last one picked */
-
-#define DIFFICULTY 0x0F3010u
 
 #define PLAYER_BOXES 0x020802u
 
@@ -67,8 +59,6 @@ static uint32_t sprite_was(uint32_t a)
 {
     return SPRITES_WERE + (uint32_t)(int16_t)((rd16(a) - 1) << 4);
 }
-
-static void add32(uint32_t a, uint32_t n) { wr32(a, rd32(a) + n); }
 
 /* The first part of a sprite, but its place. */
 static void look(uint32_t s, uint32_t boxes, uint16_t flags)

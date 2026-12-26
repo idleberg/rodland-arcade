@@ -37,10 +37,12 @@ extern uint8_t mem[MEM_SIZE];
 #define MAP1 0x0F2FEEu /* the map in layer 1's tile RAM */
 #define MAP2 0x0F2FFEu /* and in layer 2's */
 #define GAME_ACTIVE 0x0F300Eu
+#define DIFFICULTY 0x0F3010u
 #define EPISODE 0x0F3046u
 #define EPISODE_SELECT 0x0F3048u
-#define ROUND 0x0F304Au     /* from 1, or -SPECIAL_ROUND in a special one */
-#define ROUND_BCD 0x0F304Eu /* as it's shown */
+#define ROUND 0x0F304Au        /* from 1, or -SPECIAL_ROUND in a special one */
+#define ROUND_BCD 0x0F304Eu    /* as it's shown */
+#define FLOWERS_DONE 0x0F3072u /* 1 with the last one picked */
 #define P1_SCORE 0x0F4224u
 #define P2_SCORE 0x0F4228u
 #define NEW_LETTERS 0x0F4234u /* 5 words a player: the letters of EXTRA they've just got */
@@ -51,6 +53,11 @@ extern uint8_t mem[MEM_SIZE];
 #define RISERS 0x0F51A2u /* the movers: 2 of each kind */
 #define DRIFTERS 0x0F51EAu
 #define BOBBERS 0x0F524Eu
+/* Not 0: an enemy's end leaves something. The low byte is 1 if it was player 1's, and
+   the high one goes to drop_kind. */
+#define DROP_BY 0x0F591Eu
+#define DROP_X 0x0F5920u
+#define DROP_Y 0x0F5922u
 #define FLOWERS_PICKED 0x0F594Cu /* each flower's player, 1 or 2 */
 #define FLOWERS 0x0F6064u        /* where each is in tile RAM, up to 16 */
 #define HISCORE_TABLE 0x0F60FCu  /* 25 of 22 bytes: score, name, 2 more digits */
@@ -89,5 +96,7 @@ static inline void wr32(uint32_t a, uint32_t v)
     wr16(a, (uint16_t)(v >> 16));
     wr16(a + 2, (uint16_t)v);
 }
+
+static inline void add32(uint32_t a, uint32_t n) { wr32(a, rd32(a) + n); }
 
 #endif

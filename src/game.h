@@ -41,6 +41,11 @@ void call_original_saved(uint32_t addr, uint32_t ret);
    next one does. */
 uint32_t call_original_object(uint32_t addr, uint32_t ret, uint16_t i, uint32_t a, uint32_t s);
 
+/* The same for an enemy's or a shot's routine: d is D0-D4 and a is A0-A3, depth the bytes
+   on the stack since the step's own return address. The registers are left as they were. */
+void call_original_enemy(uint32_t addr, uint32_t ret, unsigned depth, const uint32_t d[5],
+                         const uint32_t a[4]);
+
 /* Around a call from C to C whose callee still calls the original: the jsr's
    return address on the stack, so that the original runs at its own depth. */
 void push_return(uint32_t ret);
@@ -156,5 +161,6 @@ void collisions_step(void);
 void sprites_collide(uint32_t a, uint32_t b);
 void score_add(uint32_t blk, uint32_t score, uint32_t points);
 void objects_step(void);
+void enemies_step(void);
 
 #endif

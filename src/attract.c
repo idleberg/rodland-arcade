@@ -814,7 +814,9 @@ void attract_demo(void)
     charge(0x002DC0, 20);
     objects_step();
     charge(0x002DC6, 20);
-    call_original_cleared(0x012FDC, 0x002DCC); /* the enemies */
+    push_return(0x002DCC); /* some kinds' own frames are still on the original */
+    enemies_step();
+    pop_return();
     charge(0x002DCC, 20);
     collisions_step();
     charge(0x002DD2, 20);

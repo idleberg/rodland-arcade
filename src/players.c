@@ -752,7 +752,7 @@ static bool rod_find(uint32_t a)
                     wr16(b + E_CAUGHT + 2, rd16(rod + HIT));
                     wr16(b + E_CAUGHT, rd16(b + HIT));
                     wr16(b + E_THROWN, 0);
-                    wr16(b + E_THROWN_FOR, 0);
+                    wr16(b + E_ANGLE, 0);
                 }
                 charge(0x011288, 8);
                 any = true;

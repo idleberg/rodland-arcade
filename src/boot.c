@@ -3,8 +3,6 @@
 #include "game.h"
 #include "mem.h"
 
-#define DIFFICULTY 0x0F3010u
-
 /* $400, the reset vector's: the power-on test, which runs with interrupts
    masked as reset leaves them, so its move to SR changes nothing. */
 void reset(void)

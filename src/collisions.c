@@ -349,7 +349,7 @@ static bool rod_catches(uint32_t p, uint32_t blk, uint32_t a, uint32_t rod, uint
     charge(blk + 0xD4, 122);
     wr32(held + E_CAUGHT, 0);
     wr16(held + E_THROWN, 1);
-    wr16(held + E_THROWN_FOR, 0xC0);
+    wr16(held + E_ANGLE, 0xC0);
     wr16(b + E_HARMS, 0xFFFF);
     if (rd32(b + E_RECORD) == 0x0467FE) {
         charge(blk + 0xF8, -2 + 16);
