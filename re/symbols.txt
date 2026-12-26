@@ -102,6 +102,10 @@
 00004506 story_scenes code
 000047E0 special_start code
 00004E2C special_loop code
+0000512A special_bonus code
+000051D0 special_texts_off code
+000051FA SPECIAL_TEXTS data
+00005350 SPECIAL_BLANK_TEXT data
 00005398 flowers_start code
 000057D8 FLOWERS_SECONDS_TABLE data
 00005818 extra_bonus_p1 code
@@ -129,6 +133,8 @@
 00007E24 ladders_step code
 00007F74 LADDER_FRAMES data
 00007FAE round_sprites_clear code
+0000822E special_sprites_11 code
+00008262 SPECIAL_SPRITES_11 data
 000082F8 demo_input code
 0000831A demo_record code
 00008350 demo_load code
@@ -265,6 +271,8 @@
 00016B60 clear_scroll3 code
 00016B80 draw_map16 code
 00016C98 draw_map32 code
+00016CFC draw_map8 code
+00016D5C save_map8 code
 00016E74 sprites_init code
 00016ED2 clear_sprites code
 00016EFA SPRITE_TEMPLATE data
@@ -278,6 +286,7 @@
 0001726A FADE_OUT_BLOCKS data
 0001727A fade_out_block code
 000172B6 palette_blink_step code
+00017382 BLINK_BLOCKS data
 000173A2 palette_cycle_step code
 00017524 warps_init code
 000175A4 warp_find code
@@ -294,6 +303,7 @@
 00017E6A bobbers_step code
 00017FE0 BOBBER_LISTS data
 00018114 BOBBER_FRAMES data
+00018118 special_counts_clear code
 0001ECE6 sprites_collide code
 0001EDC0 hiscore_init code
 0001EE04 hiscore_screen_step code
@@ -328,7 +338,15 @@
 000217F2 STORY_SCENE_TABLE data
 00021832 story_scene_0 code
 0002185C story_scene_1 code
+00021886 story_scene_2 code
+000218B0 story_scene_3 code
+000218EC story_scene_4 code
 0002196E story_scene_6 code
+00021998 story_scene_7 code
+000219C2 story_scene_8 code
+000219EC story_scene_9 code
+00021A16 story_scene_10 code
+00021A40 story_scene_11 code
 00029D2C round_scroll_in code
 00029D56 SCROLL_IN_TABLE data
 00029D5E scroll_in_1 code
@@ -495,6 +513,9 @@
 0004F5C6 objects_hide_1 code
 0004F600 objects_hide_2 code
 0004F622 objects_hide_3 code
+0005335A special_sprites code
+00053398 SPECIAL_SPRITES_X data
+000533A8 special_sprites_off code
 00080000 IO_SYSTEM reg
 00080002 IO_P1 reg
 00080004 IO_P2 reg
@@ -562,6 +583,7 @@
 000F2FF2 MAP1_RIGHT data
 000F2FFE MAP2 data
 000F3002 MAP2_RIGHT data
+000F3006 MAP3 data
 000F300E GAME_ACTIVE data
 000F3010 DIFFICULTY data
 000F3018 INPUT_CODE_STEP data
@@ -575,10 +597,13 @@
 000F3046 EPISODE data
 000F3048 EPISODE_SELECT data
 000F304A ROUND data
+000F304C ROUND_WAS data
 000F304E ROUND_BCD data
 000F3050 SPECIAL_ROUND data
+000F3052 SPECIAL_OVER data
 000F3056 SPECIAL_HIT data
 000F3066 SPECIALS_DONE data
+000F3068 SPECIAL_TIME data
 000F306A PLAYERS_DONE data
 000F306C ROUND_SECONDS data
 000F306E ROUND_TICKS data
@@ -589,8 +614,10 @@
 000F3078 FLOWERS_TICKS data
 000F307A SECOND_WARNED data
 000F307C COUNTDOWN data
+000F307E MAPS_WERE data
 000F347E PALETTE_WAS data
 000F3C7E PALETTE_WAS_OUT data
+000F407E SCROLLS_WERE data
 000F408A ROUND_MUSIC data
 000F408C MUSIC_WAS data
 000F4106 LADDERS_STATE data
@@ -627,6 +654,9 @@
 000F4990 FADE_PASSES data
 000F4992 FADE_BLOCK data
 000F4994 FADE_FROM data
+000F4996 BLINK_ON data
+000F4998 BLINK_WAIT data
+000F519A BLINK_BLOCK data
 000F519C PALETTE_CYCLE data
 000F519E PALETTE_CYCLE_WAIT data
 000F51A0 PALETTE_CYCLE_SET data

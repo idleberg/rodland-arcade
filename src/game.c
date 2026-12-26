@@ -312,16 +312,59 @@ void palette_fade_out_step(void)
     charge(0x017264, 84);
 }
 
-/* $172B6, translated only while it's off: on, it runs on the original, called by
-   vblank. There it clobbers the interrupted code's A2 (docs/research/frame-scheduling.md),
-   and still does, on the registers as they stand. */
+/* $172B6: a flash. Two blocks of the palette go white, a frame each, then come back
+   from their copies in the same order. The original also leaves A2 at the copies' end,
+   for the interrupted code (docs/research/frame-scheduling.md). What starts a blink only
+   waits for it, but a special round's objects still go by that A2: the hybrid hands it
+   to them. */
 void palette_blink_step(void)
 {
-    if (rd16(0x0F4996)) {
-        call_original(0x0172B6, 0x003980);
-        return;
-    }
+    static const struct {
+        uint32_t colours, copy;
+    } Block[3] = {{0, 0}, {0x088000, 0x0F499A}, {0x088400, 0x0F4D9A}};
     charge(0x0172B6, 58);
+    if (rd16(BLINK_ON)) {
+        charge(0x0172C4, 2 + 26);
+        if (!rd16(BLINK_WAIT)) {
+            charge(0x0172CC, -2 + 40);
+            wr16(BLINK_WAIT, 3);
+            wr16(BLINK_BLOCK, 1);
+        }
+        charge(0x0172DC, 26);
+        int16_t block = (int16_t)rd16(BLINK_BLOCK);
+        if (block >= 0) {
+            charge(0x0172E4, -2 + 100);
+            for (uint32_t i = 0; i < 0x400; i += 2) {
+                charge(0x017302, 34);
+                wr16(Block[block].copy + i, rd16(Block[block].colours + i));
+                wr16(Block[block].colours + i, 0xFFFF);
+            }
+            charge(0x01730C, 4 + 50);
+            if (++block > 2) {
+                charge(0x01731C, -2 + 20);
+                block = -1;
+            }
+            wr16(BLINK_BLOCK, (uint16_t)block);
+        }
+        charge(0x017324, 30);
+        add16(BLINK_WAIT, 0xFFFF);
+        if (!rd16(BLINK_WAIT)) {
+            charge(0x01732C, -2 + 124);
+            wr16(BLINK_WAIT, 1);
+            for (uint32_t i = 0; i < 0x400; i += 2) {
+                charge(0x017354, 22);
+                wr16(Block[-block].colours + i, rd16(Block[-block].copy + i));
+            }
+            charge(0x01735A, 4 + 50);
+            wr16(BLINK_BLOCK, (uint16_t)--block);
+            if (block < -2) {
+                charge(0x01736A, -2 + 60);
+                wr16(BLINK_BLOCK, 0);
+                wr16(BLINK_ON, 0);
+                wr16(BLINK_WAIT, 0);
+            }
+        }
+    }
     charge(0x01737C, 52);
 }
 
@@ -363,30 +406,67 @@ void palette_cycle_step(void)
     charge(0x01743E, 52);
 }
 
-/* $16B80: a map of 16 by 16 tiles, down each column in turn, into the
-   layer at dst, its rows $20 apart. After each column dst wraps to the 16 KB
-   from its high word, so only layer 1 works. base is added to each
-   tile's number but 0, and its colour kept. The original takes the three on
-   the stack. */
-void draw_map16(uint32_t map, uint32_t dst, uint16_t base)
+/* cols columns of 16 tiles, down each in turn, into the layer at dst, its rows $20
+   apart, in the code at entry. After each column dst wraps to the 16 KB from its high
+   word, so only layer 1 works. base is added to each tile's number but 0, and its
+   colour kept. */
+static void draw_columns(uint32_t entry, unsigned cols, uint32_t map, uint32_t dst, uint16_t base)
 {
-    charge(0x016B80, 136);
-    for (unsigned c = 0; c < 16; c++) {
-        charge(0x016B98, 24);
+    charge(entry, 136);
+    for (unsigned c = 0; c < cols; c++) {
+        charge(entry + 0x18, 24);
         for (uint32_t r = 0; r < 16; r++, map += 2) {
-            charge(0x016BA0, 30);
+            charge(entry + 0x20, 30);
             uint16_t w = rd16(map), tile = w & 0xFFF;
             if (tile) {
-                charge(0x016BAA, -2 + 12);
+                charge(entry + 0x2A, -2 + 12);
                 tile = (tile + base) & 0xFFF;
             }
-            charge(0x016BB0, 46);
+            charge(entry + 0x30, 46);
             wr16(dst + 0x20 * r, (w & 0xF000) | tile);
         }
-        charge(0x016BC2, 4 + 62);
+        charge(entry + 0x42, 4 + 62);
         dst = (dst & 0xFFFF0000) | ((dst + 2) & 0x3FFF);
     }
-    charge(0x016BD8, 4 + 96);
+    charge(entry + 0x58, 4 + 96);
+}
+
+/* $16B80, $16CFC: a map of 16 by 16 tiles, and one of 8 by 16. The original takes the
+   three on the stack. */
+void draw_map16(uint32_t map, uint32_t dst, uint16_t base)
+{
+    draw_columns(0x016B80, 16, map, dst, base);
+}
+
+void draw_map8(uint32_t map, uint32_t dst, uint16_t base)
+{
+    draw_columns(0x016CFC, 8, map, dst, base);
+}
+
+/* $16D5C: the 8 by 16 tiles at src in layer 1, as draw_map8 takes them. The original
+   has a base to add here too, always 0. */
+void save_map8(uint32_t src, uint32_t map)
+{
+    charge(0x016D5C, 136);
+    for (unsigned c = 0; c < 8; c++) {
+        charge(0x016D74, 24);
+        for (uint32_t r = 0; r < 16; r++, map += 2) {
+            uint16_t w = rd16(src + 0x20 * r);
+            charge(0x016D7C, 30);
+            if (w & 0xFFF)
+                charge(0x016D86, -2 + 12);
+            charge(0x016D8C, 46);
+            wr16(map, w);
+        }
+        charge(0x016D9E, 4 + 60);
+        src += 2;
+        if (src == 0x093C20) {
+            charge(0x016DB0, -2 + 12);
+            src = SCROLL1_RAM;
+        }
+        charge(0x016DB6, 10);
+    }
+    charge(0x016DBA, 4 + 96);
 }
 
 /* $16C98: a map of 32 by 32 tiles into the layer at dst, its rows $40 apart.
@@ -538,10 +618,12 @@ void draw_number(uint32_t src, uint16_t x, uint16_t y, uint16_t colour, unsigned
 }
 
 /* The three from a record in ROM: x, y and colour as longs, then the text; or
-   then the digits and the number's address. The caller charges the loads. */
-void draw_text_at(uint32_t rec)
+   then the digits and the number's address. The caller charges the loads. The texts'
+   return what comes after them. */
+uint32_t draw_text_at(uint32_t rec)
 {
-    draw_text(rec + 12, (uint16_t)rd32(rec), (uint16_t)rd32(rec + 4), (uint16_t)rd32(rec + 8));
+    return draw_text(rec + 12, (uint16_t)rd32(rec), (uint16_t)rd32(rec + 4),
+                     (uint16_t)rd32(rec + 8));
 }
 
 uint32_t draw_text_wide_at(uint32_t rec)

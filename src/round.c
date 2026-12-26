@@ -289,7 +289,6 @@ void player2_init(void) { player_init(1, 0x00E4F8); }
 /* The round's map. It's drawn beside the last one, off screen, and scrolled in
    over a few ticks, or put straight on it: rounds 1, 3 and 10 of episode 1, and
    the first of each stretch of episode 2. */
-#define MAP1_RIGHT 0x0F2FF2u /* the right half of MAP1 */
 #define MAP2_RIGHT 0x0F3002u
 #define SCROLL_IN_ON 0x0F63A2u
 #define SCROLL_IN_ROUND 0x0F63A4u /* from 0, and one on once it's in */

@@ -51,15 +51,18 @@ void episode_select(void)
 #define FLOWERS_START 0x005398u
 #define FLOWERS_LOOP 0x00550Au /* unnamed in symbols.txt: $5502, before it, is part of its loop */
 #define ALL_OUT 0x007514u
-/* and still on the original: */
-#define STORY_SCENES 0x004506u /* those between the rounds, and the ending */
+#define STORY_SCENES 0x004506u
 #define SPECIAL_START 0x0047E0u
 #define SPECIAL_LOOP 0x004E2Cu
+/* and still on the original, with the endings in STORY_SCENES: */
 #define EXTRA_P1 0x005818u /* extra_bonus_p1 and p2, with all five letters */
 #define EXTRA_P2 0x006694u
 
-#define OTHER_EPISODE 0x0F3044u   /* 1: not the default one, so it goes on to the other */
-#define SPECIALS_DONE 0x0F3066u   /* a bit for each special round there has been */
+#define OTHER_EPISODE 0x0F3044u /* 1: not the default one, so it goes on to the other */
+#define SPECIALS_DONE 0x0F3066u /* a bit for each special round there has been */
+#define ROUND_WAS 0x0F304Cu     /* the round a special one came after */
+#define SPECIAL_OVER 0x0F3052u
+#define SPECIAL_TIME 0x0F3068u    /* ticks left for its bonus, or -1 for no limit */
 #define FLOWERS_TIMES 0x0F3074u   /* how often the last flower was picked... */
 #define FLOWERS_SECONDS 0x0F3076u /* ...and what's left of what that brings */
 #define FLOWERS_TICKS 0x0F3078u
@@ -67,6 +70,9 @@ void episode_select(void)
 #define COUNTDOWN 0x0F307Cu /* of the seconds to go on in */
 #define ROUND_MUSIC 0x0F408Au
 #define MUSIC_WAS 0x0F408Cu
+#define SCROLLS 0x0F0018u /* x and y of each layer, a long each, for vblank to set */
+#define SCROLLS_WERE 0x0F407Eu
+#define MAPS_WERE 0x0F307Eu   /* what a special round's map goes over in layer 1: two halves */
 #define PALETTE_WAS 0x0F347Eu /* both of the game's own copies of the palette */
 #define PALETTE_WAS_OUT 0x0F3C7Eu
 #define SIDE_DIGITS 0x0983DCu /* two by two tiles, in layer 3 */
@@ -100,6 +106,32 @@ static void next_frame(uint32_t blk)
     wait_vblank();
     charge(blk + 6, 20);
     sound_update();
+}
+
+/* Frames until vblank is through with the job that flag is on for. */
+static void wait_off(uint32_t blk, uint32_t flag)
+{
+    do {
+        next_frame(blk);
+        charge(blk + 0x0C, 26);
+    } while (rd16(flag));
+}
+
+static void save_colours(uint32_t blk, uint32_t dst, uint32_t n)
+{
+    for (uint32_t i = 0; i < 2 * n; i += 2) {
+        charge(blk, 22);
+        wr16(dst + i, rd16(PALETTE_RAM + i));
+    }
+}
+
+/* Fades the first two banks back up to what save_colours kept at src. */
+static void fade_back(uint16_t passes, uint32_t src)
+{
+    wr16(FADE_PASSES, passes);
+    wr32(FADE_TO, src);
+    wr32(FADE_TO + 4, src + 0x200);
+    wr16(FADE_ON, 1);
 }
 
 /* The four digits' tiles of a number at SIDE_DIGITS, down each column. */
@@ -514,40 +546,7 @@ static uint32_t round_loop(void)
     return ALL_OUT;
 }
 
-/* The special rounds: one before the end of each stretch of rounds, from the score that
-   brings it on early, or after the stretch's last. */
-static const struct {
-    int32_t score;
-    int16_t first, last;
-} Special[2][3] = {{{0x30000, 3, 7}, {0x40000, 8, 17}, {0x60000, 18, 27}},
-                   {{0x30000, 3, 10}, {0x60000, 11, 15}, {0x80000, 16, 27}}};
-
-/* Whether a scene of the story comes after a round. */
-static bool story_due(bool one, int16_t round)
-{
-    if (round == 2 || round == 31)
-        return true;
-    return one ? round == 9 : round == 7 || round == 12 || round == 23;
-}
-
-static bool special_reached(bool one, int i, int16_t round)
-{
-    int32_t score = Special[!one][i].score;
-    if ((int32_t)rd32(P1_SCORE) >= score || (int32_t)rd32(P2_SCORE) >= score)
-        return round >= Special[!one][i].first && round <= Special[!one][i].last;
-    return round == Special[!one][i].last;
-}
-
-static bool special_due(bool one, int16_t round)
-{
-    for (int i = 0; i < 3; i++)
-        if (special_reached(one, i, round) && !(rd16(SPECIALS_DONE) >> (i + 1) & 1))
-            return true;
-    return false;
-}
-
-/* $44D2: the round's over. What comes before the next, if anything does, is on the
-   original from its first test on, so nothing is charged for that here. */
+/* $44D2: the round's over. */
 static uint32_t round_over(void)
 {
     charge(0x0044D2, 18);
@@ -562,26 +561,110 @@ static uint32_t round_over(void)
     bobbers_init();
     charge(0x0044EE, 80);
     clear_counts();
+    return STORY_SCENES;
+}
 
+/* $4506: the scene of the story that comes after some rounds. Those past round 31 are
+   the endings, on the original from the first test for theirs on, so nothing is charged
+   for that here. */
+static uint32_t story_scenes(void)
+{
+    static const struct {
+        uint32_t blk;
+        uint16_t round, music;
+        uint8_t scene; /* 0 for an ending */
+    } After[2][6] = {
+        {{0x004512, 2, 2, 2}, {0x004532, 9, 3, 3}, {0x004552, 31, 4, 4}, {0x004572, 32, 0, 0}},
+        {{0x0045AC, 2, 0x19, 7},
+         {0x0045CE, 7, 0x19, 8},
+         {0x0045F0, 12, 0x19, 9},
+         {0x004610, 23, 0x19, 10},
+         {0x004630, 31, 0x19, 11},
+         {0x004650, 32, 0, 0}}};
     bool one = rd16(EPISODE) == 1;
-    int16_t round = (int16_t)rd16(ROUND);
-    if (story_due(one, round))
-        return STORY_SCENES;
-    static const uint16_t Tests[2][6] = {{0x4512, 0x4532, 0x4552, 0x4572},
-                                         {0x45AC, 0x45CE, 0x45F0, 0x4610, 0x4630, 0x4650}};
+    uint16_t round = rd16(ROUND);
+    unsigned scene = 0;
     charge(STORY_SCENES, 30);
-    for (int i = 0; i < 6 && Tests[!one][i]; i++)
-        charge(Tests[!one][i], (one && !i ? 2 : 0) + 30);
-    charge(0x00468A, 26);
-    if (rd16(OTHER_EPISODE)) {
-        charge(0x004694, 2 + 30);
-        charge(0x0046BE, 30);
+    for (int i = 0; i < 6 && After[!one][i].blk; i++) {
+        uint32_t blk = After[!one][i].blk;
+        bool now = round == After[!one][i].round;
+        if (now && !After[!one][i].scene)
+            return blk;
+        charge(blk, (one && !i ? 2 : 0) + 30);
+        if (now) {
+            scene = After[!one][i].scene;
+            charge(blk + 0x0A, -2 + 32);
+            sound_reset();
+            charge(blk + 0x16, 30);
+            wr16(SOUND_REQUEST, After[!one][i].music);
+            charge(one ? 0x0045A8 : 0x004686, 10);
+            break;
+        }
+    }
+    if (!scene) {
+        if (rd16(OTHER_EPISODE) && (round == 33 || round == 35))
+            return 0x00468A;
+        charge(0x00468A, 26);
+        if (rd16(OTHER_EPISODE)) {
+            charge(0x004694, 2 + 30);
+            charge(0x0046BE, 30);
+        }
+        return SPECIAL_START;
     }
 
-    if (special_due(one, round))
+    charge(0x0046EC, 40);
+    wr16(FADE_ON, 0);
+    clear_scroll1();
+    charge(0x0046F8, 20);
+    clear_scroll2();
+    charge(0x0046FE, 20);
+    clear_scroll3();
+    charge(0x004704, 20);
+    clear_sprites();
+    charge(0x00470A, 152);
+    for (uint32_t i = 0; i < 4; i++)
+        wr32(SCROLLS + 4 * i, 0);
+    story_step(scene, true);
+    charge(0x00472C, 20);
+    bool done;
+    do {
+        next_frame(0x004730);
+        charge(0x00473C, 36);
+        done = story_step(scene, false);
+        charge(0x004744, 34);
+    } while (!done);
+    charge(0x00474C, -2 + 30);
+    if (round == 31)
         return SPECIAL_START;
-    charge(SPECIAL_START, 30);
+    charge(0x004758, 2 + 30);
+    charge(0x004762, -2 + 30);
+    charge(0x00476C, -2 + 30);
+    return ROUND_START;
+}
+
+/* The special rounds: one before the end of each stretch of rounds, from the score that
+   brings it on early, or after the stretch's last. The fourth comes after round 31. A fifth, $14,
+   is special_start's own: it comes after round 34. */
+static const struct {
+    int32_t score;
+    int16_t first, last;
+    uint32_t map;
+    uint16_t time;
+} Special[2][4] = {{{0x30000, 3, 7, 0x01C0E6, 0xFFFF},
+                    {0x40000, 8, 17, 0x01C2E6, 0x2A30},
+                    {0x60000, 18, 27, 0x01BEE6, 0x2A30},
+                    {0, 31, 31, 0x01C4E6, 0xFFFF}},
+                   {{0x30000, 3, 10, 0x01C6E6, 0x2A30},
+                    {0x60000, 11, 15, 0x01C8E6, 0x2A30},
+                    {0x80000, 16, 27, 0x01CAE6, 0x2A30},
+                    {0, 31, 31, 0x01CCE6, 0xFFFF}}};
+
+/* Which of the four is due, from 0, or -1. */
+static int special_due(bool one)
+{
+    int16_t round = (int16_t)rd16(ROUND);
     unsigned extra = one ? 2 : 0;
+    charge(SPECIAL_START, 30);
     for (int i = 0; i < 3; i++) {
         uint32_t blk = (one ? 0x0047EC + 0x64u * i : 0x00494E + 0x68u * i);
         int32_t score = Special[!one][i].score;
@@ -606,37 +689,370 @@ static uint32_t round_over(void)
                 continue;
             extra = (unsigned)-2;
         }
-        charge(blk + 0x38, extra + (one ? 40 : 48)); /* there has been one */
+        charge(blk + 0x38, extra + (one ? 40 : 48));
         extra = 0;
+        if (!(rd16(SPECIALS_DONE) >> (i + 1) & 1)) {
+            charge(blk + (one ? 0x46 : 0x4A), -2 + 72); /* bset's 2 less, on a low bit */
+            return i;
+        }
     }
     charge(one ? 0x004916 : 0x004A84, 30);
+    if (round == 31) {
+        charge(one ? 0x004920 : 0x004A8E, -2 + (one ? 96 : 104));
+        return 3;
+    }
     charge(one ? 0x004946 : 0x004AB8, 10);
-    charge(0x004AC0, 30);
-    charge(0x004AE2, 10);
+    return -1;
+}
+
+/* $822E, $5335A, $533A8: the eight sprites of a special round's enemy, or none. */
+static void special_sprites(uint16_t special)
+{
+    charge(0x05335A, 28);
+    for (uint32_t i = 0; i < 8; i++) {
+        uint32_t s = ENEMY_SPRITES + 16 * i;
+        if (i)
+            charge(0x05338E, 2 + 26);
+        charge(0x053368, 108);
+        wr16(s + Y, 0xE0);
+        wr16(s + FLAGS, 5);
+        wr16(s + TILE, 0x344);
+        wr16(s + X, rd16(0x053398 + 2 * i));
+    }
+    charge(0x053396, 16);
+    charge(0x004E00, 30);
+    if (special != 0x11)
+        return;
+    charge(0x004E0A, -2 + 18);
+    charge(0x00822E, 64);
+    for (uint32_t i = 0; i < 32; i++) {
+        if (i % 4 == 0)
+            charge(0x008242, 90);
+        wr16(ENEMY_SPRITES + 16 * (i / 4) + FLAGS + 2 * (i % 4), rd16(0x008262 + 2 * i));
+    }
+    charge(0x00825C, 4 + 52);
+}
+
+static void special_sprites_off(void)
+{
+    charge(0x0533A8, 16);
+    for (uint32_t i = 0; i < 8; i++) {
+        uint32_t s = ENEMY_SPRITES + 16 * i;
+        if (i)
+            charge(0x0533D2, 2 + 26);
+        charge(0x0533B0, 86);
+        wr16(s + Y, 0x180);
+        wr16(s + FLAGS, 5);
+        wr16(s + TILE, 0);
+        wr16(s + X, 0x180);
+    }
+    charge(0x0533DA, 16);
+}
+
+/* $47E0: into a special round, if one is due: what the screen shows is kept, and flashes
+   white ten times, then the special round's map and its colours fade in. */
+static uint32_t special_start(void)
+{
+    static const uint32_t MapAt[4] = {MAP1, MAP1_RIGHT, MAP2, MAP3};
+    bool one = rd16(EPISODE) == 1;
+    int due = special_due(one);
+    uint16_t special = 0x14, music = 0x18, limit = 0xFFFF;
+    uint32_t map = 0x01DAE6;
+    if (due >= 0) {
+        charge(one ? 0x00494A : 0x004ABA, one ? 10 : 18);
+        wr16(SPECIALS_DONE, rd16(SPECIALS_DONE) | (uint16_t)(2 << due));
+        special = (uint16_t)(one ? due + 1 : due + 0x10);
+        music = one ? 0x10 : 0x13;
+        map = Special[!one][due].map;
+        limit = Special[!one][due].time;
+    } else {
+        charge(0x004AC0, 30);
+        if (rd16(ROUND) != 34) {
+            charge(0x004AE2, 10);
+            return ROUND_START;
+        }
+        charge(0x004ACA, -2 + 58);
+    }
+    wr16(SPECIAL_TIME, limit);
+
+    wait_off(0x004AE6, FADE_ON);
+    charge(0x004AFA, -2 + 412);
+    wr16(SOUND_REQUEST, 0xFF);
+    for (int i = 0; i < 4; i++)
+        wr32(MapAt[i] + (i < 2 ? 8 : 4), rd32(MapAt[i])); /* the copies are right after */
+    for (uint32_t i = 0; i < 6; i++) /* longs, a word apart: the last runs into ROUND_MUSIC */
+        wr32(SCROLLS_WERE + 2 * i, rd32(SCROLLS + 4 * i));
+    save_colours(0x004B76, PALETTE_WAS, 0x400);
+    charge(0x004B7C, 4 + 20);
+    warps_init();
+    charge(0x004B82, 18);
+    round_sprites_clear();
+    charge(0x004B86, 20);
+    objects_init();
+    charge(0x004B8C, 20);
+    charge(0x018118, 56);
+    wr16(0x0F528E, 0); /* what two of the special rounds count by */
+    wr16(0x0F53CE, 0);
+    charge(0x004B92, 40);
+    wr16(FADE_PASSES, 0xF);
+    wr16(FADE_OUT, 1);
+    wait_off(0x004BA2, FADE_OUT);
+
+    charge(0x004BB6, -2 + 88);
+    save_map8(rd32(MAP1), MAPS_WERE);
+    charge(0x004BCE, 104);
+    save_map8(rd32(MAP1_RIGHT), MAPS_WERE + 0x100);
+    charge(0x004BEC, 288);
+    wr32(MAP1, SCROLL1_RAM);
+    wr32(MAP2, SCROLL2_RAM);
+    wr32(MAP3, SCROLL3_RAM);
+    for (uint32_t i = 0; i < 6; i++)
+        wr32(SCROLLS + 4 * i, 0);
+    clear_scroll2();
+    charge(0x004C52, 8);
+    for (int i = 0; i < 10; i++) {
+        charge(0x004C56, 20);
+        wr16(BLINK_ON, 1);
+        wait_off(0x004C5E, BLINK_ON);
+        charge(0x004C72, -2 + 10);
+    }
+
+    charge(0x004C76, 4 + 238);
+    wr16(LADDERS_STATE, 0);
+    wr16(ROUND_WAS, rd16(ROUND));
+    wr16(SPECIAL_ROUND, special);
+    wr16(ROUND, (uint16_t)-special);
+    for (uint32_t a = SPECIAL_OVER; a < 0x0F3062; a += 2)
+        wr16(a, 0);
+    if (special == 0x14) {
+        charge(0x004CBC, -2 + 54);
+        charge(0x004CD8, 30);
+    } else {
+        charge(0x004CE2, 54);
+        charge(0x004CFE, 30);
+        if (!one)
+            charge(0x004D08, -2 + 54);
+        charge(0x004D24, 20);
+    }
+    queue_palette(3, special == 0x14 ? 0x01E0E6 : one ? 0x0489BA : 0x048DBA);
+    charge(0x004D2C, 30);
+    bool ones = one && special != 0x14; /* episode 1's own */
+    if (special != 0x14)
+        charge(0x004D36, -2 + 30);
+    charge(ones ? 0x004D40 : 0x004D48, ones ? -2 + 30 : 20);
+    charge(0x004D4E, 60);
+    draw_map16(map, rd32(MAP1), ones ? 0xC00 : 0x800);
+    charge(0x004D5C, 70);
+    if (special != 0x10) {
+        charge(0x004D70, -2 + 20);
+        push_return(music); /* the movem.l D6/A4 before the jsr: only the depth counts */
+        push_return(map);
+        push_return(0x004D76);
+        objects_step();
+        pop_return();
+        pop_return();
+        pop_return();
+    }
+    charge(0x004D76, 58);
+    if (special != 0x14)
+        charge(0x004D84, -2 + 30);
+    charge(ones ? 0x004D8E : 0x004DB4, ones ? -2 + 106 : 96);
+    wr16(FADE_PASSES, 0xF);
+    wr32(FADE_TO, ones ? 0x01DEE6 : 0x01E4E6);
+    wr32(FADE_TO + 4, 0x01DCE6);
+    wr16(FADE_ON, 1);
+    charge(0x004DD8, 16);
+    wait_off(0x004DDC, FADE_ON);
+    charge(0x004DF0, -2 + 56);
+    wr16(SOUND_REQUEST, music);
+    special_sprites(special);
+    uint16_t on = rd16(PLAYERS_ON);
+    charge(0x004E0E, 36);
+    if (on & 1) {
+        charge(0x004E1A, -2 + 20);
+        player1_init();
+    }
+    charge(0x004E20, 20);
+    if (on & 2) {
+        charge(0x004E26, -2 + 20);
+        player2_init();
+    }
+    return SPECIAL_LOOP;
+}
+
+/* $512A: the texts for a boss beaten in time, or for the story it ends. Returns the
+   bonus. */
+static uint32_t special_bonus(void)
+{
+    static const uint16_t Story[3] = {7, 0x13, 0x14};
+    static const uint32_t Test[3] = {0x00512A, 0x005138, 0x005142}, Again[2] = {0x00519C, 0x0051A6};
+    uint16_t special = rd16(SPECIAL_ROUND);
+    int story = 0; /* 3: none of them, so a boss */
+    for (; story < 3; story++) {
+        charge(Test[story], story ? -2 + 30 : 62);
+        if (special == Story[story])
+            break;
+    }
+    if (story == 3) {
+        charge(0x00514C, -2 + 26);
+        if (!rd16(SPECIAL_TIME)) {
+            charge(0x0051C8, 4);
+            charge(0x0051CA, 52);
+            return 0;
+        }
+    }
+    charge(0x005156, (story == 3 ? 2 : 0) + 112);
+    uint32_t next = draw_text_at(rd32(0x0051FA + 4u * special));
+    charge(0x005174, 60);
+    draw_text_at(next);
+    charge(0x005182, 70);
+    wr16(0x098624, 0x1E0);
+    wr16(0x098664, 0x1E1);
+    for (int i = 0; i < 2 && i < story; i++)
+        charge(Again[i], -2 + 30);
+    charge(story == 3 ? 0x0051B0 : story == 2 ? 0x0051B8 : 0x0051C0, (story == 3 ? -2 : 0) + 22);
+    charge(0x0051CA, 52);
+    return story == 3 ? 0x10000 : 0x100000;
+}
+
+/* What still moves once a special round is over. below: what the original has on the
+   stack there, in longs. */
+static void special_actors(uint32_t blk, unsigned below)
+{
+    for (unsigned i = 0; i < below; i++)
+        push_return(0);
+    charge(blk, 20);
+    push_return(blk + 6);
+    players_step();
+    pop_return();
+    charge(blk + 6, 20);
+    push_return(blk + 12);
+    objects_step();
+    pop_return();
+    for (unsigned i = 0; i < below; i++)
+        pop_return();
+}
+
+/* $4E88: a special round's end: its bonus, and back to where it came from. */
+static uint32_t special_over(void)
+{
+    charge(0x004E88, 20);
+    special_sprites_off();
+    charge(0x004E8E, 18);
+    round_sprites_clear();
+    charge(0x004E92, 18);
+    uint32_t points = special_bonus();
+    charge(0x004E96, 80);
+    wr16(SOUND_REQUEST, 0xFF);
+    wr16(FADE_PASSES, 0xF);
+    wr16(FADE_OUT, 1);
+    for (int i = 0; i < 61; i++) {
+        charge(0x004EB4, 32);
+        wait_vblank();
+        charge(0x004EBC, 20);
+        sound_update();
+        special_actors(0x004EC2, 2);
+        charge(0x004ECE, 22);
+    }
+    charge(0x004ED4, 4 + 42);
+    for (uint32_t p = 0; p < 2; p++) {
+        uint32_t blk = 0x004EE0 + 0x78 * p;
+        if (rd16(PLAYERS_ON) >> p & 1) {
+            charge(blk, -2 + 58);
+            if (rd16(GAME_ACTIVE)) {
+                charge(blk + 0x0E, 2 + 68);
+                score_add(blk + 0x0E, P1_SCORE + 4 * p, points);
+            }
+            charge(blk + 0x6A, 36);
+        }
+        if (!p)
+            charge(0x004F4E, 30);
+    }
+    charge(0x004FC6, 8);
+    for (int i = 0; i < 61; i++) {
+        charge(0x004FCA, 12);
+        do {
+            next_frame(0x004FCC);
+            special_actors(0x004FD8, 1);
+            charge(0x004FE4, 26);
+        } while (rd16(FADE_OUT));
+        charge(0x004FEC, -2 + 22);
+    }
+
+    charge(0x004FF2, 4 + 58);
+    wr16(PLAYERS_DONE, 0);
+    wr16(SPECIAL_ROUND, 0);
+    charge(0x0051D0, 108);
+    uint32_t next = draw_text_at(0x005350);
+    charge(0x0051E6, 60);
+    draw_text_at(next);
+    charge(0x0051F4, 60);
+    charge(0x005002, 176);
+    fade_back(0xF, PALETTE_WAS);
+    queue_palette(3, PALETTE_WAS + 0x600);
+    clear_sprites();
+    charge(0x005044, 488);
+    wr16(ROUND, rd16(ROUND_WAS));
+    wr16(SPECIAL_ROUND, 0);
+    wr32(SPECIAL_OVER, 0);
+    wr32(MAP1, rd32(MAP1 + 8));
+    wr32(MAP1_RIGHT, rd32(MAP1_RIGHT + 8));
+    wr32(MAP2, rd32(MAP2 + 4));
+    wr32(MAP3, rd32(MAP3 + 4));
+    for (uint32_t i = 0; i < 6; i++)
+        wr16(SCROLLS + 4 * i, rd16(SCROLLS_WERE + 2 * i));
+    draw_map8(MAPS_WERE, rd32(MAP1), 0);
+    charge(0x0050DC, 104);
+    draw_map8(MAPS_WERE + 0x100, rd32(MAP1_RIGHT), 0);
+    charge(0x0050FA, 46);
+    if ((int16_t)rd16(ROUND) >= 31) {
+        charge(0x00510A, -2 + 76);
+        add16(ROUND, 1);
+        uint16_t bcd = rd16(ROUND_BCD);
+        wr16(ROUND_BCD, (uint16_t)((bcd & 0xFF00) | abcd(1, bcd)));
+        return STORY_SCENES;
+    }
+    charge(0x005126, 10);
     return ROUND_START;
+}
+
+/* $4E2C: a tick of a special round. */
+static uint32_t special_loop(void)
+{
+    next_frame(SPECIAL_LOOP);
+    charge(0x004E38, 18);
+    draw_high_score();
+    charge(0x004E3C, 18);
+    draw_scene();
+    special_actors(0x004E40, 0);
+    charge(0x004E4C, 18);
+    ladders_step();
+    charge(0x004E50, 20);
+    push_return(0x004E56);
+    collisions_step();
+    pop_return();
+    charge(0x004E56, 26);
+    if ((int16_t)rd16(SPECIAL_TIME) > 0) {
+        charge(0x004E5E, -2 + 20);
+        add16(SPECIAL_TIME, 0xFFFF);
+    }
+    charge(0x004E64, 26);
+    if (rd16(SPECIAL_OVER))
+        return special_over();
+    charge(0x004E6C, -2 + 34);
+    if (lives(0))
+        return SPECIAL_LOOP;
+    charge(0x004E78, -2 + 34);
+    if (lives(1))
+        return SPECIAL_LOOP;
+    charge(0x004E84, -2 + 10);
+    return ALL_OUT;
 }
 
 static void music_back(uint32_t was)
 {
     wr16(SOUND_MUSIC, rd16(was));
     wr16(SOUND_REQUEST, rd16(SOUND_MUSIC));
-}
-
-static void save_colours(uint32_t blk, uint32_t dst, uint32_t n)
-{
-    for (uint32_t i = 0; i < 2 * n; i += 2) {
-        charge(blk, 22);
-        wr16(dst + i, rd16(PALETTE_RAM + i));
-    }
-}
-
-/* Fades the first two banks back up to what save_colours kept at src. */
-static void fade_back(uint16_t passes, uint32_t src)
-{
-    wr16(FADE_PASSES, passes);
-    wr32(FADE_TO, src);
-    wr32(FADE_TO + 4, src + 0x200);
-    wr16(FADE_ON, 1);
 }
 
 /* $5398: the last flower picked. The screen fades out for a moment, and the enemies
@@ -658,10 +1074,7 @@ static uint32_t flowers_start(void)
     charge(0x0053DE, 40);
     wr16(FADE_PASSES, 4);
     wr16(FADE_OUT, 1);
-    do {
-        next_frame(0x0053EE);
-        charge(0x0053FA, 26);
-    } while (rd16(FADE_OUT));
+    wait_off(0x0053EE, FADE_OUT);
     charge(0x005402, -2 + 80);
     draw_map32(0x04ABBA, SCROLL3_RAM, 0x400);
     charge(0x00541A, 24);
@@ -979,8 +1392,8 @@ static uint32_t all_out(void)
 }
 
 /* $3D06: the game, from its scene at at. Returns 0 at its end, or where the original
-   goes on: the story between the rounds, the special rounds and the EXTRA bonuses are
-   still there. The hybrid is called again where they lead back. */
+   goes on: the endings and the EXTRA bonuses are still there. The hybrid is called again
+   where they lead back. */
 uint32_t game_session(uint32_t at)
 {
     for (;;) {
@@ -996,6 +1409,15 @@ uint32_t game_session(uint32_t at)
             break;
         case ROUND_OVER:
             at = round_over();
+            break;
+        case STORY_SCENES:
+            at = story_scenes();
+            break;
+        case SPECIAL_START:
+            at = special_start();
+            break;
+        case SPECIAL_LOOP:
+            at = special_loop();
             break;
         case FLOWERS_START:
             at = flowers_start();

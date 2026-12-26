@@ -36,8 +36,10 @@ extern uint8_t mem[MEM_SIZE];
 #define CREDITS 0x0F0D62u
 #define SOUND_REQUEST 0x0F0D64u
 #define COIN_A_COINS 0x0F0D72u
-#define MAP1 0x0F2FEEu /* the map in layer 1's tile RAM */
-#define MAP2 0x0F2FFEu /* and in layer 2's */
+#define MAP1 0x0F2FEEu       /* the map in layer 1's tile RAM */
+#define MAP1_RIGHT 0x0F2FF2u /* the right half of MAP1 */
+#define MAP2 0x0F2FFEu       /* and in layer 2's */
+#define MAP3 0x0F3006u
 #define GAME_ACTIVE 0x0F300Eu
 #define DIFFICULTY 0x0F3010u
 #define INPUT_CODE_STEP 0x0F3018u
@@ -92,8 +94,11 @@ extern uint8_t mem[MEM_SIZE];
 #define FADE_TO 0x0F4986u     /* the target's two halves, 4 bytes apart */
 #define FADE_PASSES 0x0F4990u /* left, for a fade out too */
 #define FADE_BLOCK 0x0F4992u
-#define FADE_FROM 0x0F4994u     /* the block each pass starts at */
-#define FADE_OUT 0x0F498Eu      /* 1: all colours to black */
+#define FADE_FROM 0x0F4994u /* the block each pass starts at */
+#define FADE_OUT 0x0F498Eu  /* 1: all colours to black */
+#define BLINK_ON 0x0F4996u  /* 1 for a flash of white */
+#define BLINK_WAIT 0x0F4998u
+#define BLINK_BLOCK 0x0F519Au   /* 1 and 2 going white, -1 and -2 coming back */
 #define PALETTE_CYCLE 0x0F519Cu /* 1 to start the title's */
 
 /* In ROM: what each sprite table entry starts as, off screen at $180, $180. */

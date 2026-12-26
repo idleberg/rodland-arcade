@@ -179,7 +179,7 @@ So in a slow frame, a reference dump differs from the previous frame in these, a
 
 - **Pressed edges are lost.** `P*_PRESSED` is recomputed every vblank. A press whose edge falls in a frame the logic skips is gone before the logic reads it.
 - **IRQ 2 lands mid-tick.** When a tick overruns, IRQ 2 lands in the middle of it and copies half-written scroll shadows to the display.
-- **`palette_blink_step` clobbers A2.** `$172B6` saves only D0/A0–A1 but loads A2 (`movea.l ($4,A0), A2` at `$172F8`). While a blink job is active, an IRQ 2 that lands mid-tick overwrites the interrupted logic's A2. That's a bug in the original, and it can only show in slow frames.
+- **`palette_blink_step` clobbers A2.** `$172B6` saves only D0/A0–A1 but loads A2 (`movea.l ($4,A0), A2` at `$172F8`). While a blink job is active, an IRQ 2 that lands mid-tick overwrites the interrupted logic's A2. That's a bug in the original. In a round it can only show in slow frames, but it also outlasts the blinks that start a special round: there `strike_enemies` reads an enemy's place through A2 without setting it (`$4F2AA`), and gets the words at `$F51A4` and `$F51A6`. The ball and the ricochet don't use what it stores there, but the dart (`$4C184`) and the star (`$4C4AC`) would.
 - **The sprite list is buffered two frames.** MAME's `screen_vblank` copies OBJ RAM and the work-RAM sprite table at `$F8000` at the start of vblank, and shows them two frames later ("Sprite are TWO frames ahead"). A slow tick still writing `$F8000` at scanline 240 gets a half-built sprite list buffered.
 
 ## 4. Talking to the sound CPU

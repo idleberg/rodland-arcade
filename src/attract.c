@@ -76,8 +76,9 @@ void player1_clear(void) { player_clear(0x00E49E, 0x0F8440, 0x0F4124, 0xFFFE); }
 void player2_clear(void) { player_clear(0x00E5AA, 0x0F8450, 0x0F41A4, 0xFFFD); }
 
 /* The text scenes, through the table at $217F2: pages of text, typed a character at
-   a time over a picture. Scene 0 is attract's story, and 1 and 6 start a game, in
-   episode 1 and 2. The others are on the original. */
+   a time over a picture. Scene 0 is attract's story, 1 and 6 start a game, in episode
+   1 and 2, and those after them come between its rounds. The endings, 5 and 12 on, are
+   on the original. */
 #define STORY_SCENE 0x0F6382u /* the scene's offset in the tables */
 #define STORY_PAGES 0x0F6384u
 #define STORY_TICKS 0x0F6386u /* on this page */
@@ -93,6 +94,16 @@ void player2_clear(void) { player_clear(0x00E5AA, 0x0F8450, 0x0F41A4, 0xFFFD); }
 #define STORY_ANIM_MASK 0x0F639Au
 #define STORY_ANIM_SHIFT 0x0F639Cu
 
+static const struct {
+    uint32_t entry, colours;
+    uint8_t pages;
+} Story[12] = {
+    {0x021832, 0x023AD2, 4}, {0x02185C, 0x023AD2, 3}, {0x021886, 0x023AD2, 1},
+    {0x0218B0, 0x023CD2, 3}, {0x0218EC, 0x023CD2, 2}, {0, 0, 0},
+    {0x02196E, 0x023ED2, 4}, {0x021998, 0x023ED2, 1}, {0x0219C2, 0x023ED2, 2},
+    {0x0219EC, 0x023ED2, 6}, {0x021A16, 0x023ED2, 2}, {0x021A40, 0x0240D2, 4},
+};
+
 /* The scene's and page's entry in the table of tables at table. */
 static uint32_t story_entry(uint32_t table)
 {
@@ -100,17 +111,21 @@ static uint32_t story_entry(uint32_t table)
 }
 
 /* $2204A, the end of $2201C: queues the page's palette and draws its picture on
-   layer 2. The original also allows for no picture and for one ending at $25B56,
-   which no page of these scenes has.
+   layer 2, if it has one. The original also allows for one ending at $25B56, which
+   no page has.
    extra: falling through to its first block. */
-static void story_picture(unsigned extra)
+static void story_picture(unsigned extra, uint32_t colours)
 {
     charge(0x02204A, extra + 118);
-    queue_palette(1, rd16(STORY_SCENE) == 4 * 6 ? 0x023ED2 : 0x023AD2);
+    queue_palette(1, colours);
     wr16(STORY_DRAWN, 1);
     charge(0x022076, -2 + 12);
     charge(0x02207C, 76);
     uint32_t src = story_entry(0x022432);
+    if (!src) {
+        charge(0x022102, 16);
+        return;
+    }
     charge(0x022092, 2 + 32);
     columns(0x0220A2, 30, 0x0220AC, 26, 0x094046, 6, 12, 0x20, src);
     charge(0x0220B8, 4 + 24);
@@ -119,7 +134,7 @@ static void story_picture(unsigned extra)
 
 /* The animated picture's step through the table at $21E42: one frame of it,
    the page's own picture, or neither. */
-static void story_animate(uint32_t blk, unsigned blk_c)
+static void story_animate(uint32_t blk, unsigned blk_c, uint32_t colours)
 {
     unsigned shift = rd16(STORY_ANIM_SHIFT) & 63;
     charge(blk, blk_c + 2 * shift);
@@ -131,7 +146,7 @@ static void story_animate(uint32_t blk, unsigned blk_c)
         wr16(STORY_MOUTH, 0);
         break;
     case 8:
-        story_picture(0);
+        story_picture(0, colours);
         break;
     default:
         charge(0x021E40, 16);
@@ -169,17 +184,31 @@ static bool story_next_page(void)
     return done;
 }
 
-/* $217DC for scene 0, and $2185C or $2196E: starts scene n, or runs one tick of it.
-   True once it's over. The original takes start and returns the end in D7. */
+/* $217DC for scene 0, and each of the others where the original has it: starts scene
+   n, or runs one tick of it. True once it's over. The original takes start and returns
+   the end in D7. */
 bool story_step(unsigned n, bool start)
 {
     if (!n)
         charge(0x0217DC, 64);
-    charge(n == 0 ? 0x021832 : n == 1 ? 0x02185C : 0x02196E, 102);
+    charge(Story[n].entry, n == 3 || n == 11 ? 122 : 102);
     wr16(STORY_SCENE, (uint16_t)(4 * n));
-    wr16(STORY_PAGES, n == 1 ? 3 : 4);
+    wr16(STORY_PAGES, Story[n].pages);
     wr16(STORY_TYPE_MASK, 7);
     wr16(STORY_TYPE_SHIFT, 2);
+    uint32_t colours = Story[n].colours;
+    if (rd16(STORY_PAGE) == 1) { /* the second page of these two is different */
+        if (n == 3) {
+            charge(0x0218E2, 2 + 22);
+            colours = 0x023AD2;
+        } else if (n == 11) {
+            charge(0x021A72, 2 + 90);
+            wr16(STORY_DRAWN, 0);
+            wr16(STORY_MOUTH, 1);
+            wr16(STORY_ANIM_MASK, 6);
+            wr16(STORY_ANIM_SHIFT, 1);
+        }
+    }
     charge(0x021BAC, 26);
     charge(0x021BB6, 2 + 30);
     charge(0x021BC0, -2 + 26);
@@ -237,7 +266,7 @@ bool story_step(unsigned n, bool start)
         charge(0x021EB8, 2 + 26);
         if (rd16(STORY_MOUTH)) {
             wr16(STORY_TICKS, (uint16_t)(rd16(STORY_TICKS) + 1));
-            story_animate(0x021EC2, 2 + 120);
+            story_animate(0x021EC2, 2 + 120, colours);
             charge(0x021EE8, 16);
         } else
             charge(0x02201A, 16);
@@ -252,10 +281,10 @@ bool story_step(unsigned n, bool start)
         if (!rd16(STORY_MOUTH)) {
             charge(0x02201C, 28);
             blank_text(0x02202A, 0x02203C, 0x098014, 18);
-            story_picture(4);
+            story_picture(4, colours);
             return false;
         }
-        story_animate(0x021F02, 2 + 100);
+        story_animate(0x021F02, 2 + 100, colours);
     }
     charge(0x021F22, 46);
     if (ticks & rd16(STORY_TYPE_MASK)) {
@@ -846,7 +875,7 @@ static void attract_start(unsigned extra)
     scroll_home(3);
     wr32(0x0F2FEE, 0);
     wr32(0x0F2FFE, 0);
-    wr32(0x0F3006, 0);
+    wr32(MAP3, 0);
     wr16(ATTRACT_STATE, 0);
     wr16(ATTRACT_TICKS, 0);
     call_original(0x003D06, 0x0024B6);

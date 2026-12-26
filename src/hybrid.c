@@ -5,6 +5,7 @@
 #include <setjmp.h>
 #include <string.h>
 
+#include "actors.h"
 #include "game.h"
 #include "m68k.h"
 #include "mem.h"
@@ -104,6 +105,8 @@ static void game_session_regs(void)
 static uint32_t arg(unsigned n) { return rd32(reg(M68K_REG_A7) + 4 + 4 * n); }
 static void draw_map16_args(void) { draw_map16(arg(0), arg(1), (uint16_t)arg(2)); }
 static void draw_map32_args(void) { draw_map32(arg(0), arg(1), (uint16_t)arg(2)); }
+static void draw_map8_args(void) { draw_map8(arg(0), arg(1), (uint16_t)arg(2)); }
+static void save_map8_args(void) { save_map8(arg(0), arg(1)); }
 static void sprites_collide_args(void) { sprites_collide(arg(1), arg(0)); }
 
 /* Whole translations, which Musashi's calls and interrupts are trapped to.
@@ -132,6 +135,8 @@ static const struct {
     {0x003D06, game_session_regs, false},
     {0x004166, game_session_regs, false},
     {0x0044D2, game_session_regs, false},
+    {0x004506, game_session_regs, false},
+    {0x0047E0, game_session_regs, false},
     {0x007514, game_session_regs, false},
     {0x0078F2, draw_credits_regs, false},
     {0x0079E4, draw_high_score, false},
@@ -156,6 +161,8 @@ static const struct {
     {0x016B60, clear_scroll3, false},
     {0x016B80, draw_map16_args, false},
     {0x016C98, draw_map32_args, false},
+    {0x016CFC, draw_map8_args, false},
+    {0x016D5C, save_map8_args, false},
     {0x016E74, sprites_init, false},
     {0x016ED2, clear_sprites, false},
     {0x016F0A, palette_load_banks, false},
@@ -577,7 +584,9 @@ void call_original_saved(uint32_t addr, uint32_t ret)
 }
 
 /* The data registers are 0, as the original's step clears them, but for those it
-   counts the objects in. */
+   counts the objects in. In a special round A2 is where the blinks at its start left it,
+   at the end of the colours' second copy: strike_enemies takes the enemy's place from
+   there ($4F2AA). */
 uint32_t call_original_object(uint32_t addr, uint32_t ret, uint16_t i, uint32_t a, uint32_t s)
 {
     unsigned sp = reg(M68K_REG_A7);
@@ -586,6 +595,8 @@ uint32_t call_original_object(uint32_t addr, uint32_t ret, uint16_t i, uint32_t 
     set_reg(M68K_REG_D5, (uint16_t)(i << 5));
     set_reg(M68K_REG_A0, a);
     set_reg(M68K_REG_A1, addr);
+    if (rd16(SPECIAL_ROUND))
+        set_reg(M68K_REG_A2, 0x0F4D9A + 0x400);
     set_reg(M68K_REG_A4, s);
     for (int r = 6; r--;)
         push(reg(M68K_REG_D0 + r), 4);
