@@ -100,15 +100,63 @@
 #define E_SHOT 0x96   /* the one it has out, or its other parts' first sprite */
 #define E_WARPED 0x9C /* 1: up has to be let go before the next door */
 
+/* The round's objects', 20 of $20 bytes. +0 is 0 with none there, -1 with one that hasn't
+   been drawn yet, and else which of the tick's sprites it was, from 1. */
+#define OBJECTS 0x0F5652u
+#define OBJECT_COUNT 20u
+#define O_STEP 0x2 /* the original's routine for what it's doing */
+#define O_X 0x6    /* these four are 16.16 */
+#define O_Y 0xA
+#define O_DX 0xE
+#define O_DY 0x12
+#define O_N 0x16 /* which of its lot it is, or an angle, or its bounces */
+#define O_CLOCK 0x18
+#define O_FRAME 0x1A
+#define O_TICKS 0x1C
+/* 0-2 while it settles. Then $10 or $20 for whose it is, + 3 to go left, 4 to go right,
+   or 5 once it's struck an enemy. */
+#define O_WHO 0x1E
+
 #define SPECIAL_ROUND 0x0F3050u
+#define SPECIAL_OVER 0x0F3052u
+/* What the next blow takes off a special round's enemy, with $100 or $200 for whose it is.
+   Six words, one each for a boss's parts. */
+#define SPECIAL_HIT 0x0F3056u
+#define SPECIAL_TIME 0x0F3068u  /* ticks left for its bonus, or -1 for no limit */
+#define OBJECTS_DRAWN 0x0F590Cu /* sprites so far this tick */
+#define SPECIAL_DRAWN 0x0F590Eu /* the same for a special round's own */
+#define OBJECTS_GONE 0x0F5912u  /* sprites to hide after the last one */
+#define SPECIAL_GONE 0x0F5C94u  /* the same for a special round's own */
+#define SPECIAL_NEXT 0x0F5CB8u  /* where the next of those goes */
 #define PLAYER_SPRITES 0x0F8440u
 #define ROD_SPRITES 0x0F8010u    /* 4 a player */
 #define SHOT_SPRITES 0x0F8210u   /* the enemies' shots', 5 */
 #define OBJECT_SPRITES 0x0F8090u /* the round's objects', 20 */
 #define MOVER_SPRITES 0x0F81D0u  /* the risers', the drifters' or the bobbers': 2, and 2 below */
-#define PART_SPRITES 0x0F8260u   /* the enemies' own other parts', 20 */
+/* The enemies' own other parts', 20, or a special round's own objects'. */
+#define PART_SPRITES 0x0F8260u
+#define PART_SPRITES_WERE 0x0F5AAEu /* as of the last tick */
 
 static inline uint32_t player(uint32_t p) { return P1_STATE + 0x80 * p; }
 static inline uint32_t enemy(uint32_t e) { return ENEMIES + 0xA0 * e; }
+static inline uint32_t object(uint32_t i) { return OBJECTS + 0x20 * i; }
+
+/* An object's sprite goes where it is. */
+static inline void place(uint32_t a, uint32_t s)
+{
+    wr16(s + X, rd16(a + O_X));
+    wr16(s + Y, rd16(a + O_Y));
+}
+
+static inline uint16_t frame_tile(uint32_t tiles, uint32_t a)
+{
+    return rd16(tiles + 2u * rd16(a + O_FRAME));
+}
+
+static inline void start_over(uint32_t a)
+{
+    for (uint32_t w = O_N; w < O_WHO; w += 2)
+        wr16(a + w, 0);
+}
 
 #endif

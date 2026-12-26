@@ -936,7 +936,7 @@ static bool round_cleared(uint32_t a, uint32_t s)
         charge(0x00F72E, 26);
         if (rd16(SPECIAL_ROUND)) { /* it's over when its own clock says so */
             charge(0x00F736, -2 + 26);
-            over = rd16(0x0F3052);
+            over = rd16(SPECIAL_OVER);
             if (!over) {
                 charge(0x00F73E, -2 + 26);
                 if (!(left & 0x8000)) {

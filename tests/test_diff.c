@@ -418,6 +418,7 @@ static bool test_waits(void)
 }
 
 static void port_draw_map16(void) { draw_map16(0x04A9BA, In[1], (uint16_t)In[2]); }
+static void port_draw_map16_2(void) { draw_map16_2(0x01AEE6, In[1], (uint16_t)In[2]); }
 static void port_draw_map8(void) { draw_map8(WORK_RAM + 0x307E, In[1], (uint16_t)In[2]); }
 static void port_save_map8(void) { save_map8(In[1], WORK_RAM + 0x307E); }
 static void port_draw_map32(void) { draw_map32(0x0491BA, SCROLL3_RAM, (uint16_t)In[2]); }
@@ -457,6 +458,13 @@ static bool test_attract_leaves(void)
             args(0x0491BA, SCROLL3_RAM, In[2]);
             ok &= run("draw_map32", 0x016C98, port_draw_map32, 0, false);
         }
+    static const uint32_t Dst2[] = {SCROLL2_RAM, SCROLL1_RAM + 0x7FF0}; /* and at 32 KB */
+    for (int d = 0; d < 2; d++) {
+        setup();
+        In[1] = Dst2[d], In[2] = 0xC00;
+        args(0x01AEE6, In[1], In[2]);
+        ok &= run("draw_map16_2", 0x016BE0, port_draw_map16_2, 0, false);
+    }
     static const uint32_t Src[] = {SCROLL1_RAM, SCROLL1_RAM + 0x3C10, SCROLL1_RAM + 0x3C18};
     for (int i = 0; i < 3; i++) {
         setup();
@@ -1165,15 +1173,15 @@ static void setup_touching(uint32_t seed)
     wr16(0x0F3050, 0);
 }
 
-/* What only special rounds have, but their scenes, is still on the original: bare rts's
-   here. */
+/* What only special rounds have, but their scenes and the first one's boss, is still on
+   the original: bare rts's here. */
 static void stub_special(void)
 {
     static const uint32_t Stub[] = {0x0120CA, 0x012326, 0x012670, 0x011634, 0x01200A, 0x012ADA,
                                     0x012B58, 0x012BE6, 0x012CA0, 0x012D22, 0x058D8C};
     for (int i = 0; i < 11; i++)
         wr16(Stub[i], 0x4E75);
-    for (uint32_t i = 0; i < 12; i++) /* the steps, 7 for episode 1 and 5 for 2 */
+    for (uint32_t i = 1; i < 12; i++) /* the steps, 7 for episode 1 and 5 for 2, but the first */
         wr16(rd32(0x04B9D2 + 4 * i), 0x4E75);
 }
 
@@ -1528,7 +1536,7 @@ static bool test_objects(void)
     }
     for (uint32_t special = 1; special <= 0x14 && ok; special++)
         for (uint32_t seed = 0; seed < 20 && ok; seed++) {
-            if (special > 7 && special < 0x10)
+            if (special == 1 || (special > 7 && special < 0x10)) /* the first is test_boss1's */
                 continue;
             setup_objects(seed);
             uint32_t step = special == 0x14 ? 0x058D8C
@@ -1547,6 +1555,107 @@ static bool test_objects(void)
                      (int)seed);
             ok &= run(name, 0x04B968, objects_step, OBJECTS_CLOBBER, false);
         }
+    return ok;
+}
+
+/* What the first boss's objects can be doing: falling, hopping, walking, going in a puff,
+   and the blasts at its end. */
+static const uint32_t Spawn[5] = {0x050FA6, 0x051260, 0x0515DA, 0x051964, 0x05218E};
+
+/* The first special round in any state, its boss up or beaten, with its objects doing
+   anything. The ball that one of them can turn into is a bare rts here. */
+static void setup_boss1(uint32_t seed)
+{
+    static const uint16_t Hit[] = {0, 0, 0, 0xFFFF, 0x0101, 0x0108, 0x0201, 0x0003, 0x0300};
+    static const uint16_t Way[] = {0, 0, 0, 0x10, 0x10, 0x01, 0x12, 0x11};
+    static const uint16_t ScrollY[] = {0, 0x30, 0x60, 0xFD0, 0xFA0, 0xF70, 0x31, 0xFFFF};
+    static const uint16_t Rest[] = {0, 0x80, 0x12B, 0x12C};
+    static const uint16_t Moved[] = {0, 0x10, 0x18, 0x30};
+    static const uint16_t Clock[] = {0, 0x30, 0x60, 0x90, 0xC0, 0xF0, 0x120, 0x150, 0x180, 0x31};
+    static const uint16_t Ticks[] = {0, 0x1ED3, 0x1ED4, 0x1FFF, 0x2000, 0x22FF, 0x2300, 0x2500};
+    static const uint32_t EndTicks[] = {0, 0x9F, 0xA0, 0xA1, 0xBE, 0xBF, 0xC0};
+    static const uint16_t Angle[] = {0, 0x3C, 0x40, 0x7B, 0x7C, 0x80, 0x81};
+    static const uint16_t By[] = {0, 0, 0x8021, 0x8041, 0x8061};
+    static const uint16_t AnyClock[] = {0, 1, 6, 7};
+    setup_objects(seed);
+    for (int r = 0; r < 8; r++) /* the scenes' high words are clear */
+        In[r] = 0;
+    wr16(0x04C5A4, 0x4E75);
+    wr16(EPISODE, 1);
+    wr16(SPECIAL_ROUND, 1);
+    wr16(DROP_BY, 0);
+    wr16(P1_STATE + 14, dice(3) ? 0x42 : 0);
+    wr16(P1_STATE + 0x80 + 14, dice(3) ? 0x42 : 0);
+    wr16(0x0F844C, dice(0x100)); /* the players' heights, and whether they're there */
+    wr16(0x0F845C, dice(0x100));
+    wr16(0x0F844E, dice(2));
+    wr16(0x0F845E, dice(2));
+    uint32_t beaten = !dice(4), dead = !dice(8);
+    wr16(0x0F6014, (uint16_t)beaten);
+    wr16(0x0F6012, beaten ? 1 + dice(5) : 0);
+    wr32(0x0F5926, EndTicks[dice(7)]);
+    wr16(0x0F3052, 0);
+    wr16(0x0F3068, dice(2) ? 0 : 0x100);
+    wr16(0x0F5CBC, dice(8) ? 1 : 0);
+    for (uint32_t i = 0; i < 6; i++) { /* the boss's parts, and the blows they've had */
+        wr16(0x0F5CD4 + 10 * i, dead || !dice(4) ? 0 : 0xFF);
+        wr16(0x0F5CD6 + 10 * i, dice(4));
+        wr16(0x0F5CD8 + 10 * i, dice(12));
+        wr16(0x0F5CBE + 2 * i, dice(9));
+        wr16(0x0F3056 + 2 * i, Hit[dice(9)]);
+    }
+    wr16(0x0F5CD0, (uint16_t)(dice(8) - 1));
+    wr16(0x0F5CD2, Way[dice(8)]);
+    wr16(0x0F0024, ScrollY[dice(8)]);
+    wr16(0x0F5C78, Rest[dice(4)]);
+    wr16(0x0F5C7A, Moved[dice(4)]);
+    wr16(0x0F5C84, dice(2));
+    wr16(0x0F5C86, dice(4));
+    wr16(0x0F5C8C, dice(9));
+    wr16(0x0F5C8E, Clock[dice(10)]);
+    wr16(0x0F5C90, dice(4));
+    wr16(0x0F5C92, dice(2));
+    wr16(0x0F5D10, dice(2));
+    wr16(0x0F5D14, dice(3));
+    wr16(0x0F5D16, Ticks[dice(8)]);
+    wr16(0x0F5D18, 1 + dice(6));
+    wr16(0x0F5D1A, dice(4) ? 0 : 1);
+    wr16(0x0F5D24, dice(2));
+    wr16(0x0F301C, dice(0x10000)); /* the random number */
+    scatter(0x0F5AAE, 0x10, 20);   /* its objects' sprites as of the last tick */
+    for (uint32_t i = 0; i < 20; i++)
+        wr16(0x0F5AB0 + 0x10 * i, By[dice(5)]);
+    bool full = !dice(4);
+    for (uint32_t i = 0; i < 20; i++) {
+        uint32_t a = 0x0F5652 + 0x20 * i, k = dice(5);
+        wr16(a, !full && dice(2) ? 0 : dice(8) ? (uint16_t)(1 + dice(20)) : 0xFFFF);
+        wr32(a + 2, Spawn[k]);
+        wr32(a + 6, some_place());
+        wr32(a + 10, some_place());
+        wr32(a + 14, 0xFFFF5000);
+        wr32(a + 18, 0x20000);
+        wr16(a + 22, k == 4 ? dice(5) : dice(2) ? Angle[dice(7)] : dice(0x82));
+        wr16(a + 24, AnyClock[dice(4)]);
+        wr16(a + 26, dice(4));
+        wr16(a + 28, dice(2));
+        wr16(a + 30, 3 + dice(2));
+    }
+}
+
+/* The first special round over a few ticks, in many layouts: its boss and what it
+   sends out. */
+static bool test_boss1(void)
+{
+    bool ok = true;
+    char name[64];
+    for (uint32_t seed = 0; seed < 4000 && ok; seed++) {
+        setup_boss1(seed);
+        for (int t = 0; t < 3 && ok; t++) {
+            snprintf(name, sizeof name, "objects_step, first boss, layout %d, tick %d", (int)seed,
+                     t);
+            ok &= run(name, 0x04B968, objects_step, OBJECTS_CLOBBER, false);
+        }
+    }
     return ok;
 }
 
@@ -2369,6 +2478,7 @@ static const struct {
     {"collisions", test_sprites_collide},
     {"collisions", test_collisions},
     {"objects", test_objects},
+    {"bosses", test_boss1},
     {"enemies", test_enemies},
     {"round", test_demo},
     {"session", test_hiscore_place},

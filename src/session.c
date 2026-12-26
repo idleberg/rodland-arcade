@@ -58,11 +58,9 @@ void episode_select(void)
 #define EXTRA_P1 0x005818u /* extra_bonus_p1 and p2, with all five letters */
 #define EXTRA_P2 0x006694u
 
-#define OTHER_EPISODE 0x0F3044u /* 1: not the default one, so it goes on to the other */
-#define SPECIALS_DONE 0x0F3066u /* a bit for each special round there has been */
-#define ROUND_WAS 0x0F304Cu     /* the round a special one came after */
-#define SPECIAL_OVER 0x0F3052u
-#define SPECIAL_TIME 0x0F3068u    /* ticks left for its bonus, or -1 for no limit */
+#define OTHER_EPISODE 0x0F3044u   /* 1: not the default one, so it goes on to the other */
+#define SPECIALS_DONE 0x0F3066u   /* a bit for each special round there has been */
+#define ROUND_WAS 0x0F304Cu       /* the round a special one came after */
 #define FLOWERS_TIMES 0x0F3074u   /* how often the last flower was picked... */
 #define FLOWERS_SECONDS 0x0F3076u /* ...and what's left of what that brings */
 #define FLOWERS_TICKS 0x0F3078u

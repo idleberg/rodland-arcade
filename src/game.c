@@ -407,10 +407,11 @@ void palette_cycle_step(void)
 }
 
 /* cols columns of 16 tiles, down each in turn, into the layer at dst, its rows $20
-   apart, in the code at entry. After each column dst wraps to the 16 KB from its high
-   word, so only layer 1 works. base is added to each tile's number but 0, and its
-   colour kept. */
-static void draw_columns(uint32_t entry, unsigned cols, uint32_t map, uint32_t dst, uint16_t base)
+   apart, in the code at entry. After each column dst wraps to what's in wrap from its high
+   word: 16 KB, so that only layer 1 works, or 32. base is added to each tile's number but
+   0, and its colour kept. */
+static void draw_columns(uint32_t entry, unsigned cols, uint32_t map, uint32_t dst, uint16_t base,
+                         uint16_t wrap)
 {
     charge(entry, 136);
     for (unsigned c = 0; c < cols; c++) {
@@ -426,21 +427,26 @@ static void draw_columns(uint32_t entry, unsigned cols, uint32_t map, uint32_t d
             wr16(dst + 0x20 * r, (w & 0xF000) | tile);
         }
         charge(entry + 0x42, 4 + 62);
-        dst = (dst & 0xFFFF0000) | ((dst + 2) & 0x3FFF);
+        dst = (dst & 0xFFFF0000) | ((dst + 2) & wrap);
     }
     charge(entry + 0x58, 4 + 96);
 }
 
-/* $16B80, $16CFC: a map of 16 by 16 tiles, and one of 8 by 16. The original takes the
-   three on the stack. */
+/* $16B80, $16BE0, $16CFC: a map of 16 by 16 tiles on layer 1, on layer 2, and one of 8
+   by 16 on layer 1. The original takes the three on the stack. */
 void draw_map16(uint32_t map, uint32_t dst, uint16_t base)
 {
-    draw_columns(0x016B80, 16, map, dst, base);
+    draw_columns(0x016B80, 16, map, dst, base, 0x3FFF);
+}
+
+void draw_map16_2(uint32_t map, uint32_t dst, uint16_t base)
+{
+    draw_columns(0x016BE0, 16, map, dst, base, 0x7FFF);
 }
 
 void draw_map8(uint32_t map, uint32_t dst, uint16_t base)
 {
-    draw_columns(0x016CFC, 8, map, dst, base);
+    draw_columns(0x016CFC, 8, map, dst, base, 0x3FFF);
 }
 
 /* $16D5C: the 8 by 16 tiles at src in layer 1, as draw_map8 takes them. The original

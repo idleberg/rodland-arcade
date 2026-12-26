@@ -4,32 +4,11 @@
 #include "actors.h"
 #include "game.h"
 
-/* 20 of $20 bytes. +0 is 0 with none there, -1 with one that hasn't been drawn
-   yet, and else which of the tick's sprites it was, from 1. */
-#define OBJECTS 0x0F5652u
-#define OBJECT_COUNT 20u
-#define O_STEP 0x2 /* the original's routine for what it's doing */
-#define O_X 0x6    /* these four are 16.16 */
-#define O_Y 0xA
-#define O_DX 0xE
-#define O_DY 0x12
-#define O_N 0x16 /* which of its lot it is, or an angle, or its bounces */
-#define O_CLOCK 0x18
-#define O_FRAME 0x1A
-#define O_TICKS 0x1C
-/* 0-2 while it settles. Then $10 or $20 for whose it is, + 3 to go left, 4 to go right,
-   or 5 once it's struck an enemy. */
-#define O_WHO 0x1E
-
 /* The words from here to OBJECTS_GONE are 0 at the start of a tick. The first are counts
    of each kind of object, which the original only keeps. */
 #define OBJECT_COUNTS 0x0F58D2u
 #define RUSHES_COUNT 0x0F58F4u
-#define SPECIAL_HIT 0x0F3056u   /* what the next blow takes off a special round's enemy */
-#define OBJECTS_DRAWN 0x0F590Cu /* sprites so far this tick */
-#define SPECIAL_DRAWN 0x0F590Eu /* the same for a special round's own */
-#define OBJECTS_GONE 0x0F5912u  /* sprites to hide after the last one */
-#define BLAST_SPOTS 0x0F5926u   /* x and y of the four far blasts */
+#define BLAST_SPOTS 0x0F5926u /* x and y of the four far blasts */
 #define SPLIT_WAY 0x0F5936u
 /* 1 by a player. Or 1 past a side of the screen, and 2 past the top or the bottom. */
 #define TOUCHED 0x0F593Au
@@ -50,8 +29,6 @@
 
 #define PLAYER_BOXES 0x020802u
 
-static uint32_t object(uint32_t i) { return OBJECTS + 0x20 * i; }
-
 /* Its sprite as it was drawn last. */
 static uint32_t sprite_was(uint32_t a)
 {
@@ -68,12 +45,6 @@ static void look(uint32_t s, uint32_t boxes, uint16_t flags)
     wr16(s + FLAGS, flags);
 }
 
-static void place(uint32_t a, uint32_t s)
-{
-    wr16(s + X, rd16(a + O_X));
-    wr16(s + Y, rd16(a + O_Y));
-}
-
 /* It's drawn at s: returns where the next one is. */
 static uint32_t drawn(uint32_t a, uint32_t s, uint32_t count)
 {
@@ -82,14 +53,8 @@ static uint32_t drawn(uint32_t a, uint32_t s, uint32_t count)
     return s + 16;
 }
 
-static void start_over(uint32_t a)
-{
-    for (uint32_t w = O_N; w < O_WHO; w += 2)
-        wr16(a + w, 0);
-}
-
 /* $4E208 */
-static void object_clear(uint32_t a)
+void object_clear(uint32_t a)
 {
     charge(0x04E208, 96);
     start_over(a);
@@ -97,7 +62,7 @@ static void object_clear(uint32_t a)
 }
 
 /* $4E27C: takes it out of the round. */
-static void object_leave(uint32_t a, uint32_t s)
+void object_leave(uint32_t a, uint32_t s)
 {
     charge(0x04E27C, 108);
     wr16(a + O_FRAME, 0);
@@ -368,7 +333,7 @@ static void touch_far(uint32_t a)
 
 /* A tick of the animation: the next frame, from blk, where the clock has a bit of
    mask. */
-static void animate(uint32_t blk, uint32_t a, uint16_t mask, uint16_t frames)
+void animate(uint32_t blk, uint32_t a, uint16_t mask, uint16_t frames)
 {
     add16(a + O_CLOCK, 1);
     if (!(rd16(a + O_CLOCK) & mask))
@@ -380,11 +345,6 @@ static void animate(uint32_t blk, uint32_t a, uint16_t mask, uint16_t frames)
         charge(blk + 0x14, 2 + 16);
         wr16(a + O_FRAME, 0);
     }
-}
-
-static uint16_t frame_tile(uint32_t tiles, uint32_t a)
-{
-    return rd16(tiles + 2u * rd16(a + O_FRAME));
 }
 
 /* $4BDC4: a letter of EXTRA, from the five in turn, 9 frames each. */
@@ -1104,12 +1064,16 @@ static uint32_t split_step(enum split k, uint32_t a, uint32_t s)
 }
 
 /* $4BDB2's call through O_STEP, for the i'th object: what it's doing. Returns where
-   the next sprite goes. All of a special round's go to the original, whose own
-   branches in these routines take registers that code further out leaves. */
+   the next sprite goes. The first boss's own are in bosses.c. The rest of a special
+   round's go to the original, whose branches for them take registers that code further
+   out leaves. */
 static uint32_t object_step(uint32_t i, uint32_t a, uint32_t s)
 {
     uint32_t step = rd32(a + O_STEP);
-    switch (rd16(SPECIAL_ROUND) ? 0 : step) {
+    uint16_t special = rd16(SPECIAL_ROUND);
+    if (special == 1 && boss1_object_step(step, a, &s))
+        return s;
+    switch (special ? 0 : step) {
     case 0x04BDC4:
         return letter_step(a, s);
     case 0x04BFB4:
@@ -1449,14 +1413,13 @@ static void copy_longs(uint32_t entry, uint32_t from, uint32_t to, uint32_t n)
     charge(entry + 0x18, -2 + 16);
 }
 
-/* Three more lists of sprites, for special rounds' objects of their own. */
-#define SPECIAL_NEXT 0x0F5CB8u /* where the first list's next goes */
-#define SPECIAL_GONE 0x0F5C94u
+/* SPECIAL_NEXT's and two more lists of sprites, for special rounds' objects of their own. */
 #define SPECIAL_NEXT_2 0x0F6000u
 #define SPECIAL_GONE_2 0x0F6004u
 #define SPECIAL_SHARE 0x0F5ECAu /* round $13's: how many fives of the slots aren't in use */
 
-/* What a special round has in place of the flowers, on the original. */
+/* What a special round has in place of the flowers: the first one's boss. The others' are
+   on the original. */
 static void special_step(uint16_t special)
 {
     charge(0x04B972, 2 + 54);
@@ -1474,7 +1437,10 @@ static void special_step(uint16_t special)
         return;
     }
     charge(0x04B9A8, 48);
-    call_original_cleared(rd32(0x04B9D2 + 4u * (special - 1u)), 0x04B9B2);
+    if (special == 1)
+        boss1_step();
+    else
+        call_original_cleared(rd32(0x04B9D2 + 4u * (special - 1u)), 0x04B9B2);
     charge(0x04B9B2, 10);
 }
 
@@ -1575,7 +1541,7 @@ void objects_step(void)
     charge(0x04BDA2, 26);
     if (special) {
         charge(0x04BDAC, 2 + 18);
-        copy_longs(0x04F592, PART_SPRITES, 0x0F5AAE, 80);
+        copy_longs(0x04F592, PART_SPRITES, PART_SPRITES_WERE, 80);
     }
     charge(0x04BDB0, 16);
 }

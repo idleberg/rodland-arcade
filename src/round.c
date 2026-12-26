@@ -692,6 +692,25 @@ static void objects_hide(uint32_t entry, uint32_t a)
     }
 }
 
+/* $4F5C6: the objects' sprites, and none of the objects. */
+void objects_hide_1(void)
+{
+    objects_hide(0x04F5C6, OBJECT_SPRITES);
+    charge(0x04F5E6, -2 + 18);
+    for (uint32_t i = 0; i < OBJECT_COUNT; i++) {
+        charge(0x04F5EE, 58);
+        wr32(object(i), 0);
+    }
+    charge(0x04F5FE, -2 + 16);
+}
+
+/* $4F600 */
+void objects_hide_2(void)
+{
+    objects_hide(0x04F600, PART_SPRITES);
+    charge(0x04F620, -2 + 16);
+}
+
 /* $4E228: the round's objects, none, and their sprites. */
 void objects_init(void)
 {
@@ -707,16 +726,9 @@ void objects_init(void)
         }
         charge(Clear[i].blk + 6, -2 + Clear[i].next_c);
     }
-    objects_hide(0x04F5C6, OBJECT_SPRITES);
-    charge(0x04F5E6, -2 + 18);
-    for (uint32_t i = 0; i < 20; i++) {
-        charge(0x04F5EE, 58);
-        wr32(0x0F5652 + 0x20 * i, 0);
-    }
-    charge(0x04F5FE, -2 + 16);
+    objects_hide_1();
     charge(0x04E254, 18);
-    objects_hide(0x04F600, 0x0F8260);
-    charge(0x04F620, -2 + 16);
+    objects_hide_2();
     charge(0x04E258, 140);
 }
 

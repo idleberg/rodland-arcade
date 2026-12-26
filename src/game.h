@@ -114,6 +114,7 @@ void palette_fade_out_step(void);
 void palette_blink_step(void);
 void palette_cycle_step(void);
 void draw_map16(uint32_t map, uint32_t dst, uint16_t base);
+void draw_map16_2(uint32_t map, uint32_t dst, uint16_t base);
 void draw_map8(uint32_t map, uint32_t dst, uint16_t base);
 void save_map8(uint32_t src, uint32_t map);
 void draw_map32(uint32_t map, uint32_t dst, uint16_t base);
@@ -153,6 +154,8 @@ void high_name_load(void);
 bool round_scroll_in(bool start);
 void objects_init(void);
 void objects_other(void);
+void objects_hide_1(void);
+void objects_hide_2(void);
 void enemies_init(void);
 void enemies_clear(void);
 void round_sprites_clear(void);
@@ -172,6 +175,11 @@ void collisions_step(void);
 void sprites_collide(uint32_t a, uint32_t b);
 void score_add(uint32_t blk, uint32_t score, uint32_t points);
 void objects_step(void);
+void object_clear(uint32_t a);
+void object_leave(uint32_t a, uint32_t s);
+void animate(uint32_t blk, uint32_t a, uint16_t mask, uint16_t frames);
+void boss1_step(void);
+bool boss1_object_step(uint32_t step, uint32_t a, uint32_t *s);
 void enemies_step(void);
 
 #endif
