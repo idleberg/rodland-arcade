@@ -15,8 +15,7 @@
 #define BALL_ON 0x0F5D24u /* one of those that turn into a ball is out */
 #define WAY_OFF 0x0F5940u /* as TOUCHED for the sides, but out of sight */
 
-#define BLOW 0x0F594Au        /* the last one, as in SPECIAL_HIT */
-#define BLOW_LANDED 0x0F5938u /* 1 with it */
+#define BLOW 0x0F594Au /* the last one, as in SPECIAL_HIT */
 #define BOSS_ON 0x0F5CBCu
 #define BOSS_BEATEN 0x0F6014u
 #define BOSS_BEATEN_TOO 0x0F3054u
@@ -39,7 +38,7 @@
 #define PART_DAMAGE 0x0F5CBEu /* a word a part; 8 are enough */
 #define PART_NOW 0x0F5CD0u    /* the one to draw this tick */
 #define PART_LIT 0x0F5D10u    /* 1: in the blow's colours */
-#define PART_MISSED 0x0F5D12u /* the last one with a blow that was nobody's */
+#define PART_STRUCK 0x0F5D12u /* the last one with a blow from an object */
 #define PART_GONE 0x0F5D1Au   /* 1: one is, since boss_rests last looked */
 #define PARTS_LEFT 0x0F5D18u
 #define BOSS_LATE 0x0F5D14u /* 1 once it has all its parts again, 2 once they've all gone */
@@ -48,8 +47,6 @@
 #define BOSS_RESTED 0x0F5C78u
 #define BOSS_MOVED 0x0F5C7Au
 #define HURRY 0x0F5924u
-#define BOSS_X 0x0F0020u /* layer 2's scroll */
-#define BOSS_Y 0x0F0024u
 
 enum part_doing { SHUT, OPEN, HURT, BREAKING };
 
@@ -847,7 +844,7 @@ static void parts_hit(void)
                         for (uint32_t n = 1; n <= i; n++)
                             charge(0x053268 + 12 * (n - 1), 2 + (n == 5 ? 18 : 28));
                         charge(0x0532A0, 26);
-                        wr16(PART_MISSED, (uint16_t)i);
+                        wr16(PART_STRUCK, (uint16_t)i);
                     }
                 }
             }
@@ -1212,6 +1209,36 @@ static void part_step(void)
             charge(0x0530B8, 2 + 36);
         wr16(PART_LIT, 0);
     }
+}
+
+/* $4C850, past the points, which ball_step sees to: a ball has struck the part that parts_hit
+   found, for twice the blow. */
+void ball_strikes_part(void)
+{
+    uint32_t i = rd16(PART_STRUCK);
+    charge(0x04C854, 90);
+    wr16(SOUND_REQUEST, 0x221);
+    for (uint32_t n = 1; n <= i && n < PART_COUNT; n++)
+        charge(0x04C870 + 0x50 * n, 18);
+    if (i < PART_COUNT) {
+        uint32_t blk = 0x04C878 + 0x50 * i, b = part(i), at = SPECIAL_HIT + 2 * i;
+        charge(blk, 2 + 50);
+        add16(PART_DAMAGE + 2 * i, (uint16_t)(2 * (rd16(BLOW) & 0xFF)));
+        if (rd16(at) != 0xFFFF) {
+            charge(blk + 0x12, 2 + 20);
+            wr16(at, 0);
+        }
+        charge(blk + 0x18, 58);
+        wr16(BLOW_LANDED, 0);
+        uint16_t doing = rd16(b + PART_DOING);
+        if (doing != BREAKING)
+            charge(blk + 0x2E, 2 + 26);
+        if (doing != BREAKING && doing != HURT) {
+            charge(blk + 0x38, 2 + 42);
+            part_does(b, HURT);
+        }
+    }
+    charge(0x04CA50, 10);
 }
 
 /* $524DC: the first special round's, once a tick. */

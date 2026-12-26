@@ -1173,16 +1173,42 @@ static void setup_touching(uint32_t seed)
     wr16(0x0F3050, 0);
 }
 
-/* What only special rounds have, but their scenes and the first one's boss, is still on
-   the original: bare rts's here. */
+/* What only some of the special rounds have, but the first one's boss, is still on the
+   original: bare rts's here. */
 static void stub_special(void)
 {
-    static const uint32_t Stub[] = {0x0120CA, 0x012326, 0x012670, 0x011634, 0x01200A, 0x012ADA,
-                                    0x012B58, 0x012BE6, 0x012CA0, 0x012D22, 0x058D8C};
-    for (int i = 0; i < 11; i++)
+    static const uint32_t Stub[] = {0x012ADA, 0x012B58, 0x012BE6, 0x012CA0, 0x012D22, 0x058D8C};
+    for (int i = 0; i < 6; i++)
         wr16(Stub[i], 0x4E75);
     for (uint32_t i = 1; i < 12; i++) /* the steps, 7 for episode 1 and 5 for 2, but the first */
         wr16(rd32(0x04B9D2 + 4 * i), 0x4E75);
+}
+
+/* The same in a special round, with its enemy on layer 2, and with its own objects' sprites
+   and the others' as the last tick left them. */
+static void setup_special_touching(uint32_t seed, uint16_t special)
+{
+    static const uint16_t Scroll[] = {0, 0x10, 0x30, 0x60, 0xFF0, 0xFD0, 0xFA0, 0xF70};
+    static const uint16_t Tile[] = {0xCDC, 0xCDD, 0xCE1, 0xCE2};
+    setup_touching(seed);
+    stub_special();
+    wr16(0x0F3050, special);
+    wr16(0x0F3052, dice(8) ? 0 : 1);
+    wr16(0x0F4252, dice(4));
+    for (uint32_t i = 0; i < 6; i++) /* the blows waiting, or -1 for a part that's gone */
+        wr16(0x0F3056 + 2 * i, dice(3) ? dice(0x300) : 0xFFFF);
+    wr16(0x0F0020, Scroll[dice(8)]);
+    wr16(0x0F0024, Scroll[dice(8)]);
+    wr16(0x0F5C52, dice(special == 2 ? 3 : 7));
+    scatter(0x0F5AAE, 0x10, 20);
+    scatter(0x0F596C, 0x10, 20);
+    for (uint32_t i = 0; i < 20; i++) {
+        if (rd16(0x0F5ABC + 0x10 * i) && dice(2))
+            wr16(0x0F5ABC + 0x10 * i, Tile[dice(4)]);
+        wr16(0x0F5974 + 0x10 * i, dice(2) ? 0x10 : 0xF);
+    }
+    for (uint32_t p = 0; p < 2; p++) /* the players' own types: whose rod it is */
+        wr16(0x0F4124 + 0x80 * p, dice(8) ? (uint16_t)(0x8011 + 0x20 * p) : dice(0x100));
 }
 
 /* A tick of what touches what, in many layouts; then in each special round. */
@@ -1196,12 +1222,10 @@ static bool test_collisions(void)
         ok &= run(name, 0x01129C, collisions_step, 1 << 7, false);
     }
     for (uint16_t special = 1; special <= 0x15; special++)
-        for (uint16_t turn = 0; turn < 4; turn++) {
-            setup_touching(turn);
-            stub_special();
-            wr16(0x0F3050, special);
-            wr16(0x0F4252, turn);
-            snprintf(name, sizeof name, "collisions_step, special round $%X", special);
+        for (uint32_t seed = 0; seed < 200; seed++) {
+            setup_special_touching(seed, special);
+            snprintf(name, sizeof name, "collisions_step, special round $%X, layout %d", special,
+                     (int)seed);
             ok &= run(name, 0x01129C, collisions_step, 1 << 7, false);
         }
     return ok;
@@ -1559,11 +1583,12 @@ static bool test_objects(void)
 }
 
 /* What the first boss's objects can be doing: falling, hopping, walking, going in a puff,
-   and the blasts at its end. */
-static const uint32_t Spawn[5] = {0x050FA6, 0x051260, 0x0515DA, 0x051964, 0x05218E};
+   the blasts at its end, and the ball: waiting, bouncing and going in a puff. */
+static const uint32_t Spawn[8] = {0x050FA6, 0x051260, 0x0515DA, 0x051964,
+                                  0x05218E, 0x04C5A4, 0x04C608, 0x04CA54};
 
 /* The first special round in any state, its boss up or beaten, with its objects doing
-   anything. The ball that one of them can turn into is a bare rts here. */
+   anything. */
 static void setup_boss1(uint32_t seed)
 {
     static const uint16_t Hit[] = {0, 0, 0, 0xFFFF, 0x0101, 0x0108, 0x0201, 0x0003, 0x0300};
@@ -1580,7 +1605,7 @@ static void setup_boss1(uint32_t seed)
     setup_objects(seed);
     for (int r = 0; r < 8; r++) /* the scenes' high words are clear */
         In[r] = 0;
-    wr16(0x04C5A4, 0x4E75);
+    In[10] = 0x0F519A; /* where the blinks left A2 */
     wr16(EPISODE, 1);
     wr16(SPECIAL_ROUND, 1);
     wr16(DROP_BY, 0);
@@ -1621,13 +1646,16 @@ static void setup_boss1(uint32_t seed)
     wr16(0x0F5D18, 1 + dice(6));
     wr16(0x0F5D1A, dice(4) ? 0 : 1);
     wr16(0x0F5D24, dice(2));
+    wr16(0x0F5938, dice(4) ? 1 : 0); /* a blow landed, and what it was, on which part */
+    wr16(0x0F594A, dice(8));
+    wr16(0x0F5D12, dice(7));
     wr16(0x0F301C, dice(0x10000)); /* the random number */
     scatter(0x0F5AAE, 0x10, 20);   /* its objects' sprites as of the last tick */
     for (uint32_t i = 0; i < 20; i++)
         wr16(0x0F5AB0 + 0x10 * i, By[dice(5)]);
     bool full = !dice(4);
     for (uint32_t i = 0; i < 20; i++) {
-        uint32_t a = 0x0F5652 + 0x20 * i, k = dice(5);
+        uint32_t a = 0x0F5652 + 0x20 * i, k = dice(8);
         wr16(a, !full && dice(2) ? 0 : dice(8) ? (uint16_t)(1 + dice(20)) : 0xFFFF);
         wr32(a + 2, Spawn[k]);
         wr32(a + 6, some_place());
@@ -1639,6 +1667,12 @@ static void setup_boss1(uint32_t seed)
         wr16(a + 26, dice(4));
         wr16(a + 28, dice(2));
         wr16(a + 30, 3 + dice(2));
+        if (k >= 5) { /* the ball: slower, and a player's but while it waits */
+            wr32(a + 14, 0xFFFF0000);
+            wr32(a + 18, 0);
+            wr16(a + 28, 0);
+            wr16(a + 30, k == 5 ? dice(3) : (uint16_t)(0x13 + dice(2) + 0x10 * dice(2)));
+        }
     }
 }
 

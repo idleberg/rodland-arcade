@@ -122,6 +122,9 @@
 /* What the next blow takes off a special round's enemy, with $100 or $200 for whose it is.
    Six words, one each for a boss's parts. */
 #define SPECIAL_HIT 0x0F3056u
+#define BLOW_LANDED 0x0F5938u /* 1 with one of them */
+#define BOSS_X 0x0F0020u      /* layer 2's scroll, where that enemy is */
+#define BOSS_Y 0x0F0024u
 #define SPECIAL_TIME 0x0F3068u  /* ticks left for its bonus, or -1 for no limit */
 #define OBJECTS_DRAWN 0x0F590Cu /* sprites so far this tick */
 #define SPECIAL_DRAWN 0x0F590Eu /* the same for a special round's own */
@@ -132,6 +135,7 @@
 #define ROD_SPRITES 0x0F8010u    /* 4 a player */
 #define SHOT_SPRITES 0x0F8210u   /* the enemies' shots', 5 */
 #define OBJECT_SPRITES 0x0F8090u /* the round's objects', 20 */
+#define SPRITES_WERE 0x0F596Cu   /* these as of the last tick */
 #define MOVER_SPRITES 0x0F81D0u  /* the risers', the drifters' or the bobbers': 2, and 2 below */
 /* The enemies' own other parts', 20, or a special round's own objects'. */
 #define PART_SPRITES 0x0F8260u

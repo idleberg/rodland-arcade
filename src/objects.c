@@ -17,7 +17,6 @@
 #define STRUCK_Y 0x0F5946u
 #define FRUIT 0x0F5948u          /* the last one's, 1-5 */
 #define RICOCHET_DROPS 0x0F5D22u /* ricochets still to split */
-#define SPRITES_WERE 0x0F596Cu   /* the objects' sprites as of the last tick */
 
 /* The flowers' state: a word each in the four lists, as in FLOWERS_PICKED. */
 #define FLOWERS_ON 0x0F6016u
@@ -188,6 +187,23 @@ static void fruit_for_enemy(void)
     charge(0x04F52C, -2 + 116);
 }
 
+/* $4F294: STRUCK in a special round, where the collisions have found what its sprite of the
+   last tick touched. The original takes the enemy's place through an A2 that it hasn't set:
+   it's where the blinks at the round's start left it, by the risers. */
+static void strike_boss(uint32_t was)
+{
+    charge(0x04F294, 26);
+    if (!rd16(BLOW_LANDED))
+        return;
+    charge(0x04F29C, -2 + 22);
+    if (!rd16(was + HIT))
+        return;
+    charge(0x04F2A2, -2 + 78);
+    wr16(STRUCK, 1);
+    wr16(STRUCK_X, rd16(RISERS + 2));
+    wr16(STRUCK_Y, rd16(RISERS + 4));
+}
+
 /* $4F1E2, $4F2BC: STRUCK for every enemy it touches; or a fruit for each instead. */
 static void strike_enemies(uint32_t a, bool kill)
 {
@@ -200,6 +216,11 @@ static void strike_enemies(uint32_t a, bool kill)
     if (rd16(a) != 0xFFFF) {
         uint32_t was = sprite_was(a);
         charge(kill ? 0x04F2DE : 0x04F20C, 2 + 76);
+        if (!kill && rd16(SPECIAL_ROUND)) {
+            strike_boss(was);
+            charge(0x04F28E, 116);
+            return;
+        }
         if (!kill)
             charge(0x04F226, 2 + 26);
         if (!rd16(ENEMIES_LEFT))
@@ -425,6 +446,19 @@ static bool wait_step(uint32_t entry, uint32_t a, uint32_t *s, uint32_t boxes, u
     return true;
 }
 
+/* $4D77E: points for the player whose object it is. */
+static void object_points(uint32_t a, uint32_t points)
+{
+    uint32_t p = (rd16(a + O_WHO) & 0xF0) == 0x20, blk = p ? 0x04D80C : 0x04D79C;
+    charge(0x04D77E, 38);
+    charge(blk - 0x0E, (p ? 0 : 2) + 58);
+    if (rd16(GAME_ACTIVE)) {
+        charge(blk, 2 + 68);
+        score_add(blk, P1_SCORE + 4 * p, points);
+    }
+    charge(blk + 0x5C, 52);
+}
+
 /* $4D88C, $4D93C, $4D9EC, $4DA9C, $4DB4C: a fruit, n from 0, and its points. */
 static uint32_t fruit_step(uint32_t n, uint32_t a, uint32_t s)
 {
@@ -440,15 +474,8 @@ static uint32_t fruit_step(uint32_t n, uint32_t a, uint32_t s)
     uint32_t entry = 0x04D88C + 0xB0 * n;
     if (wait_step(entry, a, &s, 0x020966 + 10 * n, 0xE, (uint16_t)(0x223 + 4 * n),
                   OBJECT_COUNTS + 0x26 + 4 * n, entry + 0x68, 106)) {
-        uint32_t p = (rd16(a + O_WHO) & 0xF0) == 0x20, blk = p ? 0x04D80C : 0x04D79C;
         charge(Points[n].blk, Points[n].c);
-        charge(0x04D77E, 38);
-        charge(blk - 0x0E, (p ? 0 : 2) + 58);
-        if (rd16(GAME_ACTIVE)) {
-            charge(blk, 2 + 68);
-            score_add(blk, P1_SCORE + 4 * p, Points[n].points);
-        }
-        charge(blk + 0x5C, 52);
+        object_points(a, Points[n].points);
     }
     charge(entry + 0x66, 16);
     return s;
@@ -639,7 +666,8 @@ static uint32_t star_step(uint32_t a, uint32_t s)
 }
 
 /* $4C608: bounces along, on half a turn of the cosine table each time, and falls
-   where there's no ground at the end of it. */
+   where there's no ground at the end of it. The second special round's branches aren't here
+   yet. */
 static uint32_t ball_step(uint32_t a, uint32_t s)
 {
     charge(0x04C608, 38);
@@ -709,8 +737,15 @@ static uint32_t ball_step(uint32_t a, uint32_t s)
         charge(0x04C7FE, 26);
         if (rd16(STRUCK)) {
             charge(0x04C806, -2 + 26);
-            charge(0x04C810, 2 + 118);
-            struck(a);
+            if (rd16(SPECIAL_ROUND)) {
+                charge(0x04C850, 18);
+                charge(0x04D882, 22);
+                object_points(a, 0x100);
+                ball_strikes_part();
+            } else {
+                charge(0x04C810, 2 + 118);
+                struck(a);
+            }
             end = true;
         }
     }
@@ -1064,16 +1099,17 @@ static uint32_t split_step(enum split k, uint32_t a, uint32_t s)
 }
 
 /* $4BDB2's call through O_STEP, for the i'th object: what it's doing. Returns where
-   the next sprite goes. The first boss's own are in bosses.c. The rest of a special
-   round's go to the original, whose branches for them take registers that code further
-   out leaves. */
+   the next sprite goes. The first boss's own are in bosses.c, and of the others that
+   round has only the ball. The rest of a special round's go to the original, whose branches
+   for them aren't here. */
 static uint32_t object_step(uint32_t i, uint32_t a, uint32_t s)
 {
     uint32_t step = rd32(a + O_STEP);
     uint16_t special = rd16(SPECIAL_ROUND);
     if (special == 1 && boss1_object_step(step, a, &s))
         return s;
-    switch (special ? 0 : step) {
+    bool ball = step == 0x04C5A4 || step == 0x04C608 || step == 0x04CA54;
+    switch (!special || (special == 1 && ball) ? step : 0) {
     case 0x04BDC4:
         return letter_step(a, s);
     case 0x04BFB4:

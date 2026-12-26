@@ -179,6 +179,7 @@ void object_clear(uint32_t a);
 void object_leave(uint32_t a, uint32_t s);
 void animate(uint32_t blk, uint32_t a, uint16_t mask, uint16_t frames);
 void boss1_step(void);
+void ball_strikes_part(void);
 bool boss1_object_step(uint32_t step, uint32_t a, uint32_t *s);
 void enemies_step(void);
 

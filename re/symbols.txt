@@ -205,6 +205,7 @@
 000114E4 enemy_ladders code
 0001156E ENEMY_LADDER_TURNS data
 0001159E players_enemies code
+00011634 players_spawns code
 000116BE players_risers code
 00011754 enemies_risers code
 000117EA players_drifters code
@@ -216,6 +217,15 @@
 00011BAA player1_rod code
 00011DD8 player2_rod code
 0001200A special_rod code
+000120CA players_boss code
+00012326 rods_boss code
+00012670 objects_boss code
+00012954 BOSS3_BOXES data
+0001296E BOSS1_BOXES data
+000129F2 BOSS2_BOXES data
+00012A24 BOSS4_BOXES data
+00012ABE BOSS10_BOXES data
+00012AD0 BOSS13_BOXES data
 00012DB0 enemies_init code
 00012F40 enemy_clear code
 00012F84 enemies_clear code
@@ -407,6 +417,7 @@
 0004C608 ball_step code
 0004C7F6 BALL_TILES data
 0004C7FE ball_step_1 code
+0004C850 ball_strikes_part code
 0004CA54 ball_puff_step code
 0004CB0E BALL_PUFF_TILES data
 0004CB16 ricochet_wait_step code
@@ -435,6 +446,7 @@
 0004D65A rush_step code
 0004D738 RUSH_TILES data
 0004D778 score_1000 code
+0004D77E object_points code
 0004D86E score_2000 code
 0004D878 score_5000 code
 0004D882 score_100 code
@@ -503,6 +515,7 @@
 0004F09A touch_way_off code
 0004F0EC touch_players code
 0004F1E2 strike_enemies code
+0004F294 strike_boss code
 0004F2BC kill_enemies code
 0004F35C hide_shots code
 0004F3DC hide_parts code
@@ -662,6 +675,7 @@
 000F424C GROUND_FLOWER data
 000F4250 COLLISION_TURN data
 000F4252 SPECIAL_TURN data
+000F425A BOSS_RECORD data
 000F426A ENEMIES data
 000F48AA ENEMY_COUNT data
 000F48AC ENEMIES_LEFT data
@@ -711,6 +725,7 @@
 000F594C FLOWERS_PICKED data
 000F596C SPRITES_WERE data
 000F5AAE PART_SPRITES_WERE data
+000F5C52 BOSS_FRAME data
 000F5C78 BOSS_RESTED data
 000F5C7A BOSS_MOVED data
 000F5C82 SPAWNED data
@@ -731,7 +746,7 @@
 000F5CD2 BOSS_MOVE data
 000F5CD4 PARTS data
 000F5D10 PART_LIT data
-000F5D12 PART_MISSED data
+000F5D12 PART_STRUCK data
 000F5D14 BOSS_LATE data
 000F5D16 BOSS_TICKS data
 000F5D18 PARTS_LEFT data

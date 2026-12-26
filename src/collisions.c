@@ -451,7 +451,312 @@ static void player_rod(uint32_t p)
     charge(tail + 0x228, 92);
 }
 
-/* A bsr.w at blk to a routine that only special rounds have, on the original. */
+/* $11634: the first of a special round's own objects that touches each player. */
+static void players_spawns(void)
+{
+    charge(0x011634, 78);
+    if (rd16(SPECIAL_ROUND) == 7) {
+        charge(0x0116B8, 68);
+        return;
+    }
+    charge(0x011644, 2 + 20);
+    for (uint32_t p = 0; p < 2; p++) {
+        uint32_t a = player(p);
+        unsigned extra = 0;
+        charge(0x01164E, 22);
+        if (!rd16(a + P_IMMUNE)) {
+            charge(0x011656, 2 + 22);
+            if (rd16(a + TILE)) {
+                charge(0x01165E, 2 + 20);
+                extra = 4;
+                for (uint32_t b = PART_SPRITES_WERE; b < PART_SPRITES_WERE + 20 * 16; b += 16) {
+                    charge(0x011668, 22);
+                    if (rd16(b + TILE)) {
+                        charge(0x011670, 2 + 92);
+                        bool hit = touch(a, 0x020802, b, 0x020834);
+                        charge(0x01168A, 38);
+                        if (hit) {
+                            charge(0x011696, -2 + 50);
+                            keep_hits(a + P_HURT, a, b);
+                            extra = 0;
+                            break;
+                        }
+                    }
+                    charge(0x0116A4, 26);
+                }
+            }
+        }
+        charge(0x0116AE, extra + 26);
+    }
+    charge(0x0116B8, 4 + 68);
+}
+
+/* A sprite of player a's rod, against one of a special round's own objects. */
+static bool rod_touches(uint32_t a, uint32_t rod, uint32_t b)
+{
+    charge(0x01205C, 22);
+    if (rd16(rod + TILE)) {
+        charge(0x012062, -2 + 116);
+        wr16(rod + TYPE, (uint16_t)(rd16(a + TYPE) + 0x10));
+        bool hit = touch(rod, 0x02085C, b, 0x020834);
+        charge(0x012084, 38);
+        if (hit) {
+            charge(0x012090, -2 + 50);
+            keep_hits(a + P_NEAR, rod, b);
+            charge(0x0120AC, 10);
+            return true;
+        }
+    }
+    charge(0x01209E, 26);
+    return false;
+}
+
+/* $1200A: the first of a special round's own objects that each player's rod touches. Five
+   tiles are left alone. */
+static void special_rod(void)
+{
+    charge(0x01200A, 84);
+    for (uint32_t p = 0; p < 2; p++) {
+        uint32_t a = player(p);
+        unsigned extra = 0;
+        bool hit = false;
+        charge(0x012018, 70);
+        wr32(a + P_NEAR, 0);
+        wr32(a + P_CAUGHT, 0);
+        if (rd16(a + TILE)) {
+            charge(0x012028, 2 + 20);
+            for (uint32_t b = PART_SPRITES_WERE; b < PART_SPRITES_WERE + 20 * 16; b += 16) {
+                int16_t tile = (int16_t)rd16(b + TILE);
+                charge(0x012032, 22);
+                if (tile) {
+                    charge(0x01203A, 2 + 26);
+                    if (tile >= 0xCDD)
+                        charge(0x012042, -2 + 26);
+                    if (tile >= 0xCDD && tile <= 0xCE1)
+                        charge(0x01204A, -2 + 10);
+                    else {
+                        uint32_t rod = rd32(a + P_ROD);
+                        charge(0x01204E, 40);
+                        for (int n = 0; n < 3 && !hit; n++)
+                            hit = rod_touches(a, rod -= 16, b);
+                        if (hit)
+                            break;
+                        charge(0x0120A8, 4 + 10);
+                    }
+                }
+                charge(0x0120B0, 26);
+            }
+            extra = hit ? 0 : 4;
+        }
+        charge(0x0120BA, extra + 26);
+    }
+    charge(0x0120C4, 4 + 84);
+}
+
+/* A special round's enemy is on layer 2, so this record stands in for a sprite of it. */
+#define BOSS_RECORD 0x0F425Au
+#define BOSS_FRAME 0x0F5C52u /* in rounds 2 and 4 to 7: which of its lists of boxes */
+
+/* What touches it. The original has the same code for each, but for what a hit does. */
+enum toucher { PLAYERS, RODS, OBJECT_BLOWS };
+
+/* Each special round's, in the order the original tests for them: which boxes, and where the
+   code for them is. */
+static const struct boss_boxes {
+    uint8_t round;
+    enum { NONE, FIXED, BY_FRAME, BY_PART } kind;
+    uint32_t boxes, at[3];
+} Boss[12] = {
+    {0x01, BY_PART, 0x01296E, {0x012202, 0x01248C, 0x0127D6}},
+    {0x02, BY_FRAME, 0x0129F2, {0x012252, 0x0124F2, 0x012828}},
+    {0x03, FIXED, 0x012954, {0x0121CA, 0x01243C, 0x012798}},
+    {0x04, BY_FRAME, 0x012A24, {0x012256, 0x01254E, 0x012872}},
+    {0x05, BY_FRAME, 0x012A24, {0x012256, 0x01254E, 0x012872}},
+    {0x06, BY_FRAME, 0x012A24, {0x012256, 0x01254E, 0x012872}},
+    {0x07, BY_FRAME, 0x012A24, {0x012256, 0x01254E, 0x012872}},
+    {0x10, FIXED, 0x012ABE, {0x01229A, 0x0125AA, 0x0128BC}},
+    {0x11, NONE, 0, {0x0122D2, 0x0125FA, 0x0128FA}},
+    {0x12, NONE, 0, {0x0122D6, 0x0125FE, 0x0128FE}},
+    {0x13, FIXED, 0x012AD0, {0x0122DA, 0x012602, 0x012902}},
+    {0x14, NONE, 0, {0x012312, 0x012652, 0x012940}},
+};
+
+/* Where the enemy is along one axis, from layer 2's 12-bit scroll. */
+static uint16_t boss_at(uint32_t neg, uint32_t scroll)
+{
+    uint16_t at = rd16(scroll);
+    if (at & 0x800) {
+        charge(neg, -2 + 8);
+        at |= 0xF000;
+    }
+    return (uint16_t)-at;
+}
+
+/* a against a list of the enemy's boxes, from the block after the original's call on. A hit's
+   blow goes to to. n is the part, or 0. */
+static bool boss_touched(enum toucher by, uint32_t blk, uint32_t a, uint32_t boxes, uint32_t to,
+                         uint16_t n, bool part)
+{
+    uint16_t type = rd16(a + TYPE);
+    wr32(BOSS_RECORD + BOXES, boxes);
+    sprites_collide(a, BOSS_RECORD);
+    charge(blk, 38);
+    if (!rd16(a + HIT))
+        return false;
+    blk += 0x0C;
+    if (by == PLAYERS) {
+        charge(blk, -2 + (part ? 46 : 36));
+        wr16(a + P_HURT_TOO, rd16(BOSS_RECORD + TYPE));
+        wr16(a + P_HURT_TOO + 2, rd16(BOSS_RECORD + HIT));
+    } else if (by == RODS) {
+        bool first = (type & 0xF0) == 0x20;
+        charge(blk, -2 + 58);
+        if (!first)
+            charge(blk + 0x16, -2 + 8);
+        charge(blk + 0x1A, part ? 28 : 20);
+        wr16(to, (type & 0xF) | (first ? 0x100 : 0x200));
+    } else { /* a quirk: the part's number gets into the blow's strength */
+        charge(blk, -2 + (part ? 44 : 40));
+        wr16(to, (type & 0xF) | n);
+    }
+    return true;
+}
+
+/* a against the special round's enemy. The first one has six parts, looked at from the last,
+   and the blow goes to the first that's touched. */
+static void boss_touch(enum toucher by, uint32_t a)
+{
+    static const uint32_t Neg[3] = {0x01211A, 0x01238C, 0x0126E8};
+    /* how far on the code is that ends a single enemy's, and that goes on to the next part */
+    static const uint8_t Past[3] = {0x34, 0x4C, 0x3A}, Next[3] = {0x48, 0x5E, 0x4A};
+    uint32_t neg = Neg[by], i = 0;
+    wr16(BOSS_RECORD + TYPE, 0x8091);
+    wr16(BOSS_RECORD + X, boss_at(neg, BOSS_X));
+    charge(neg + 0x04, 52);
+    wr16(BOSS_RECORD + Y, boss_at(neg + 0x16, BOSS_Y));
+    charge(neg + 0x1A, 46);
+    for (; i < 12 && Boss[i].round != rd16(SPECIAL_ROUND); i++)
+        if (i < 11)
+            charge(neg + 0x2C + 12 * i, 2 + 30);
+    const struct boss_boxes *b = &Boss[i < 12 ? i : 2]; /* any other is as round 3 */
+    uint32_t blk = b->at[by];
+    if (b->kind == NONE || (by == PLAYERS && b->round == 2))
+        charge(blk, 10);
+    else if (b->kind == BY_PART) {
+        charge(blk, 32);
+        for (uint16_t n = 6; n--;) {
+            uint32_t to = SPECIAL_HIT + 2u * n;
+            charge(blk + 0x10, 40);
+            if (rd16(to) != 0xFFFF) {
+                charge(blk + 0x1C, -2 + 90);
+                if (boss_touched(by, blk + 0x30, a, rd32(b->boxes + 4u * n), to, n, true)) {
+                    charge(blk + Next[by] + 0x04, 10);
+                    return;
+                }
+            }
+            charge(blk + Next[by], 10);
+        }
+        charge(blk + Next[by] + 0x04, 4 + 10);
+    } else {
+        bool frame = b->kind == BY_FRAME;
+        charge(blk, (i < 12 ? 0 : 2) + 34);
+        if (rd16(SPECIAL_HIT) != 0xFFFF) {
+            uint32_t boxes = frame ? rd32(b->boxes + 4u * rd16(BOSS_FRAME)) : b->boxes;
+            charge(blk + 0x0C, -2 + (frame ? 112 : 68));
+            boss_touched(by, blk + (frame ? 0x2A : 0x1E), a, boxes, SPECIAL_HIT, 0, false);
+        }
+        charge(blk + Past[by] + (frame ? 0x0C : 0), 10);
+    }
+}
+
+/* $120CA. The original's return outside a special round is left out of this and the two
+   below. */
+static void players_boss(void)
+{
+    charge(0x0120CA, 98);
+    charge(0x0120D8, 2 + 26);
+    if (rd16(SPECIAL_OVER)) {
+        charge(0x012320, 92);
+        return;
+    }
+    charge(0x0120E2, 2 + 20);
+    for (uint32_t p = 0; p < 2; p++) {
+        uint32_t a = player(p);
+        charge(0x0120EC, 22);
+        if (rd16(a + TILE)) {
+            charge(0x0120F4, 2 + 22);
+            if (!rd16(a + P_IMMUNE)) {
+                charge(0x0120FC, 2 + 84);
+                wr32(a + BOXES, 0x020802);
+                boss_touch(PLAYERS, a);
+            }
+        }
+        charge(0x012316, 26);
+    }
+    charge(0x012320, 4 + 92);
+}
+
+/* $12326: the three sprites of each player's rod before its end. */
+static void rods_boss(void)
+{
+    charge(0x012326, 130);
+    charge(0x012334, 2 + 26);
+    if (rd16(SPECIAL_OVER)) {
+        charge(0x01266A, 124);
+        return;
+    }
+    charge(0x01233E, 2 + 20);
+    for (uint32_t p = 0; p < 2; p++) {
+        uint32_t a = player(p), rod = rd32(a + P_ROD);
+        unsigned extra = 0;
+        charge(0x012348, 22);
+        if (rd16(a + TILE)) {
+            charge(0x012350, 2 + 40);
+            for (int n = 0; n < 3; n++) {
+                rod -= 16;
+                charge(0x01235E, 22);
+                if (rd16(rod + TILE)) {
+                    charge(0x012366, 2 + 108);
+                    wr16(rod + TYPE, (uint16_t)(rd16(a + TYPE) + 0x10));
+                    wr32(rod + BOXES, 0x02085C);
+                    boss_touch(RODS, rod);
+                }
+                charge(0x012656, 26);
+            }
+            extra = 4;
+        }
+        charge(0x012660, extra + 26);
+    }
+    charge(0x01266A, 4 + 124);
+}
+
+/* $12670: the round's objects, those that strike. */
+static void objects_boss(void)
+{
+    charge(0x012670, 106);
+    charge(0x01267E, 2 + 26);
+    if (rd16(SPECIAL_OVER)) {
+        charge(0x01294E, 100);
+        return;
+    }
+    charge(0x012688, 2 + 20);
+    for (uint32_t a = SPRITES_WERE; a < SPRITES_WERE + OBJECT_COUNT * 16; a += 16) {
+        charge(0x012692, 22);
+        if (rd16(a + TILE)) {
+            charge(0x01269A, 2 + 26);
+            if (rd16(a + FLAGS) & 0x10) {
+                charge(0x0126A4, 2 + 34);
+                charge(0x0126D2, 60);
+                wr32(a + BOXES, 0x020920);
+                boss_touch(OBJECT_BLOWS, a);
+            }
+        }
+        charge(0x012944, 26);
+    }
+    charge(0x01294E, 4 + 100);
+}
+
+/* A bsr.w at blk to a routine that only some special rounds have, on the original. */
 static void special(uint32_t blk, uint32_t addr, unsigned cycles)
 {
     charge(blk, cycles);
@@ -462,10 +767,14 @@ static void special(uint32_t blk, uint32_t addr, unsigned cycles)
    ladders and the groups. */
 static void special_collisions(uint16_t round)
 {
-    special(0x01133E, 0x0120CA, 18);
-    special(0x011342, 0x012326, 18);
-    special(0x011346, 0x012670, 18);
-    special(0x01134A, 0x011634, 18);
+    charge(0x01133E, 18);
+    players_boss();
+    charge(0x011342, 18);
+    rods_boss();
+    charge(0x011346, 18);
+    objects_boss();
+    charge(0x01134A, 18);
+    players_spawns();
     charge(0x01134E, 30);
     bool turn = true;
     if (round == 0x13) { /* every third tick */
@@ -481,8 +790,10 @@ static void special_collisions(uint16_t round)
             }
         }
     }
-    if (turn)
-        special(0x011372, 0x01200A, 18);
+    if (turn) {
+        charge(0x011372, 18);
+        special_rod();
+    }
     charge(0x011376, 30);
     if (round == 7) {
         special(0x011380, 0x012ADA, -2 + 18);
