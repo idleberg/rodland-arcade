@@ -1173,14 +1173,14 @@ static void setup_touching(uint32_t seed)
     wr16(0x0F3050, 0);
 }
 
-/* What only some of the special rounds have, but the first three's bosses, is still on the
+/* What only some of the special rounds have, but the first five's bosses, is still on the
    original: bare rts's here. */
 static void stub_special(void)
 {
     static const uint32_t Stub[] = {0x012ADA, 0x012B58, 0x012BE6, 0x012CA0, 0x012D22, 0x058D8C};
     for (int i = 0; i < 6; i++)
         wr16(Stub[i], 0x4E75);
-    for (uint32_t i = 3; i < 12; i++) /* the steps, 7 for episode 1 and 5 for 2, but three */
+    for (uint32_t i = 5; i < 12; i++) /* the steps, 7 for episode 1 and 5 for 2, but five */
         wr16(rd32(0x04B9D2 + 4 * i), 0x4E75);
 }
 
@@ -1560,7 +1560,7 @@ static bool test_objects(void)
     }
     for (uint32_t special = 1; special <= 0x14 && ok; special++)
         for (uint32_t seed = 0; seed < 20 && ok; seed++) {
-            if (special < 4 || (special > 7 && special < 0x10)) /* the first have their own */
+            if (special < 6 || (special > 7 && special < 0x10)) /* the first have their own */
                 continue;
             setup_objects(seed);
             uint32_t step = special == 0x14 ? 0x058D8C
@@ -1861,6 +1861,128 @@ static bool test_boss3(void)
     }
     return ok;
 }
+
+/* A special round from the fourth to the seventh in any state: the last boss, in one of its four
+   forms, with what they share. The first two send nothing out. */
+static void setup_last_boss(uint32_t seed, uint16_t special)
+{
+    static const uint16_t Blow[] = {0, 0, 0x0101, 0x0108, 0x0201, 0x0003, 0x0300, 0xFFFF};
+    static const uint16_t Doing[] = {0, 1, 2, 3, 3, 3, 5};
+    static const uint16_t Moved[] = {0, 1, 2, 3, 4, 0x1E, 0x1F, 0x20, 0x21};
+    setup_objects(seed);
+    for (int r = 0; r < 8; r++) /* the scenes' high words are clear */
+        In[r] = 0;
+    wr16(EPISODE, 1);
+    wr16(SPECIAL_ROUND, special);
+    wr16(DROP_BY, 0);
+    for (uint32_t i = 0; i < 20; i++)
+        wr16(0x0F5652 + 0x20 * i, 0);
+    for (uint32_t p = 0; p < 2; p++) { /* where the players are, or that they aren't */
+        bool on = dice(3);
+        wr16(0x0F844A + 0x10 * p, on ? dice(0x100) : 0x180);
+        wr16(0x0F844E + 0x10 * p, on ? 0x42 : 0);
+    }
+    wr16(0x0F6014, 0);
+    wr16(0x0F5C92, !dice(8));
+    wr16(0x0F5CBC, dice(8) ? 1 : 0);
+    wr16(0x0F3056, Blow[dice(8)]); /* the next blow, and those it's had */
+    wr16(0x0F5CBE + 2u * (special - 1u), dice(0x1A));
+    wr16(0x0F5C54, dice(4) ? 1 : 0); /* its leg, and the swing in it */
+    wr16(0x0F5C68, dice(0x100));
+    wr16(0x0F5C6A, dice(0x100));
+    wr16(0x0F5C60, (uint16_t)(dice(0x100) - 0x80));
+    wr16(0x0F5C62, (uint16_t)(dice(0x100) - 0x80));
+    wr16(0x0F5C5E, dice(2));
+    wr16(0x0F5C64, dice(2));
+    wr16(0x0F5C7A, Moved[dice(9)]); /* what it's doing */
+    wr16(0x0F5C7E, dice(2));
+    wr16(0x0F5CD4, Doing[dice(7)]);
+    wr16(0x0F5D10, dice(2));
+}
+
+/* Its first form, in the fourth. */
+static void setup_boss4(uint32_t seed)
+{
+    static const uint16_t Height[] = {0, 0x50, 0xEA, 0xEB, 0xEC, 0x1FF, 0x200, 0x201, 0x230, 0xFF0};
+    static const uint16_t At[] = {0,    0x2D, 0x2F, 0x30, 0x31, 0x4F, 0x50,
+                                  0x51, 0x7E, 0x7F, 0x80, 0x81, 0xFF, 0xFFFF};
+    static const uint16_t To[] = {0, 0x80, 0x81, 0xFF};
+    static const uint16_t Since[] = {0, 0x12B, 0x12C, 0x12D, 0x167, 0x168, 0x169, 0x200};
+    static const uint16_t Rested[] = {0, 1, 0x72, 0x73, 0x74, 0x75};
+    setup_last_boss(seed, 4);
+    wr32(BOSS_Y, (uint32_t)Height[dice(10)] << 16 | dice(4) << 14);
+    wr32(BOSS_X, (uint32_t)(dice(0x100) - 0x80) << 16);
+    wr16(BOSS_X, rd16(BOSS_X) & 0xFFF);
+    wr16(0x0F5C66, dice(9));
+    wr32(0x0F5C56, (uint32_t)(dice(2) ? dice(0x84) : At[dice(14)]) << 16);
+    wr16(0x0F5C5A, To[dice(4)]);
+    wr16(0x0F5C6C, 5);
+    wr32(0x0F5C6E, (2u + dice(2)) << 16);
+    wr16(0x0F5D26, 1 + dice(6));
+    wr16(0x0F5D28, Since[dice(8)]);
+    wr16(0x0F5D2A, dice(2));
+    uint32_t face = dice(4); /* the one that's drawn */
+    for (uint32_t i = 0; i < 3; i++)
+        wr16(0x0F5D2C + 2 * i, i == face);
+    wr16(0x0F5D32, dice(4));
+    wr16(0x0F5D34, 1 + dice(2));
+    wr16(0x0F5C78, Rested[dice(6)]);
+    wr16(0x0F5C7C, dice(6));
+}
+
+/* Its second form, in the fifth. */
+static void setup_boss5(uint32_t seed)
+{
+    static const uint16_t Along[] = {0, 1, 2, 0xFFE, 0xFFF, 0x80};
+    static const uint16_t Height[] = {0,     1,     0xDFF, 0xE00, 0xF7F, 0xF80, 0xF81, 0xF8F,
+                                      0xF90, 0xF91, 0xF9E, 0xF9F, 0xFA0, 0xFA1, 0xFA2, 0xFEE,
+                                      0xFEF, 0xFF0, 0xFFD, 0xFFE, 0xFFF, 0x1E0};
+    static const uint16_t Down[] = {0, 0xB, 0xC, 0xD};
+    static const uint16_t Slid[] = {0,    0x27, 0x28, 0x2F, 0x30, 0x37, 0x38,
+                                    0x47, 0x48, 0x5D, 0x5E, 0x6F, 0x70};
+    static const uint16_t Clock[] = {0, 4, 8, 0x10, 0x18, 0x20};
+    static const uint16_t Rested[] = {0, 1, 0xCF, 0xD0, 0xD1};
+    static const uint32_t Speed[] = {0x10000, 0x2A000, 0x2B000, 0x2C000};
+    setup_last_boss(seed, 5);
+    wr32(BOSS_Y, (uint32_t)Height[dice(22)] << 16 | dice(4) << 14);
+    wr32(BOSS_X, (uint32_t)(dice(2) ? Along[dice(6)] : (dice(0x100) - 0x80) & 0xFFF) << 16);
+    uint32_t dives = dice(3) ? 0 : 1 + dice(3); /* only as it glides, or once it's beaten */
+    wr16(0x0F5C66, dives || !dice(4) ? 0x1A + 2 * dice(3) + !dice(8) : dice(0x23));
+    if (dives && rd16(0x0F5C66) != 0x1F)
+        wr16(0x0F5C66, rd16(0x0F5C66) & ~1u);
+    wr16(0x0F5D3A, (uint16_t)dives);
+    wr32(0x0F6006, Speed[dice(4)]);
+    wr16(0x0F5C5A, 0x40 * dice(4));
+    wr32(0x0F5C56, (uint32_t)(rd16(0x0F5C5A) + 4 * dice(0x40)) << 16);
+    if (dice(2)) /* about to get there */
+        wr16(0x0F5C56, (uint16_t)(rd16(0x0F5C5A) + (rd16(0x0F5C5E) ? 4 : -4)));
+    wr16(0x0F5C6C, 3 + dice(2));
+    wr32(0x0F5C6E, dice(4) ? 0x40000 : 0x80000);
+    wr16(0x0F5C78, Rested[dice(5)]);
+    wr16(0x0F5C7C, Clock[dice(6)]);
+    wr16(0x0F5D36, Down[dice(4)]);
+    wr16(0x0F5D38, Slid[dice(13)]);
+    wr16(0x0F600A, dice(2));
+    wr16(0x0F600E, dice(2));
+}
+
+/* Those over a few ticks, likewise, but no further than the forms that are in C. */
+static bool test_last_boss(const char *form, void (*set)(uint32_t))
+{
+    bool ok = true;
+    char name[64];
+    for (uint32_t seed = 0; seed < 4000 && ok; seed++) {
+        set(seed);
+        for (int t = 0; t < 3 && ok && rd16(SPECIAL_ROUND) <= 5; t++) {
+            snprintf(name, sizeof name, "objects_step, %s, layout %d, tick %d", form, (int)seed, t);
+            ok &= run(name, 0x04B968, objects_step, OBJECTS_CLOBBER, false);
+        }
+    }
+    return ok;
+}
+
+static bool test_boss4(void) { return test_last_boss("fourth boss", setup_boss4); }
+static bool test_boss5(void) { return test_last_boss("fifth boss", setup_boss5); }
 
 /* What's still on the original below the enemies: the kinds' own routines for a frame
    of their animation and for their shots, but those of the kinds in C. Here they only
@@ -2721,6 +2843,8 @@ static const struct {
     {"boss1", test_boss1},
     {"boss2", test_boss2},
     {"boss3", test_boss3},
+    {"boss4", test_boss4},
+    {"boss5", test_boss5},
     {"enemies", test_enemies},
     {"round", test_demo},
     {"session", test_hiscore_place},

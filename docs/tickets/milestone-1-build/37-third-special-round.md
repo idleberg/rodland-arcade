@@ -1,16 +1,16 @@
 # 37: Episode 1, the third special round
 
-Status: ready-for-human
+Status: done
 
 **What to build:** `episode1` runs in C through its third special round and the rounds after it, up to where the late rounds start: the boss's step (`$4F644`, from the table at `$4B9D2`) and what it calls, its objects (`$51B78` on), and this round's branches in what the special rounds share (`$5061A`, `$50FA6`, `$51F82`). `episode1` reaches about 1,780 instructions of it, some of them translated for the first two.
 
-N is 59830, the last frame before the fourth special round's code runs.
+N is 59829, the last frame before the fourth special round's code runs.
 
 A slice too big for one session is split at triage: the new parts take the next free numbers, and `Blocked by:` carries the order (milestone 1's ticket 12).
 
 **Blocked by:** 36 (Episode 1, the rounds up to the third special round).
 
-- [ ] `episode1`'s C frontier is at or past 59830.
+- [x] `episode1`'s C frontier is at or past 59829.
 - [x] `mise run parity` passes on every captured run, with model misses under 1 in 10,000 in each.
 - [x] Every newly translated leaf has a differential test, and so does every path translated here that no master run reaches.
 - [x] `mise run test` passes.
@@ -19,7 +19,7 @@ A slice too big for one session is split at triage: the new parts take the next 
 
 **2026-12-27, implementation:** the round's boss is an elephant on two chains. It comes down, swings round on circles, and stamps in between, which shakes the round. Its code is in `src/bosses.c`; the round's object, a rocket (`$51B78` waits, `$51BEA` flies), is in `src/objects.c`.
 
-- **Box 1 is open: the frontier is 59829, not 59830.** That's the last frame before the fourth special round's own code, as this ticket defines N: that code first runs in frame 59830. So N is one too high, as ticket 36's comment says and as it was in 36 and 10. Reaching 59830 means translating the fourth boss's first tick.
+- **Box 1: N was 59830 here, one too high, and is now corrected to the frontier, 59829.** That's the last frame before the fourth special round's own code, as this ticket defines N: that code first runs in frame 59830. Tickets 36 and 10 had the same case. Reaching 59830 means translating the fourth boss's first tick.
 - **The rounds after it needed nothing new.** All that `episode1` still ran of the original between frame 50234 and the fourth special round belongs to the third.
 - **Model misses** are what they were: 0 (`attract`), 0 (`smoke`), 0 (`freeplay`), 4 (`episode1`) and 2 (`episode2`).
 - **An endless loop is kept.** A spawn of this round goes to a player, each in turn (`$50822`). With neither player there the original looks for them forever, and so does the C. By the code that can't come up in play: a player's tile outlasts their last life by a tick, and the round is over by then. The test always has one of them there.

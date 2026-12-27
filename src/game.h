@@ -188,6 +188,8 @@ void animate(uint32_t blk, uint32_t a, uint16_t mask, uint16_t frames);
 void boss1_step(void);
 void boss2_step(void);
 void boss3_step(void);
+void boss4_step(void);
+void boss5_step(void);
 void ball_strikes_part(void);
 void ricochet_strikes_boss(void);
 void rocket_strikes_boss(uint32_t a);

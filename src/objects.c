@@ -1507,7 +1507,7 @@ static void copy_longs(uint32_t entry, uint32_t from, uint32_t to, uint32_t n)
 #define SPECIAL_GONE_2 0x0F6004u
 #define SPECIAL_SHARE 0x0F5ECAu /* round $13's: how many fives of the slots aren't in use */
 
-/* What a special round has in place of the flowers: the first three's bosses. The others' are
+/* What a special round has in place of the flowers: the first five's bosses. The others' are
    on the original. */
 static void special_step(uint16_t special)
 {
@@ -1532,6 +1532,10 @@ static void special_step(uint16_t special)
         boss2_step();
     else if (special == 3)
         boss3_step();
+    else if (special == 4)
+        boss4_step();
+    else if (special == 5)
+        boss5_step();
     else
         call_original_cleared(rd32(0x04B9D2 + 4u * (special - 1u)), 0x04B9B2);
     charge(0x04B9B2, 10);

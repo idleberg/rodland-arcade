@@ -6,7 +6,7 @@ Status: deferred
 
 A slice too big for one session is split at triage: the new parts take the next free numbers, and `Blocked by:` carries the order (milestone 1's ticket 12).
 
-**Blocked by:** 06 (Record episode2), 24 (Episode 1, late rounds and the ending).
+**Blocked by:** 06 (Record episode2), 40 (Episode 1, the ending).
 
 - [ ] `episode2`'s C frontier is at or past its last frame.
 - [ ] `mise run parity` passes on every captured run, with model misses under 1 in 10,000 in each.
