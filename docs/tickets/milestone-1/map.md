@@ -49,7 +49,11 @@ Nothing: milestone 1's work is feature tickets 01–32 in `../milestone-1-build/
 
 ### Upcoming features
 
+With tickets (added 2026-12-28), like the Amiga port's:
+
+- **A launch screen** before the game boots: [post-parity 02](../post-parity/02-launch-screen.md). It comes before netplay after all, since a network game starts from it and ends on it.
+- **Netplay**: post-parity [03](../post-parity/03-host-and-join-from-the-command-line.md), [04](../post-parity/04-the-menu-during-a-network-game.md), [05](../post-parity/05-netplay-on-the-launch-screen.md) and [06](../post-parity/06-network-games-across-systems.md). It doesn't wait for episode 2.
+
 Wanted, but with no tickets yet:
 
-- **Netplay**, like the Amiga port's (`../rodland-port`), only once the port is complete and battle-tested.
-- **A launch menu** before the game boots, like the Amiga port's, last of all and after netplay: play, netplay, difficulty (Easy, Normal, Hard, Hardest) and service mode, which is the original's test mode.
+- **Difficulty** (Easy, Normal, Hard, Hardest) and **service mode**, which is the original's test mode, on the launch screen.
