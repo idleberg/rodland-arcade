@@ -56,9 +56,9 @@ void episode_select(void)
 #define SPECIAL_LOOP 0x004E2Cu
 #define EXTRA_P1 0x005818u
 #define EXTRA_P2 0x006694u
-/* The endings, in STORY_SCENES, are still on the original. */
+#define GAME_WON 0x00778Cu
+/* Episode 2's ending and what comes after either, in STORY_SCENES, are still on the original. */
 
-#define OTHER_EPISODE 0x0F3044u   /* 1: not the default one, so it goes on to the other */
 #define SPECIALS_DONE 0x0F3066u   /* a bit for each special round there has been */
 #define ROUND_WAS 0x0F304Cu       /* the round a special one came after */
 #define FLOWERS_TIMES 0x0F3074u   /* how often the last flower was picked... */
@@ -563,17 +563,17 @@ static uint32_t round_over(void)
     return STORY_SCENES;
 }
 
-/* $4506: the scene of the story that comes after some rounds. Those past round 31 are
-   the endings, on the original from the first test for theirs on, so nothing is charged
-   for that here. */
+/* $4506: the scene of the story that comes after some rounds. Past round 31 it's the ending.
+   Episode 2's, and what comes after either if the game goes on to the other episode, are on
+   the original from the first test for theirs on, so nothing is charged for that here. */
 static uint32_t story_scenes(void)
 {
     static const struct {
         uint32_t blk;
         uint16_t round, music;
-        uint8_t scene; /* 0 for an ending */
+        uint8_t scene; /* 0: on the original */
     } After[2][6] = {
-        {{0x004512, 2, 2, 2}, {0x004532, 9, 3, 3}, {0x004552, 31, 4, 4}, {0x004572, 32, 0, 0}},
+        {{0x004512, 2, 2, 2}, {0x004532, 9, 3, 3}, {0x004552, 31, 4, 4}, {0x004572, 32, 0x12, 5}},
         {{0x0045AC, 2, 0x19, 7},
          {0x0045CE, 7, 0x19, 8},
          {0x0045F0, 12, 0x19, 9},
@@ -592,9 +592,17 @@ static uint32_t story_scenes(void)
         charge(blk, (one && !i ? 2 : 0) + 30);
         if (now) {
             scene = After[!one][i].scene;
-            charge(blk + 0x0A, -2 + 32);
-            sound_reset();
-            charge(blk + 0x16, 30);
+            if (round == 32) { /* the ending */
+                charge(0x00457E, 2 + 38);
+                charge(0x004592, 20);
+                sound_reset();
+                charge(0x004598, 40);
+                wr16(ROUND, 33);
+            } else {
+                charge(blk + 0x0A, -2 + 32);
+                sound_reset();
+                charge(blk + 0x16, 30);
+            }
             wr16(SOUND_REQUEST, After[!one][i].music);
             charge(one ? 0x0045A8 : 0x004686, 10);
             break;
@@ -636,6 +644,12 @@ static uint32_t story_scenes(void)
     if (round == 31)
         return SPECIAL_START;
     charge(0x004758, 2 + 30);
+    if (round == 32) {
+        charge(0x004780, 26);
+        bool on = rd16(OTHER_EPISODE);
+        charge(on ? 0x004788 : 0x0047DC, (on ? -2 : 0) + 10);
+        return on ? STORY_SCENES : GAME_WON;
+    }
     charge(0x004762, -2 + 30);
     charge(0x00476C, -2 + 30);
     return ROUND_START;
@@ -1311,6 +1325,19 @@ static void game_end(void)
     charge(0x0078F0, 16);
 }
 
+/* $778C: the game's over after its ending. */
+static void game_won(void)
+{
+    charge(GAME_WON, 40);
+    wr16(SOUND_REQUEST, 0);
+    sound_update();
+    charge(0x00779A, 20);
+    palette_load_banks();
+    charge(0x0077A0, 20);
+    clear_scroll3();
+    game_end();
+}
+
 /* $7514: nobody's left in. Ten seconds to go on with a credit, which button 1 hurries
    along, then the game is over: returns 0. */
 static uint32_t all_out(void)
@@ -1953,8 +1980,8 @@ static uint32_t extra_bonus(uint32_t p)
 }
 
 /* $3D06: the game, from its scene at at. Returns 0 at its end, or where the original
-   goes on: the endings are still there. The hybrid is called again where they lead
-   back. */
+   goes on: episode 2's ending and what comes after either are still there. The hybrid is
+   called again where they lead back. */
 uint32_t game_session(uint32_t at)
 {
     for (;;) {
@@ -1995,6 +2022,9 @@ uint32_t game_session(uint32_t at)
         case ALL_OUT:
             at = all_out();
             break;
+        case GAME_WON:
+            game_won();
+            return 0;
         default:
             return at;
         }

@@ -138,6 +138,7 @@
 0000749A extra_text_life_off_p2 code
 000074D6 extra_text_points_off_p2 code
 00007514 all_out code
+0000778C game_won code
 000078F2 draw_credits code
 00007962 CREDITS_TEXT data
 000079E4 draw_high_score code
@@ -421,12 +422,15 @@
 00021886 story_scene_2 code
 000218B0 story_scene_3 code
 000218EC story_scene_4 code
+00021916 story_scene_5 code
 0002196E story_scene_6 code
 00021998 story_scene_7 code
 000219C2 story_scene_8 code
 000219EC story_scene_9 code
 00021A16 story_scene_10 code
 00021A40 story_scene_11 code
+00022136 ending_code_picture code
+00023842 ENDING_CODE_PICTURES data
 00025D06 bonus_words code
 00025E3A bonus_words_clear code
 00025E6A BONUS_WORDS_TABLES data

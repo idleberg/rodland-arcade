@@ -77,8 +77,8 @@ void player2_clear(void) { player_clear(0x00E5AA, 0x0F8450, 0x0F41A4, 0xFFFD); }
 
 /* The text scenes, through the table at $217F2: pages of text, typed a character at
    a time over a picture. Scene 0 is attract's story, 1 and 6 start a game, in episode
-   1 and 2, and those after them come between its rounds. The endings, 5 and 12 on, are
-   on the original. */
+   1 and 2, 5 is episode 1's ending, and the others come between its rounds. Episode 2's
+   ending and what comes after either, 12 on, are on the original. */
 #define STORY_SCENE 0x0F6382u /* the scene's offset in the tables */
 #define STORY_PAGES 0x0F6384u
 #define STORY_TICKS 0x0F6386u /* on this page */
@@ -99,7 +99,7 @@ static const struct {
     uint8_t pages;
 } Story[12] = {
     {0x021832, 0x023AD2, 4}, {0x02185C, 0x023AD2, 3}, {0x021886, 0x023AD2, 1},
-    {0x0218B0, 0x023CD2, 3}, {0x0218EC, 0x023CD2, 2}, {0, 0, 0},
+    {0x0218B0, 0x023CD2, 3}, {0x0218EC, 0x023CD2, 2}, {0x021916, 0x023CD2, 4},
     {0x02196E, 0x023ED2, 4}, {0x021998, 0x023ED2, 1}, {0x0219C2, 0x023ED2, 2},
     {0x0219EC, 0x023ED2, 6}, {0x021A16, 0x023ED2, 2}, {0x021A40, 0x0240D2, 4},
 };
@@ -184,6 +184,38 @@ static bool story_next_page(void)
     return done;
 }
 
+/* The rest of $21916, the ending: its last page is left out if the game goes on to the other
+   episode. Under that page's picture, the code that chooses the other episode comes up
+   after a while. Returns the page's colours. */
+static uint32_t story_ending(void)
+{
+    if (rd16(OTHER_EPISODE)) {
+        charge(0x02192E, -2 + 20);
+        wr16(STORY_PAGES, 3);
+    }
+    charge(0x021936, 82);
+    if (rd16(STORY_PAGE) != 3)
+        return Story[5].colours;
+    charge(0x021958, 2 + 42);
+    if (rd16(STORY_HOLD) == 0x140) {
+        charge(0x022136, 42);
+        charge(0x022146, -2 + 8);
+        charge(0x02214A, 80);
+        uint32_t src = rd32(0x02384A + 4u * (rd16(EPISODE) - 1u));
+        for (uint32_t c = 0; c < 5; c++) {
+            for (uint32_t r = 0; r < 16; r++, src += 2) {
+                if (r % 4 == 0)
+                    charge(0x022168, 90);
+                wr16(0x094014 + 2 * c + 0x20 * r, rd16(src));
+            }
+            charge(0x022184, 4 + 26);
+        }
+        charge(0x022190, 4 + 10);
+    } else
+        charge(0x02196A, 2 + 10);
+    return 0x0242D2;
+}
+
 /* $217DC for scene 0, and each of the others where the original has it: starts scene
    n, or runs one tick of it. True once it's over. The original takes start and returns
    the end in D7. */
@@ -191,12 +223,13 @@ bool story_step(unsigned n, bool start)
 {
     if (!n)
         charge(0x0217DC, 64);
-    charge(Story[n].entry, n == 3 || n == 11 ? 122 : 102);
+    bool ending = n == 5;
+    charge(Story[n].entry, ending ? 66 : n == 3 || n == 11 ? 122 : 102);
     wr16(STORY_SCENE, (uint16_t)(4 * n));
     wr16(STORY_PAGES, Story[n].pages);
-    wr16(STORY_TYPE_MASK, 7);
-    wr16(STORY_TYPE_SHIFT, 2);
-    uint32_t colours = Story[n].colours;
+    wr16(STORY_TYPE_MASK, ending ? 15 : 7);
+    wr16(STORY_TYPE_SHIFT, ending ? 3 : 2);
+    uint32_t colours = ending ? story_ending() : Story[n].colours;
     if (rd16(STORY_PAGE) == 1) { /* the second page of these two is different */
         if (n == 3) {
             charge(0x0218E2, 2 + 22);

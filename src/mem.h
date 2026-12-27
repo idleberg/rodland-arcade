@@ -43,7 +43,8 @@ extern uint8_t mem[MEM_SIZE];
 #define GAME_ACTIVE 0x0F300Eu
 #define DIFFICULTY 0x0F3010u
 #define INPUT_CODE_STEP 0x0F3018u
-#define SOUND_MUSIC 0x0F3020u /* the music's code, in group 0 */
+#define SOUND_MUSIC 0x0F3020u   /* the music's code, in group 0 */
+#define OTHER_EPISODE 0x0F3044u /* 1: not the default one, so it goes on to the other */
 #define EPISODE 0x0F3046u
 #define EPISODE_SELECT 0x0F3048u
 #define ROUND 0x0F304Au         /* from 1, or -SPECIAL_ROUND in a special one */

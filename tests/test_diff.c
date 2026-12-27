@@ -553,7 +553,8 @@ static bool test_sound(void)
 
 /* The two screens that take start in D7, and return their end there. */
 static bool Done;
-static unsigned StoryScene; /* 0-11, but 5 */
+static unsigned StoryScene; /* 0-11 */
+static bool GoesOn;         /* to the other episode, after the ending */
 static void port_story_scene(void) { Done = story_step(StoryScene, In[7] != 0); }
 static void port_hiscore_screen_step(void) { Done = hiscore_screen_step(In[7] != 0); }
 
@@ -578,6 +579,7 @@ static void setup_attract(void)
 
 static bool story_case(const char *name, uint32_t start)
 {
+    wr16(0x0F3044, GoesOn);
     /* 0 by its table, as attract has it */
     uint32_t entry = StoryScene ? rd32(0x0217F2 + 4 * StoryScene) : 0x0217DC;
     In[7] = start;
@@ -600,20 +602,22 @@ static void setup_story(uint16_t page)
 static bool test_story(void)
 {
     bool ok = true;
-    static const uint16_t Pages[12] = {4, 3, 1, 3, 2, 0, 4, 1, 2, 6, 2, 4};
-    for (int s = 0; s < 12; s++) {
-        if (!Pages[s]) /* 5's an ending */
-            continue;
+    static const uint16_t Pages[12] = {4, 3, 1, 3, 2, 4, 4, 1, 2, 6, 2, 4};
+    /* the hold's last two ticks, and those around the one that ends the ending */
+    static const uint16_t Hold[] = {1, 2, 0x13F, 0x140, 0x141};
+    for (int k = 0; k < 13; k++) { /* 5, the ending, both ways */
+        int s = k < 12 ? k : 5;
         StoryScene = (unsigned)s;
+        GoesOn = k == 12;
         setup_attract();
         ok &= story_case("story_step, start", 0xFFFF);
         for (uint16_t page = 0; page < Pages[s]; page++) {
             setup_story(page);
             wr16(0x0F638A, 0);
             ok &= story_case("story_step, new page", 0);
-            for (uint16_t hold = 1; hold < 3; hold++) {
+            for (int i = 0; i < 5; i++) {
                 setup_story(page);
-                wr16(0x0F6390, hold);
+                wr16(0x0F6390, Hold[i]);
                 ok &= story_case("story_step, hold", 0);
             }
             /* every character, up to the 0 that sets the hold */
@@ -627,6 +631,7 @@ static bool test_story(void)
         }
     }
     StoryScene = 0;
+    GoesOn = false;
     /* button 1, for each player, up to the tick that skips the page */
     for (uint16_t down = 0; down < 4; down++)
         for (int p = 0; p < 2; p++)
@@ -2699,9 +2704,9 @@ static bool test_session_next(void)
 }
 
 /* A tick of each special round, and its end: the bonus for a boss or for the story, and
-   the round it came after put back. Past round 31 that leads to an ending, on the
-   original; and round 34, where only the other episode's players get, to the last special
-   round. */
+   the round it came after put back. Past round 31 that leads to an ending, but for episode
+   1's on the original, as is what comes after either; and round 34, where only the other
+   episode's players get, to the last special round. */
 static bool test_session_special(void)
 {
     static const uint16_t Special[2][5] = {{1, 2, 3, 7, 0x14}, {0x10, 0x11, 0x12, 0x13, 0x14}};
@@ -2710,7 +2715,7 @@ static bool test_session_special(void)
     static const struct {
         uint16_t was, other; /* the round, and whether the episode isn't the default one */
         uint32_t exit[2];
-    } Ending[] = {{31, 0, {0x004572, 0x004650}},
+    } Ending[] = {{31, 0, {0, 0x004650}}, /* 0: into its scene */
                   {32, 1, {0x00468A, 0x00468A}},
                   {34, 1, {0x00468A, 0x00468A}}};
     bool ok = true;
@@ -2741,7 +2746,10 @@ static bool test_session_special(void)
         wr32(0x0F2FFA, SCROLL1_RAM + 0x10);
         wr32(0x0F3002, SCROLL2_RAM);
         wr32(0x0F300A, SCROLL3_RAM);
-        session_stops(how >= 2 ? 0x004166 : how ? 1 : 0x004E2C, 0x007514, 0, 0, how ? 1 : 2);
+        session_stops(how >= 2 ? 0x004166
+                      : how    ? 1
+                               : 0x004E2C,
+                      0x007514, how >= 3 ? 0x0046EC : 0, 0, how ? 1 : 2);
         if (how == 2) /* a fade out that the second wait has to see through */
             Poke.frame = 64, Poke.a = FADE_OUT, Poke.v = 1;
         if (how >= 3)
@@ -2756,6 +2764,31 @@ static bool test_session_special(void)
         wr16(ROUND, 34);
         session_stops(0x004E2C, 0, 0, 0, 1);
         ok &= session_case("game_session, the last special round", 0x0047E0);
+    }
+    return ok;
+}
+
+/* Episode 1's ending, with the button left alone or hurrying it along: it's the end of the
+   game, or leads on to the other episode, on the original. */
+static bool test_session_ending(void)
+{
+    bool ok = true;
+    char name[64];
+    for (int k = 0; k < 4; k++) {
+        uint16_t other = k & 1;
+        setup_in_round(0);
+        wr16(ROUND, 32);
+        wr16(0x0F3044, other);
+        wr16(IO_P1, k & 2 ? 0xFFEF : 0xFFFF);
+        wr32(HISCORE_BEST, 0);
+        wr32(HISCORE_BEST + 4, 0);
+        wr32(P1_SCORE, 0x100);
+        wr32(P2_SCORE, 0x100);
+        session_stops(0x004166, 0x0047E0, 0, 0, 1);
+        if (other)
+            ExitAt = 0x00468A;
+        snprintf(name, sizeof name, "game_session, the ending, other %d, button %d", other, k >> 1);
+        ok &= session_case(name, 0x004506);
     }
     return ok;
 }
@@ -2926,6 +2959,7 @@ static bool test_session(void)
     ok &= test_session_tick();
     ok &= test_session_next();
     ok &= test_session_special();
+    ok &= test_session_ending();
     ok &= test_session_flowers();
     ok &= test_session_extra();
     ok &= test_session_over();

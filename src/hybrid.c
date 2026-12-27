@@ -138,6 +138,7 @@ static const struct {
     {0x004506, game_session_regs, false},
     {0x0047E0, game_session_regs, false},
     {0x007514, game_session_regs, false},
+    {0x00778C, game_session_regs, false},
     {0x0078F2, draw_credits_regs, false},
     {0x0079E4, draw_high_score, false},
     {0x007A7E, high_score_load, false},
