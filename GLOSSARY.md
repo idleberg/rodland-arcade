@@ -80,6 +80,10 @@ _Avoid_: latch error, sound miss
 
 ### Shell
 
+**Host**:
+What the translated game runs on in place of the arcade board: the clock, the interrupts, the sound CPU, and an answer to each call the C makes to the original. There are two, and a program has one of them: the hybrid, which runs those calls on Musashi, and the release build's, which has nothing of the original.
+_Avoid_: platform, backend, runtime
+
 **Shell**:
 The program around the game that the player sees: the window, input, audio, the config, the menu, and the call the game makes at each line 240. The hybrid's dev play and the release build share it. Parity has its own line-240 call.
 _Avoid_: frontend

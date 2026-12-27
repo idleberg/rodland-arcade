@@ -1,4 +1,4 @@
-/* The hybrid as dev play runs it: no trace, so the two programs only have each
+/* Either host as it's played: no trace, so the two programs only have each
    other. Needs the romset: 77 (skip) without it. */
 #undef NDEBUG
 #include <assert.h>
@@ -9,7 +9,7 @@
 
 #include "chips.h"
 #include "game.h"
-#include "hybrid.h"
+#include "host.h"
 #include "mem.h"
 #include "soundprog.h"
 
@@ -18,7 +18,9 @@
 #define LAST 1740
 #define COIN1 0x40
 #define START1 0x01
+#define DOWN 0x04
 #define DSW 0xBFFF
+#define FREE_PLAY 0xB8FF
 
 static romset Rs;
 static uint16_t Echo[LAST + 1]; /* by line 240 of each frame */
@@ -75,14 +77,40 @@ static void test_every_frame_has_its_audio(void)
     assert(YmLoud);
 }
 
+/* START from the title, the code for the other episode on the start screen, and START. */
+static void choose_episode(void)
+{
+    static const long Downs[3] = {260, 270, 280};
+    uint16_t p1 = 0xFFFF;
+    for (int i = 0; i < 3; i++)
+        if (Frame >= Downs[i] && Frame < Downs[i] + 4)
+            p1 &= (uint16_t)~DOWN;
+    bool start = (Frame >= 200 && Frame < 206) || (Frame >= 300 && Frame < 306);
+    wr16(IO_SYSTEM, start ? (uint16_t)~START1 : 0xFFFF);
+    wr16(IO_P1, p1);
+    wr16(IO_P2, 0xFFFF);
+}
+
+static void test_the_code_for_episode_2_works_only_where_it_can_be_played(void)
+{
+    Frontend = choose_episode;
+    host_init(&Rs, FREE_PLAY);
+    host_run(400);
+    assert(rd16(GAME_ACTIVE)); /* the second START was taken either way */
+    assert(rd16(EPISODE) == (HasEpisode2 ? 2 : 1));
+    assert(rd16(OTHER_EPISODE) == HasEpisode2);
+    assert(rd16(INPUT_CODE_STEP) == 0);
+    Frontend = line240;
+}
+
 static void start_a_game(bool audio)
 {
     YmSamples = OkiSamples[0] = OkiSamples[1] = 0;
     YmLoud = OkiLoud = 0;
     Playing = true;
     ChipsRender = audio;
-    hybrid_init(&Rs, DSW);
-    hybrid_run(400);
+    host_init(&Rs, DSW);
+    host_run(400);
 }
 
 /* Off, as parity runs it. The dead part of main's stack, which ends at SPRITE_TABLE, keeps
@@ -115,19 +143,20 @@ int main(void)
     char err[1024];
     const char *dir = SDL_getenv("RODLAND_ROMSET");
     if (!dir) {
-        puts("hybrid: skipped, no romset (RODLAND_ROMSET)");
+        puts("host: skipped, no romset (RODLAND_ROMSET)");
         return 77;
     }
     if (!romset_load(dir, &Rs, err, sizeof err)) {
-        fprintf(stderr, "hybrid: %s\n", err);
+        fprintf(stderr, "host: %s\n", err);
         return 1;
     }
     Frontend = line240;
-    hybrid_init(&Rs, DSW);
-    hybrid_run(LAST);
+    host_init(&Rs, DSW);
+    host_run(LAST);
     test_after_a_sound_reset_the_echo_takes_as_long_as_in_mame();
     test_every_frame_has_its_audio();
     test_with_audio_or_without_both_programs_run_the_same();
     test_the_chips_are_silent_while_held_in_reset();
+    test_the_code_for_episode_2_works_only_where_it_can_be_played();
     return 0;
 }

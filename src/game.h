@@ -15,7 +15,7 @@ extern bool NoSlowdown;
    block's original address and the cycles tools/charges gives it. */
 void charge(uint32_t block, unsigned cycles);
 
-/* Defined by the host, the hybrid for now: called by charge() once the clock
+/* Defined by the host (host.h): called by charge() once the clock
    has moved on. Ends the frame there when line 240 is due, and takes the
    interrupts that are. */
 void at_block(uint32_t block);
@@ -23,7 +23,13 @@ void at_block(uint32_t block);
 /* Also the host's: the 68000's registers and modes, which translated code
    leaves alone, and the code still on the original. The call sites of
    call_original and jump_original are what milestone 1 leaves out, episode 2
-   and the test mode, as are the addresses game_session hands back. */
+   and the test mode, as are the addresses game_session hands back. The release
+   build has no 68000 and no original: a call to it stops the program, but for
+   attract_loop's, which starts a game (release.c). */
+
+/* Also the host's: false where it hasn't got episode 2, so the start screen's code for the
+   other episode does nothing. */
+extern const bool HasEpisode2;
 
 /* Runs the original routine at addr on the registers as they stand, as its
    jsr would, and returns when it does. ret is that jsr's return address: it's
@@ -141,6 +147,7 @@ void player2_clear(void);
 void player1_init(void);
 void player2_init(void);
 void hiscore_check(void);
+#define GAME_START 0x003D06u /* where a game starts */
 uint32_t game_session(uint32_t at);
 void episode_select(void);
 void draw_credits(uint16_t ticks);

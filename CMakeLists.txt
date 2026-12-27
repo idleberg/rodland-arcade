@@ -11,6 +11,9 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
 
+# MSVC's runtime goes in the binary: else players need its redistributable.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 # SDL3, static, for the playable executable only. Fetched before our C
 # standard and warning flags: SDL's warnings aren't ours to fix.
 include(FetchContent)
@@ -48,7 +51,7 @@ add_library(game STATIC src/game.c src/boot.c src/vblank.c
   src/video.c)
 target_include_directories(game PUBLIC src)
 
-# The shell (ADR 0012), around the hybrid now and the release build later.
+# The shell (ADR 0012), around the game on either host.
 add_library(shell STATIC src/shell.c src/config.c src/audio.c)
 target_include_directories(shell PUBLIC src)
 target_link_libraries(shell PUBLIC game romset PRIVATE chips)
@@ -122,13 +125,31 @@ target_include_directories(chips PUBLIC src)
 target_link_libraries(chips PRIVATE ym)
 add_library(cover STATIC src/cover.c)
 target_include_directories(cover PUBLIC src)
+# The two hosts (src/host.h). A program links one: the hybrid, or the release build's, which is
+# all C.
 add_library(hybrid STATIC src/hybrid.c src/soundcpu.c)
 target_link_libraries(hybrid PUBLIC game timing romset chips PRIVATE ym cover)
+add_library(release STATIC src/release.c src/soundcpu.c)
+target_link_libraries(release PUBLIC game romset chips PRIVATE ym)
 
-# Dev play: the game in a window, on the hybrid. The release build, rodland,
-# comes back once nothing calls Musashi (milestone 1 build, ticket 28).
+# The game in a window: dev play, on the hybrid, and rodland, which is what ships.
 add_executable(rodland_dev src/main.c)
 target_link_libraries(rodland_dev PRIVATE shell hybrid)
+add_executable(rodland WIN32 MACOSX_BUNDLE src/main.c)
+target_link_libraries(rodland PRIVATE shell release)
+
+# What a release's archives hold (.github/workflows/release.yml). The app has the notices inside
+# too, so that they travel with it.
+set(RODLAND_VERSION 0 CACHE STRING "The release's, for the macOS app")
+set(NOTICES THIRD-PARTY-NOTICES.txt LICENSE.md)
+if(APPLE)
+  target_sources(rodland PRIVATE ${NOTICES})
+  set_source_files_properties(${NOTICES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  set_target_properties(rodland PROPERTIES OUTPUT_NAME Rod-Land
+    MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/src/Info.plist.in)
+endif()
+install(TARGETS rodland RUNTIME DESTINATION . BUNDLE DESTINATION .)
+install(FILES ${NOTICES} DESTINATION .)
 
 # miniz, for the zips the romset loader reads, and for the packed reference that
 # capture writes and parity reads (ADR 0007). The release zip is the amalgamated
@@ -170,12 +191,26 @@ add_test(NAME ym COMMAND test_ym)
 add_executable(test_chips tests/test_chips.c)
 target_link_libraries(test_chips PRIVATE chips)
 add_test(NAME chips COMMAND test_chips)
-add_executable(test_hybrid tests/test_hybrid.c)
-target_link_libraries(test_hybrid PRIVATE hybrid romset)
-add_test(NAME hybrid_data COMMAND test_hybrid)
-set_tests_properties(hybrid_data PROPERTIES SKIP_RETURN_CODE 77)
+foreach(host hybrid release)
+  add_executable(test_host_${host} tests/test_host.c)
+  target_link_libraries(test_host_${host} PRIVATE ${host})
+  add_test(NAME ${host}_data COMMAND test_host_${host})
+  set_tests_properties(${host}_data PROPERTIES SKIP_RETURN_CODE 77)
+endforeach()
+add_executable(frames_hybrid tests/test_release.c)
+target_link_libraries(frames_hybrid PRIVATE hybrid)
+add_executable(test_release tests/test_release.c)
+target_link_libraries(test_release PRIVATE release)
+foreach(run attract smoke freeplay episode1 game)
+  set(log ${CMAKE_SOURCE_DIR}/tests/fixtures/${run}.log)
+  if(run STREQUAL game) # no log: one that goes on to the ending
+    set(log game)
+  endif()
+  add_test(NAME release_${run} COMMAND test_release ${log} $<TARGET_FILE:frames_hybrid>)
+  set_tests_properties(release_${run} PROPERTIES SKIP_RETURN_CODE 77 PROCESSORS 2)
+endforeach()
 add_executable(test_shell tests/test_shell.c)
-target_link_libraries(test_shell PRIVATE shell hybrid)
+target_link_libraries(test_shell PRIVATE shell release)
 add_test(NAME shell COMMAND test_shell)
 # a menu that never closes waits for ever
 set_tests_properties(shell PROPERTIES TIMEOUT 60)

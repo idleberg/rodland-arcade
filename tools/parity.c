@@ -418,13 +418,13 @@ int main(int argc, char **argv)
         die("a SHOT past the last frame of ", log);
 
     ChipsRender = false;
-    hybrid_init(&Rs, dsw);
+    host_init(&Rs, dsw);
     for (int i = 0; i < 3; i++)
         wr16(0x080000 + 2u * (unsigned)i, Frames[1].in[i]);
     sync_for(1);
     Frontend = frontend;
     uint64_t t0 = SDL_GetTicksNS();
-    hybrid_run(Last);
+    host_run(Last);
     double s = (double)(SDL_GetTicksNS() - t0) / 1e9;
 
     printf("parity: frames 1-%ld match in all %ld settled frames%s (%.1f s)\n", Last, Compared,

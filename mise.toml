@@ -23,6 +23,15 @@ depends = ["build"]
 run = 'build/extract "${RODLAND_ROMSET:?set it in mise.local.toml, see ticket 02}" out'
 
 [tasks.play]
+description = "Play the release build: play [the ROM's folder]"
+depends = ["build"]
+run = '''
+app=build/rodland
+[ "$(uname)" != Darwin ] || app=build/Rod-Land.app/Contents/MacOS/Rod-Land
+"$app"'''
+
+[tasks.play-dev]
+description = "Play the hybrid dev build, which has episode 2 (ADR 0009): play-dev [the ROM's folder]"
 depends = ["build"]
 run = "build/rodland_dev"
 
@@ -184,6 +193,6 @@ rm -rf work/coverage && mkdir -p work/coverage
   echo "coverage: $name failed, or was skipped for want of the romset or a reference" >&2
   exit 1
 ' sh || exit
-# hybrid.c only has the ways into Musashi, not a call the game makes
-build/coverage re/dead.txt $(ls src/*.c | grep -vx src/hybrid.c) work/coverage/*
+# the hosts only have what answers the game's calls to the original, not a call it makes
+build/coverage re/dead.txt $(ls src/*.c | grep -vx -e src/hybrid.c -e src/release.c) work/coverage/*
 '''

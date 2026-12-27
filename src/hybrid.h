@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "romset.h"
+#include "host.h"
 
 /* The hybrid dev build (ADR 0009): the original boots from reset on Musashi
    over the port's mem, and each translated routine is trapped to its C by
@@ -14,10 +14,14 @@
    runs beside it (soundcpu.h), caught up at each command, echo read and reset
    and at each line 240 (ADR 0011). Never shipped. */
 
-#define FRAME_CYCLES (406 * 263)
 #define SYNC_WINDOW 256     /* how far sync may move line 240 from the model's */
 #define WAIT_SPIN 0x000724u /* wait_vblank's spin: IRQ 2 in it makes a settled frame */
 #define WAIT_END 0x000736u
+
+#define SND_POLL 0x0004AAu     /* main_loop's timer poll: line 240 in it makes a settled */
+#define SND_POLL_END 0x0004B4u /* sound frame */
+
+static inline bool snd_polling(uint32_t pc) { return pc >= SND_POLL && pc <= SND_POLL_END; }
 
 /* A change of $84300 bit 4, which holds the sound CPU in reset. */
 typedef struct {
@@ -48,7 +52,6 @@ typedef struct {
 } hybrid_sync;
 
 extern hybrid_sync Sync;
-extern long Frame;    /* line-240 passes since power-on */
 extern long Misses;   /* frames where sync overrode the model (model misses) */
 extern long Frontier; /* the C frontier: the last frame Musashi ran none of the main
                          program through, frame n being from line 240 n to the next;
@@ -62,20 +65,6 @@ extern long SndMisses;       /* frames where only one of the two sound programs 
 extern long SndSettled;      /* frames where the reference's was */
 extern long HandshakeMisses; /* where sync overrode a command, an echo or a reset's frame */
 
-extern bool Traps;             /* run the translations; else Musashi runs everything */
-extern void (*Frontend)(void); /* called at each line 240, before IRQ 2 is taken, with
-                                  the frame's audio in ChipsAudio */
-
-/* Powers on at line 240 with both programs and the DIP word. The OKIs go on reading
-   their samples from rs. */
-void hybrid_init(const romset *rs, uint16_t dsw);
-
-/* The board's reset: both programs start over, as frame 0. RAM and the DIP
-   word stay as they are. */
-void hybrid_reset(void);
-
-/* Runs until the frontend has been called for frame last, above 0. Once per
-   hybrid_init or hybrid_reset: it leaves the C where it was. */
-void hybrid_run(long last);
+extern bool Traps; /* run the translations; else Musashi runs everything. Set before host_init */
 
 #endif

@@ -7,7 +7,7 @@
 
 #include "chips.h"
 #include "config.h"
-#include "hybrid.h"
+#include "host.h"
 #include "mem.h"
 #include "shell.h"
 
@@ -578,16 +578,16 @@ static void test_reset_boots_the_game_again(void)
 {
     static uint8_t fresh[MEM_SIZE], before[MEM_SIZE];
     Frontend = idle;
-    hybrid_init(&Rs, 0xB8FF);
-    hybrid_run(1000);
+    host_init(&Rs, 0xB8FF);
+    host_run(1000);
     memcpy(fresh, mem, MEM_SIZE);
-    hybrid_init(&Rs, 0xB8FF);
-    hybrid_run(3000);
+    host_init(&Rs, 0xB8FF);
+    host_run(3000);
     assert(memcmp(mem, fresh, MEM_SIZE) != 0);
     memcpy(before, mem, MEM_SIZE);
-    hybrid_reset();
+    host_reset();
     assert(memcmp(mem, before, MEM_SIZE) == 0);
-    hybrid_run(1000);
+    host_run(1000);
     int differ = 0;
     for (uint32_t a = 0; a < MEM_SIZE; a++)
         if (mem[a] != fresh[a]) {

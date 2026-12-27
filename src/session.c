@@ -18,7 +18,7 @@ static void tile_columns(uint32_t blk, uint32_t dst, unsigned cols, unsigned row
 }
 
 /* $29D2, once a tick of the start screen: three inputs choose the other episode, and
-   put its number on the title. */
+   put its number on the title. Without episode 2 they only start over. */
 void episode_select(void)
 {
     charge(0x0029D2, 30);
@@ -29,7 +29,9 @@ void episode_select(void)
     charge(blk + 0x16, 18);
     match_input_code(two ? 0x002B7E : 0x002B84);
     charge(blk + 0x1A, 34);
-    if (rd16(INPUT_CODE_STEP) >= 3) {
+    if (rd16(INPUT_CODE_STEP) >= 3 && !HasEpisode2)
+        wr16(INPUT_CODE_STEP, 0);
+    else if (rd16(INPUT_CODE_STEP) >= 3) {
         charge(blk + 0x28, 2 + 98);
         charge(blk + 0x40, -2 + 46);
         charge(blk + 0x52, -2 + 20);
@@ -43,8 +45,7 @@ void episode_select(void)
 }
 
 /* The game's scenes, by where the original has them. Each returns the next, and
-   game_session runs them until one it doesn't have. */
-#define GAME_START 0x003D06u
+   game_session runs them until one it doesn't have. The first is GAME_START. */
 #define ROUND_START 0x004166u
 #define ROUND_LOOP 0x004382u
 #define ROUND_OVER 0x0044D2u

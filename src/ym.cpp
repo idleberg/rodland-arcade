@@ -46,7 +46,7 @@ board Board;
 ymfm::ym2151 Chip(Board);
 } // namespace
 
-/* The clock may start over from 0 after it (hybrid_reset), so nothing stays busy. */
+/* The clock may start over from 0 after it (host_reset), so nothing stays busy. */
 void ym_reset(void)
 {
     Chip.reset();

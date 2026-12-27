@@ -3,6 +3,7 @@
 #include "hybrid.h"
 
 #include <setjmp.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "actors.h"
@@ -16,9 +17,6 @@
 #define SENTINEL 0xFFFFF0u /* return address past the 20-bit bus: never real code */
 #define ROM_END 0x060000u
 #define IO_SOUND_ECHO 0x080008u /* the sound CPU's echo of VREG_SOUND_LATCH */
-#define IRQ_ENTRY (44 + 9)      /* MAME's is 44 + 6..15 (docs/research/cpu-timing.md) */
-#define IRQ3_AT (39 * 406)      /* line 16, from line 240 */
-#define IRQ1_AT (119 * 406)     /* line 96 */
 #define WAIT_VBLANK 0x00071Eu   /* its first instruction clears VBLANK_FLAG */
 #define WAIT_CLR 20             /* ...and takes this long */
 #define IRQ2_HANDLER 0x000420u  /* its first instruction writes VBLANK_FLAG */
@@ -26,10 +24,8 @@
 #define STAMP_SKEW 8            /* from that write, as MAME stamps it, to its instruction's end */
 
 /* Where in an instruction its register access is. Main's, on Musashi, comes after two
-   words, as a rule, and the clock is still at its start then. The sound CPU's comes 7 sound
-   cycles in, so one that starts later than that before main's access comes after it. */
+   words, as a rule, and the clock is still at its start then. */
 #define MUSASHI_ACCESS 8
-#define SOUND_ACCESS 6    /* main cycles */
 #define HANDSHAKE_GAP 257 /* a handshake sends its command every 102 cycles or so */
 
 hybrid_sync Sync;
@@ -37,6 +33,7 @@ long Frame, Misses, Frontier;
 long SndMisses, SndSettled, SndFrontier, Handshakes, HandshakeMisses;
 bool SndPolling;
 bool Traps = true;
+const bool HasEpisode2 = true;
 void (*Frontend)(void);
 
 static unsigned reg(int r) { return m68k_get_reg(NULL, (m68k_register_t)r); }
@@ -200,7 +197,9 @@ static bool MainHold;            /* $84300 bit 4 as main last wrote it */
 static long ResetsAhead;         /* main's changes of it, less the reference's so far */
 static long ResetsCounted;       /* ...as a miss was last counted for it */
 static bool Ran;                 /* Musashi has run some of the main program */
-static long Last;                /* the frame hybrid_run runs to... */
+static bool SndRan;              /* ...and of the sound program */
+static bool SndActive;           /* Musashi is the sound CPU now */
+static long Last;                /* the frame host_run runs to... */
 static jmp_buf Reached;          /* ...and its way out: attract_loop never returns */
 static int8_t Trap[ROM_END / 2]; /* 1 + the translation of each address, or 0 */
 
@@ -320,6 +319,53 @@ unsigned int m68k_read_memory_32(unsigned int a) { return cpu_read(a, 4); }
 void m68k_write_memory_8(unsigned int a, unsigned int v) { cpu_write(a, v, 1); }
 void m68k_write_memory_16(unsigned int a, unsigned int v) { cpu_write(a, v, 2); }
 void m68k_write_memory_32(unsigned int a, unsigned int v) { cpu_write(a, v, 4); }
+
+/* Musashi's count of the instruction it's in, which running the other CPU inside it would
+   lose. */
+extern int m68ki_initial_cycles, m68ki_remaining_cycles;
+static int Initial, Remaining;
+static void *Main, *Sound; /* its contexts, each while the other runs */
+
+static void sound_enter(void)
+{
+    Initial = m68ki_initial_cycles, Remaining = m68ki_remaining_cycles;
+    m68k_get_context(Main);
+    m68k_set_context(Sound);
+    SndActive = true;
+}
+
+static void sound_leave(void)
+{
+    m68k_get_context(Sound);
+    m68k_set_context(Main);
+    SndActive = false;
+    m68ki_initial_cycles = Initial, m68ki_remaining_cycles = Remaining;
+}
+
+/* The original sound program on Musashi, from its reset. It's on the sound thread, and Musashi
+   is main's while that waits. */
+static void sound_original(void)
+{
+    sound_enter();
+    m68k_pulse_reset();
+    timing_step(); /* only the reset exception: no instruction runs */
+    for (;;) {
+        if (soundcpu_caught_up()) {
+            sound_leave();
+            soundcpu_wait();
+            sound_enter();
+        }
+        SndRan = true;
+        SndPc = reg(M68K_REG_PC);
+        SndClock += timing_step();
+    }
+}
+
+void snd_charge(uint32_t block, unsigned cycles)
+{
+    cover(COVER_SOUND, block);
+    soundcpu_charge(block, cycles);
+}
 
 /* Musashi's set_reg(SR) leaves A7 alone; this swaps stacks as the 68000 does. */
 static void set_sr(unsigned sr)
@@ -631,7 +677,7 @@ void user_mode(uint32_t usp)
     interrupts();
 }
 
-void hybrid_init(const romset *rs, uint16_t dsw)
+void host_init(const romset *rs, uint16_t dsw)
 {
     memset(mem, 0, MEM_SIZE);
     memcpy(mem, rs->main, sizeof rs->main);
@@ -639,16 +685,20 @@ void hybrid_init(const romset *rs, uint16_t dsw)
     for (int i = 0; i < (int)(sizeof Translated / sizeof *Translated); i++)
         Trap[Translated[i].addr / 2] = (int8_t)(i + 1);
     timing_init();
+    if (!Main && (!(Main = malloc(m68k_context_size())) || !(Sound = malloc(m68k_context_size()))))
+        abort();
+    m68k_get_context(Sound); /* as initialised: a 68000 */
+    SndProgram = Traps ? snd_reset : sound_original;
     soundcpu_init(rs->sound, sizeof rs->sound, rs->oki1, rs->oki2);
-    hybrid_reset();
+    host_reset();
 }
 
-void hybrid_reset(void)
+void host_reset(void)
 {
     Line240 = 0; /* MAME powers on at line 240 */
     Frame = Misses = Frontier = 0;
     Pending = Raised = 0;
-    Late = Ran = Jumped = MainHold = false;
+    Late = Ran = SndRan = Jumped = MainHold = false;
     SndMisses = SndSettled = SndFrontier = Handshakes = HandshakeMisses = 0;
     ResetsAhead = ResetsCounted = 0;
     CommandRead = ResetRead = 0;
@@ -659,7 +709,7 @@ void hybrid_reset(void)
     Clock = timing_step(); /* the reset exception's cycles: no instruction runs */
 }
 
-void hybrid_run(long last)
+void host_run(long last)
 {
     Last = last;
     if (!setjmp(Reached))

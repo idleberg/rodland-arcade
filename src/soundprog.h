@@ -75,7 +75,7 @@ static inline void snd_wr32(uint32_t a, uint32_t v)
     snd_wr16(a + 2, (uint16_t)v);
 }
 
-/* The host's, the hybrid for now. */
+/* The host's (host.h). */
 
 /* As main's charge(): called at the top of each basic block, with its original
    address and the cycles tools/charges gives it. It waits there while the sound

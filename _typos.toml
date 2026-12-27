@@ -4,3 +4,6 @@ extend-ignore-re = ["\\b[0-9A-F]{8}\\b", "\\$[0-9A-F]+\\b"]
 
 [default.extend-words]
 BA = "BA" # a sequence opcode, and in addresses, in sound-program.md
+
+[files]
+extend-exclude = ["THIRD-PARTY-NOTICES.txt"] # others' names and words

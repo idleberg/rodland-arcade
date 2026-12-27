@@ -1,10 +1,11 @@
-/* Dev play: the game in the shell, on the hybrid (ADR 0009). Never shipped.
-   usage: rodland_dev [the ROM's folder] */
+/* The game in the shell, on the host it's linked with (src/host.h): rodland ships, and
+   rodland_dev, on the hybrid, never does.
+   usage: rodland [the ROM's folder] */
 #include <limits.h>
 
 #include <SDL3/SDL_main.h>
 
-#include "hybrid.h"
+#include "host.h"
 #include "shell.h"
 
 #define DSW 0xB8FF /* MAME's defaults, but free play */
@@ -17,11 +18,11 @@ int main(int argc, char **argv)
         shell_close();
         return 1;
     }
-    hybrid_init(&rs, DSW);
+    host_init(&rs, DSW);
     Frontend = shell_line240;
     if (setjmp(ShellExit) != SHELL_QUIT) {
-        hybrid_reset(); /* after F3; at first it's done already */
-        hybrid_run(LONG_MAX);
+        host_reset(); /* after F3; at first it's done already */
+        host_run(LONG_MAX);
     }
     shell_close();
     return 0;
