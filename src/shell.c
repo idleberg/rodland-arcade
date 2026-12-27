@@ -485,7 +485,7 @@ static void draw_row(int row, int line, bool selected)
     case OPTIONS:
     case RESET:
     case QUIT:
-        text((33 - (int)SDL_strlen(Main[row])) / 2, line, colour, Main[row]);
+        text(13, line, colour, Main[row]); /* the longest, OPTIONS, is in the middle */
         break;
     case FULLSCREEN:
         SDL_snprintf(value, sizeof value, "Fullscreen <%s>",

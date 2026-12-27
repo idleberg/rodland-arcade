@@ -41,3 +41,5 @@ Left out: pointing and clicking with the mouse, which the Amiga port's launch sc
 - **The Controls page starts at the picture's left edge**, because `START KEYPAD ENTER RIGHTSHOULDER` takes all 32 columns.
 - **Checked with the ROM:** pictures of all three pages over the paused game, with both players' controls, the longest labels, and while binding.
 - **Not checked:** a real gamepad by hand, and CI on Linux and Windows.
+
+**2026-12-27, the main list has changed:** its lines start at one column too, instead of each being centred, which looked uneven. The list as a whole is still in the middle.

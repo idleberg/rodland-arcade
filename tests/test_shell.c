@@ -453,13 +453,13 @@ static void expect_page(int first, int n, const char *const *lines)
     expect_page(first, (int)SDL_arraysize(((const char *const[]){__VA_ARGS__})),                   \
                 (const char *const[]){__VA_ARGS__})
 
-/* As on the Amiga port's launch screen: lines 16 px apart, around y = 112, the main list's each
-   in the middle and the others' from one column. */
+/* As on the Amiga port's launch screen: lines 16 px apart, around y = 112. Each page's start at one
+   column. */
 static void test_the_pages_are_laid_out(void)
 {
     LOOK_AFTER(MAIN, Up);
-    EXPECT_PAGE(11, "             RESUME", "             OPTIONS", "              RESET",
-                "              QUIT");
+    EXPECT_PAGE(11, "             RESUME", "             OPTIONS", "             RESET",
+                "             QUIT");
     LOOK_AFTER(OPTIONS, Down, Pick);
     EXPECT_PAGE(12, "        FULLSCREEN <OFF>", "        VOLUME     <100>", "        CONTROLS");
     LOOK_AFTER(CONTROLS_PAGE, Down, Pick, Down, Down, Pick);
