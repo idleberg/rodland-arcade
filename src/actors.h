@@ -128,6 +128,8 @@
 #define BOSS_X 0x0F0020u      /* layer 2's scroll, where that enemy is */
 #define BOSS_Y 0x0F0024u
 #define SPECIAL_TIME 0x0F3068u /* ticks left for its bonus, or -1 for no limit */
+/* 1 by a player. Or 1 past a side of the screen, and 2 past the top or the bottom. */
+#define TOUCHED 0x0F593Au
 /* The words from here to OBJECTS_GONE are 0 at the start of a tick. The first are counts
    of each kind of object, which the original only keeps. */
 #define OBJECT_COUNTS 0x0F58D2u
@@ -156,6 +158,25 @@ static inline void place(uint32_t a, uint32_t s)
 {
     wr16(s + X, rd16(a + O_X));
     wr16(s + Y, rd16(a + O_Y));
+}
+
+/* The first part of a sprite, but its place. */
+static inline void look(uint32_t s, uint32_t boxes, uint16_t flags)
+{
+    wr16(s + TYPE, boxes ? 0x8071 : 0);
+    if (!boxes)
+        wr16(s + HIT, 0);
+    wr32(s + BOXES, boxes);
+    wr16(s + FLAGS, flags);
+}
+
+/* It's drawn at s: returns where the next one is. count is 0 if its kind has none. */
+static inline uint32_t drawn(uint32_t a, uint32_t s, uint32_t count)
+{
+    if (count)
+        add16(count, 1);
+    wr16(a, rd16(OBJECTS_DRAWN));
+    return s + 16;
 }
 
 static inline uint16_t frame_tile(uint32_t tiles, uint32_t a)

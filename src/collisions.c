@@ -451,6 +451,41 @@ static void player_rod(uint32_t p)
     charge(tail + 0x228, 92);
 }
 
+/* The first of the n sprites from from that touches each player, by the original's code from blk
+   on. */
+static void players_first(uint32_t blk, uint32_t from, uint32_t n, uint32_t boxes)
+{
+    for (uint32_t p = 0; p < 2; p++) {
+        uint32_t a = player(p);
+        unsigned extra = 0;
+        charge(blk, 22);
+        if (!rd16(a + P_IMMUNE)) {
+            charge(blk + 0x08, 2 + 22);
+            if (rd16(a + TILE)) {
+                charge(blk + 0x10, 2 + 20);
+                extra = 4;
+                for (uint32_t b = from; b < from + n * 16; b += 16) {
+                    charge(blk + 0x1A, 22);
+                    if (rd16(b + TILE)) {
+                        charge(blk + 0x22, 2 + 92);
+                        bool hit = touch(a, 0x020802, b, boxes);
+                        charge(blk + 0x3C, 38);
+                        if (hit) {
+                            charge(blk + 0x48, -2 + 50);
+                            keep_hits(a + P_HURT, a, b);
+                            extra = 0;
+                            break;
+                        }
+                    }
+                    charge(blk + 0x56, 26);
+                }
+            }
+        }
+        charge(blk + 0x60, extra + 26);
+    }
+    charge(blk + 0x6A, 4 + 68);
+}
+
 /* $11634: the first of a special round's own objects that touches each player. */
 static void players_spawns(void)
 {
@@ -460,35 +495,7 @@ static void players_spawns(void)
         return;
     }
     charge(0x011644, 2 + 20);
-    for (uint32_t p = 0; p < 2; p++) {
-        uint32_t a = player(p);
-        unsigned extra = 0;
-        charge(0x01164E, 22);
-        if (!rd16(a + P_IMMUNE)) {
-            charge(0x011656, 2 + 22);
-            if (rd16(a + TILE)) {
-                charge(0x01165E, 2 + 20);
-                extra = 4;
-                for (uint32_t b = PART_SPRITES_WERE; b < PART_SPRITES_WERE + 20 * 16; b += 16) {
-                    charge(0x011668, 22);
-                    if (rd16(b + TILE)) {
-                        charge(0x011670, 2 + 92);
-                        bool hit = touch(a, 0x020802, b, 0x020834);
-                        charge(0x01168A, 38);
-                        if (hit) {
-                            charge(0x011696, -2 + 50);
-                            keep_hits(a + P_HURT, a, b);
-                            extra = 0;
-                            break;
-                        }
-                    }
-                    charge(0x0116A4, 26);
-                }
-            }
-        }
-        charge(0x0116AE, extra + 26);
-    }
-    charge(0x0116B8, 4 + 68);
+    players_first(0x01164E, PART_SPRITES_WERE, 20, 0x020834);
 }
 
 /* A sprite of player a's rod, against one of a special round's own objects. */
@@ -755,6 +762,103 @@ static void objects_boss(void)
     charge(0x01294E, 4 + 100);
 }
 
+/* The seventh special round's rocks and flames, or what round $14 has: the first seven objects. */
+#define HAZARDS 7u
+#define HAZARD_BOXES 0x02083Eu
+
+/* $12ADA */
+static void players_hazards(void)
+{
+    charge(0x012ADA, 68);
+    players_first(0x012AE8, SPRITES_WERE, HAZARDS, HAZARD_BOXES);
+}
+
+/* A sprite of player a's rod, against one of those. */
+static bool rod_hazard(uint32_t a, uint32_t rod, uint32_t b)
+{
+    bool there = rd16(rod + TILE);
+    charge(0x012B8E, 22);
+    if (there) {
+        charge(0x012B94, -2 + 116);
+        wr16(rod + TYPE, (uint16_t)(rd16(a + TYPE) + 0x10));
+        bool hit = touch(rod, 0x02085C, b, HAZARD_BOXES);
+        charge(0x012BB6, 38);
+        if (hit)
+            return true;
+    }
+    charge(0x012BC2, (there ? -2 : 0) + 26);
+    return false;
+}
+
+/* $12B58: the first of them that each player's rod touches, which learns of it from its HIT. */
+static void rods_hazards(void)
+{
+    charge(0x012B58, 84);
+    for (uint32_t p = 0; p < 2; p++) {
+        uint32_t a = player(p);
+        unsigned extra = 0;
+        bool hit = false;
+        charge(0x012B66, 22);
+        if (rd16(a + TILE)) {
+            charge(0x012B6E, 2 + 20);
+            for (uint32_t b = SPRITES_WERE; b < SPRITES_WERE + HAZARDS * 16; b += 16) {
+                extra = 0;
+                charge(0x012B78, 22);
+                if (rd16(b + TILE)) {
+                    uint32_t rod = rd32(a + P_ROD);
+                    charge(0x012B80, 2 + 40);
+                    for (int n = 0; n < 3 && !hit; n++)
+                        hit = rod_hazard(a, rod -= 16, b);
+                    if (hit)
+                        break;
+                    extra = 4;
+                }
+                charge(0x012BCC, extra + 26);
+                extra = 4;
+            }
+        }
+        charge(0x012BD6, extra + 26);
+    }
+    charge(0x012BE0, 4 + 84);
+}
+
+/* $12BE6: the rocks' pieces, against the boss. The last one that touches it is the blow. The
+   original's return outside a special round is left out. */
+static void pieces_boss(void)
+{
+    charge(0x012BE6, 98);
+    charge(0x012BF4, 2 + 26);
+    if (rd16(SPECIAL_OVER)) {
+        charge(0x012C9A, 92);
+        return;
+    }
+    charge(0x012BFE, 2 + 26);
+    if (rd16(SPECIAL_HIT) & 0x8000) {
+        charge(0x012C9A, 92);
+        return;
+    }
+    charge(0x012C08, 2 + 20);
+    for (uint32_t a = PART_SPRITES_WERE; a < PART_SPRITES_WERE + 20 * 16; a += 16) {
+        charge(0x012C12, 22);
+        if (rd16(a + TILE)) {
+            charge(0x012C1A, 2 + 84);
+            wr16(BOSS_RECORD + TYPE, 0x8091);
+            wr16(BOSS_RECORD + X, boss_at(0x012C38, BOSS_X));
+            charge(0x012C3C, 52);
+            wr16(BOSS_RECORD + Y, boss_at(0x012C4E, BOSS_Y));
+            charge(0x012C52, 124);
+            bool hit = touch(a, 0x020848, BOSS_RECORD, rd32(0x012A24 + 4u * rd16(BOSS_FRAME)));
+            charge(0x012C74, 38);
+            if (hit) {
+                charge(0x012C80, -2 + 40);
+                wr16(SPECIAL_HIT, rd16(a + TYPE) & 0xF);
+            }
+        }
+        charge(0x012C90, 26);
+    }
+    charge(0x012C9A, 4 + 92);
+}
+
 /* A bsr.w at blk to a routine that only some special rounds have, on the original. */
 static void special(uint32_t blk, uint32_t addr, unsigned cycles)
 {
@@ -795,9 +899,12 @@ static void special_collisions(uint16_t round)
     }
     charge(0x011376, 30);
     if (round == 7) {
-        special(0x011380, 0x012ADA, -2 + 18);
-        special(0x011384, 0x012B58, 18);
-        special(0x011388, 0x012BE6, 18);
+        charge(0x011380, -2 + 18);
+        players_hazards();
+        charge(0x011384, 18);
+        rods_hazards();
+        charge(0x011388, 18);
+        pieces_boss();
         charge(0x01138C, 10);
         return;
     }
@@ -813,8 +920,10 @@ static void special_collisions(uint16_t round)
     charge(0x0113A2, -2 + 10);
     charge(0x0113AE, 30);
     if (round == 0x14) {
-        special(0x0113B8, 0x012ADA, -2 + 18);
-        special(0x0113BC, 0x012B58, 18);
+        charge(0x0113B8, -2 + 18);
+        players_hazards();
+        charge(0x0113BC, 18);
+        rods_hazards();
     }
 }
 

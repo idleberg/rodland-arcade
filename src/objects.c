@@ -7,8 +7,6 @@
 #define RUSHES_COUNT 0x0F58F4u
 #define BLAST_SPOTS 0x0F5926u /* x and y of the four far blasts */
 #define SPLIT_WAY 0x0F5936u
-/* 1 by a player. Or 1 past a side of the screen, and 2 past the top or the bottom. */
-#define TOUCHED 0x0F593Au
 #define STRUCK 0x0F593Cu /* an enemy, at */
 #define STRUCK_X 0x0F5944u
 #define STRUCK_Y 0x0F5946u
@@ -28,25 +26,6 @@
 static uint32_t sprite_was(uint32_t a)
 {
     return SPRITES_WERE + (uint32_t)(int16_t)((rd16(a) - 1) << 4);
-}
-
-/* The first part of a sprite, but its place. */
-static void look(uint32_t s, uint32_t boxes, uint16_t flags)
-{
-    wr16(s + TYPE, boxes ? 0x8071 : 0);
-    if (!boxes)
-        wr16(s + HIT, 0);
-    wr32(s + BOXES, boxes);
-    wr16(s + FLAGS, flags);
-}
-
-/* It's drawn at s: returns where the next one is. count is 0 if its kind has none. */
-static uint32_t drawn(uint32_t a, uint32_t s, uint32_t count)
-{
-    if (count)
-        add16(count, 1);
-    wr16(a, rd16(OBJECTS_DRAWN));
-    return s + 16;
 }
 
 /* $4E208 */
@@ -292,7 +271,7 @@ static void strike_all(uint32_t a, uint32_t blk)
 }
 
 /* $4EF0A: TOUCHED for the sides of the screen. */
-static void touch_sides(uint32_t a)
+void touch_sides(uint32_t a)
 {
     int16_t x = (int16_t)rd16(a + O_X), y = (int16_t)rd16(a + O_Y);
     unsigned at = 0;
@@ -1147,16 +1126,14 @@ static uint32_t split_step(enum split k, uint32_t a, uint32_t s)
 }
 
 /* $4BDB2's call through O_STEP, for the i'th object: what it's doing. Returns where
-   the next sprite goes. The first three bosses' own and the sixth's are in bosses.c, and of the
-   others the first's round has only the ball, the second's the ricochet, and the third's and the
-   sixth's the rocket. The rest of a special round's go to the original, whose branches for them
-   aren't here. */
+   the next sprite goes. Those of the bosses in episode 1 are in bosses.c, and of the others the
+   first's round has only the ball, the second's the ricochet, and the third's and the sixth's the
+   rocket. The other episode's go to the original, whose branches for them aren't here. */
 static uint32_t object_step(uint32_t i, uint32_t a, uint32_t s)
 {
     uint32_t step = rd32(a + O_STEP);
     uint16_t special = rd16(SPECIAL_ROUND);
-    bool spawns = (special && special <= 3) || special == 6;
-    if (spawns && boss_object_step(step, a, &s))
+    if (special && special <= 7 && boss_object_step(step, a, &s))
         return s;
     bool ball = step == 0x04C5A4 || step == 0x04C608 || step == 0x04CA54;
     bool ricochet = step == 0x04CB16 || step == 0x04CC18 || step == 0x04CD7C;
@@ -1514,8 +1491,8 @@ static void copy_longs(uint32_t entry, uint32_t from, uint32_t to, uint32_t n)
 #define SPECIAL_GONE_2 0x0F6004u
 #define SPECIAL_SHARE 0x0F5ECAu /* round $13's: how many fives of the slots aren't in use */
 
-/* What a special round has in place of the flowers: the first six's bosses. The others' are
-   on the original. */
+/* What a special round has in place of the flowers: episode 1's bosses. The others' are on the
+   original. */
 static void special_step(uint16_t special)
 {
     charge(0x04B972, 2 + 54);
@@ -1533,12 +1510,9 @@ static void special_step(uint16_t special)
         return;
     }
     charge(0x04B9A8, 48);
-    static void (*const Boss[6])(void) = {boss1_step, boss2_step, boss3_step,
-                                          boss4_step, boss5_step, boss6_step};
-    if (special <= 6)
-        Boss[special - 1]();
-    else
-        call_original_cleared(rd32(0x04B9D2 + 4u * (special - 1u)), 0x04B9B2);
+    static void (*const Boss[7])(void) = {boss1_step, boss2_step, boss3_step, boss4_step,
+                                          boss5_step, boss6_step, boss7_step};
+    Boss[special - 1]();
     charge(0x04B9B2, 10);
 }
 

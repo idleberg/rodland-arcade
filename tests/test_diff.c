@@ -1170,14 +1170,14 @@ static void setup_touching(uint32_t seed)
     wr16(0x0F3050, 0);
 }
 
-/* What only some of the special rounds have, but the first six's bosses, is still on the
-   original: bare rts's here. */
+/* What only some of the special rounds have, but episode 1's, is still on the original: bare
+   rts's here. */
 static void stub_special(void)
 {
-    static const uint32_t Stub[] = {0x012ADA, 0x012B58, 0x012BE6, 0x012CA0, 0x012D22, 0x058D8C};
-    for (int i = 0; i < 6; i++)
+    static const uint32_t Stub[] = {0x012CA0, 0x012D22, 0x058D8C};
+    for (int i = 0; i < 3; i++)
         wr16(Stub[i], 0x4E75);
-    for (uint32_t i = 6; i < 12; i++) /* the steps, 7 for episode 1 and 5 for 2, but six */
+    for (uint32_t i = 7; i < 12; i++) /* the steps of episode 2's five */
         wr16(rd32(0x04B9D2 + 4 * i), 0x4E75);
 }
 
@@ -1537,8 +1537,8 @@ static bool board_special(bool port, uint32_t at)
     return false;
 }
 
-/* The round's objects over a few ticks, in many layouts; then in each special
-   round, where what only those have is a bare rts, and so is every object. */
+/* The round's objects over a few ticks, in many layouts; then in each special round but episode
+   1's, which have their own below. What only those have is a bare rts, and so is every object. */
 static bool test_objects(void)
 {
     bool ok = true;
@@ -1555,19 +1555,15 @@ static bool test_objects(void)
             ok &= run(name, 0x04B968, objects_step, OBJECTS_CLOBBER, false);
         }
     }
-    for (uint32_t special = 1; special <= 0x14 && ok; special++)
+    for (uint32_t special = 0x10; special <= 0x14 && ok; special++)
         for (uint32_t seed = 0; seed < 20 && ok; seed++) {
-            if (special != 7 && special < 0x10) /* the first have their own */
-                continue;
             setup_objects(seed);
-            uint32_t step = special == 0x14 ? 0x058D8C
-                            : special > 7   ? rd32(0x04B9EE + 4 * (special & 15))
-                                            : rd32(0x04B9D2 + 4 * (special - 1));
+            uint32_t step = special == 0x14 ? 0x058D8C : rd32(0x04B9EE + 4 * (special & 15));
             wr16(step, 0x4E75);
             wr16(0x04CD7C, 0x4E75);
             for (uint32_t i = 0; i < 20; i++)
                 wr32(0x0F5654 + 0x20 * i, 0x04CD7C);
-            wr16(EPISODE, special > 7 && (special != 0x14 || seed & 1) ? 2 : 1);
+            wr16(EPISODE, special != 0x14 || seed & 1 ? 2 : 1);
             wr16(0x0F3050, (uint16_t)special);
             wr16(0x0F5ECA, dice(5));
             wr16(0x0F591E, 0); /* what a drop would be isn't stubbed */
@@ -1895,7 +1891,7 @@ static void setup_last_boss(uint32_t seed, uint16_t special)
     wr16(0x0F5C7E, dice(2));
     wr16(0x0F5CD4, Doing[dice(7)]);
     wr16(0x0F5D10, dice(2));
-    memset(mem + 0x0F5D3C, 0, 14); /* the third one's, as the round's start leaves them */
+    memset(mem + 0x0F5D3C, 0, 0x0F5E5A - 0x0F5D3C); /* the last two's, as the round starts */
 }
 
 /* Its first form, in the fourth. */
@@ -2001,6 +1997,7 @@ static void setup_boss6(uint32_t seed)
     wr16(0x0F5D44, Tail[dice(5)]);
     wr16(0x0F5D46, dice(side ? 3 : 8));
     wr16(0x0F5D48, beaten);
+    memset(mem + 0x0F5D4A, 0, 0x0F5E5A - 0x0F5D4A); /* the next form's, as the round starts */
     wr16(0x0F600E, 0);
     wr32(BOSS_X, (uint32_t)Along[dice(10)] << 16);
     wr32(BOSS_Y, (uint32_t)Height[dice(6)] << 16);
@@ -2013,14 +2010,141 @@ static void setup_boss6(uint32_t seed)
     }
 }
 
-/* Those over a few ticks, likewise, but no further than the forms that are in C. */
+/* What the last one's objects can be doing: a rock falls, and breaks into pieces, which go in a
+   puff; and a flame goes to the ground, after its player, and in a puff. */
+enum { ROCK, ROCK_BREAKS, PIECE, PIECE_PUFF, FLAME, FLAME_AFTER, FLAME_PUFF };
+static const uint32_t Seventh[7] = {0x057F8A, 0x058142, 0x0581F2, 0x05839E,
+                                    0x058796, 0x05896C, 0x058D00};
+
+/* One of those, its sprite of the last tick touched by any of what could have. */
+static void setup_boss7_object(uint32_t i, uint32_t k, bool moves)
+{
+    static const uint16_t Clock[] = {0, 3, 4, 5, 7, 8, 9, 0xF, 0x10, 0x11};
+    static const uint16_t Until[] = {0, 1, 0x33, 0x34, 0x67, 0x68, 0x9B, 0x9C, 0xCF, 0xD0};
+    static const uint16_t Opened[] = {0, 0xF, 0x10, 0x11, 0x20, 0x21, 0x30, 0x31};
+    static const uint16_t EdgeX[] = {3, 4, 5, 0xE, 0x10, 0xEF, 0xF0, 0xF3, 0xF4};
+    static const uint16_t EdgeY[] = {3,    4,    0x10, 0x9F, 0xA0, 0xA1, 0xCE,
+                                     0xCF, 0xD0, 0xDF, 0xE0, 0xFE, 0xFF, 0xFF98};
+    static const uint16_t By[] = {0, 0, 0x8021, 0x8041, 0x8011, 0x8031};
+    uint32_t a = 0x0F5652 + 0x20 * i, p = i / 3;
+    wr16(a, dice(8) ? (uint16_t)(1 + i) : 0xFFFF);
+    wr32(a + 2, Seventh[k]);
+    wr32(a + 6, (uint32_t)(dice(4) ? 0x20 + dice(0xC0) : EdgeX[dice(9)]) << 16 | dice(0x10000));
+    wr32(a + 10, (uint32_t)(dice(3) ? 0x20 + dice(0xC0) : EdgeY[dice(14)]) << 16 | dice(0x10000));
+    wr32(a + 14, dice(2) ? 0x28000 : 0xFFFD8000);
+    wr32(a + 18, dice(2) ? 0x28000 : 0xFFFD8000);
+    wr16(a + 22, dice(0x10));
+    wr16(a + 24, dice(9));
+    wr16(a + 26, dice(3));
+    wr16(a + 28, dice(2));
+    wr16(a + 30, k == ROCK ? dice(2) : 0x10 + 0x10 * dice(2));
+    if (k == ROCK)
+        wr32(a + 18, dice(0x30) << 12);
+    if (k == FLAME) {
+        wr16(a + 22, dice(2) ? 0 : dice(0x21));
+        wr16(a + 24, moves ? dice(2) : Clock[dice(10)]);
+        wr16(a + 28, Opened[dice(8)]);
+        wr16(a + 30, dice(2));
+        wr32(a + 14, (dice(4) - 2u) << 16 | dice(0x10000));
+        wr32(a + 18, 0x10000);
+    }
+    if (k == FLAME_AFTER) {
+        wr16(a + 22, Until[dice(10)]);
+        wr32(a + 14, 0x10000);
+        if (dice(2)) /* about over its player */
+            wr16(a + 6, (uint16_t)(rd16(0x0F412E + 0x80 * p) + dice(3) - 1));
+    }
+    wr16(0x0F596E + 0x10 * i, By[dice(6)]);
+}
+
+/* Its fourth form, in the seventh, at any stage, with rocks or each player's flames, and
+   the pieces. */
+static void setup_boss7(uint32_t seed)
+{
+    static const uint16_t Along[] = {0,    0x10, 0x4F, 0x50,  0x60,  0x78,
+                                     0x80, 0xE0, 0xC0, 0xF90, 0xF98, 0xFF0};
+    static const uint16_t Height[] = {0, 1, 4, 8, 0x1E, 0x1F, 0x20, 0x50};
+    static const uint16_t Form[] = {0, 0xF, 0x10, 0x4F, 0x50, 0x9F, 0xA0, 0xCF, 0xD0};
+    static const uint16_t Shakes[] = {0, 0xF, 0x10, 0x1F, 0x20, 0x27, 0x28, 0x2F, 0x30};
+    static const uint16_t Clock[] = {0,    1,    7,    8,    0xF,  0x10, 0x17, 0x18, 0x1F, 0x20,
+                                     0x37, 0x38, 0x3C, 0x3F, 0x40, 0x44, 0x47, 0x48, 0x7F, 0x80};
+    static const uint16_t Moved[] = {0, 0x2F, 0x30, 0x37, 0x38, 0x77, 0x78, 0x7F, 0x80};
+    static const uint16_t Rested[] = {0, 1, 3, 4, 7, 8, 0xF, 0x10, 0x17, 0x18, 0x1F, 0x20, 0x4F};
+    static const uint16_t Struck[] = {0, 1, 7, 8, 0xF, 0x10};
+    static const uint16_t Look[] = {0, 1, 2, 0xFF};
+    static const uint32_t Speed[] = {0, 0x10000, 0x40000};
+    static const uint16_t Player[] = {0, 0xB, 0xD, 0xE};
+    static const uint16_t To[] = {0xF90, 0xFF0, 0x78, 0x10, 0xF98, 0, 0x60, 0}; /* its places */
+    setup_last_boss(seed, 7);
+    for (uint32_t i = 0; i < 0x100; i++) /* its tiles keep the colours that are there */
+        wr16(SCROLL2_RAM + 2 * i, dice(0x10000));
+    bool beaten = !dice(4), moves = dice(4);
+    uint16_t stage = beaten ? 0x30 + dice(8) : dice(4) ? dice(0x30) : 6 * dice(8);
+    bool falls = stage % 12 == 0, throws = stage % 12 == 6; /* what it can do besides fly */
+    static const uint16_t Doing[] = {0, 2, 2, 3, 6};
+    wr16(0x0F6014, stage > 0x30);
+    wr16(0x0F5CBC, beaten || dice(8) ? 1 : 0);
+    wr16(0x0F5D5C, beaten);
+    wr16(0x0F5D4A, stage);
+    wr16(0x0F5CD4, falls && dice(4) ? 1 : throws && dice(4) ? 4 : Doing[dice(5)]);
+    wr16(0x0F5D28, Form[dice(9)]);
+    wr16(0x0F5D3C, dice(3));
+    wr16(0x0F5D3E, Shakes[dice(9)]);
+    wr16(0x0F5C78, dice(8) ? Rested[dice(13)] : 0x50);
+    wr16(0x0F5C7A, Moved[dice(9)]);
+    wr16(0x0F5C7C, Clock[dice(20)]);
+    wr32(BOSS_X, (uint32_t)(Along[dice(12)] + dice(3) - 1) << 16);
+    if (stage % 6 == 3 && dice(2))
+        wr16(BOSS_X, (uint16_t)(To[stage / 6] + dice(5) - 2));
+    wr32(BOSS_Y, (uint32_t)Height[dice(8)] << 16 | dice(4) << 14);
+    wr32(0x0F6006, Speed[dice(3)]);
+    wr16(0x0F0018, 4 * dice(3));
+    wr16(0x0F001C, 4 * dice(3));
+    wr16(0x0F5D4C, dice(4)); /* the pieces, and whose */
+    wr16(0x0F5C92, !dice(4));
+    wr16(0x0F5D5A, 0x10 + 0x10 * dice(2));
+    wr16(0x0F592A, 0x10 + dice(0xE0));
+    wr16(0x0F592C, 0x10 + dice(0xE0));
+    wr16(0x0F5D4E, dice(4) ? 1 : 0); /* which way it looks */
+    wr16(0x0F5D50, Look[dice(4)]);
+    wr16(0x0F5D56, dice(2) ? 0 : 1 + dice(2)); /* struck */
+    wr16(0x0F5D58, Struck[dice(6)]);
+    wr16(0x0F594A, dice(0x300));
+    wr16(0x0F5CCA, 0x30 + dice(0x24)); /* about beaten, or not */
+    wr16(0x0F5D5E, moves);             /* the flames */
+    for (uint32_t i = 0x0F5D62; i < 0x0F5E54; i += 2)
+        wr16(i, dice(0x10000));
+    wr16(0x0F5E54, dice(2));
+    wr16(0x0F5E56, dice(2));
+    wr16(0x0F5E58, 1 + dice(4));
+    for (uint32_t p = 0; p < 2; p++) {
+        wr16(0x0F412E + 0x80 * p, 0x20 + dice(0xC0));
+        wr16(0x0F4130 + 0x80 * p, dice(4) ? 0xA0 + dice(0x30) : 0xD0);
+        wr16(0x0F414C + 0x80 * p, Player[dice(2) ? 0 : dice(4)]);
+    }
+    scatter(0x0F5AAE, 0x10, 20); /* the pieces' sprites as of the last tick */
+    for (uint32_t i = 0; i < 20; i++)
+        wr16(0x0F5AB0 + 0x10 * i, dice(3) ? 0 : 0x8091);
+    bool flames = dice(2), full = !dice(4);
+    for (uint32_t i = 0; i < 20; i++) {
+        bool piece = i >= 7 || (flames && i == 6);
+        if (full || dice(2))
+            setup_boss7_object(i,
+                               piece    ? PIECE + dice(2)
+                               : flames ? FLAME + dice(3)
+                                        : dice(4),
+                               moves);
+    }
+}
+
+/* Those over a few ticks, likewise. */
 static bool test_last_boss(const char *form, void (*set)(uint32_t))
 {
     bool ok = true;
     char name[64];
     for (uint32_t seed = 0; seed < 4000 && ok; seed++) {
         set(seed);
-        for (int t = 0; t < 3 && ok && rd16(SPECIAL_ROUND) <= 6; t++) {
+        for (int t = 0; t < 3 && ok; t++) {
             snprintf(name, sizeof name, "objects_step, %s, layout %d, tick %d", form, (int)seed, t);
             ok &= run(name, 0x04B968, objects_step, OBJECTS_CLOBBER, false);
         }
@@ -2031,6 +2155,7 @@ static bool test_last_boss(const char *form, void (*set)(uint32_t))
 static bool test_boss4(void) { return test_last_boss("fourth boss", setup_boss4); }
 static bool test_boss5(void) { return test_last_boss("fifth boss", setup_boss5); }
 static bool test_boss6(void) { return test_last_boss("sixth boss", setup_boss6); }
+static bool test_boss7(void) { return test_last_boss("seventh boss", setup_boss7); }
 
 /* What's still on the original below the enemies: the kinds' own routines for a frame
    of their animation and for their shots, but those of the kinds in C. Here they only
@@ -2941,6 +3066,7 @@ static const struct {
     {"boss4", test_boss4},
     {"boss5", test_boss5},
     {"boss6", test_boss6},
+    {"boss7", test_boss7},
     {"enemies", test_enemies},
     {"round", test_demo},
     {"session", test_hiscore_place},
