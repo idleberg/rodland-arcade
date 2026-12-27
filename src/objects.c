@@ -40,10 +40,11 @@ static void look(uint32_t s, uint32_t boxes, uint16_t flags)
     wr16(s + FLAGS, flags);
 }
 
-/* It's drawn at s: returns where the next one is. */
+/* It's drawn at s: returns where the next one is. count is 0 if its kind has none. */
 static uint32_t drawn(uint32_t a, uint32_t s, uint32_t count)
 {
-    add16(count, 1);
+    if (count)
+        add16(count, 1);
     wr16(a, rd16(OBJECTS_DRAWN));
     return s + 16;
 }
@@ -430,20 +431,20 @@ static bool wait_step(uint32_t entry, uint32_t a, uint32_t *s, uint32_t boxes, u
     object_settle(a, *s);
     charge(entry + 0x0A, 18);
     touch_players(a);
-    charge(entry + 0x0E, 150);
+    charge(entry + 0x0E, count ? 150 : 130);
     look(*s, boxes, flags);
     wr16(*s + TILE, tile);
     *s = drawn(a, *s, count);
     if (!rd16(TOUCHED))
         return false;
-    charge(entry + 0x42, 2 + c);
+    charge(entry + (count ? 0x42 : 0x3C), 2 + c);
     wr32(a + O_STEP, next);
     start_over(a);
     return true;
 }
 
 /* $4D77E: points for the player whose object it is. */
-static void object_points(uint32_t a, uint32_t points)
+void object_points(uint32_t a, uint32_t points)
 {
     uint32_t p = (rd16(a + O_WHO) & 0xF0) == 0x20, blk = p ? 0x04D80C : 0x04D79C;
     charge(0x04D77E, 38);
@@ -814,6 +815,45 @@ static uint32_t ricochet_step(uint32_t a, uint32_t s)
     return s;
 }
 
+/* $51BEA: the third special round's rocket, up to its boss. The sixth's branch isn't here
+   yet. */
+static uint32_t rocket_step(uint32_t a, uint32_t s)
+{
+    charge(0x051BEA, 38);
+    add16(OBJECTS_DRAWN, 1);
+    strike_enemies(a, false);
+    charge(0x051BF4, 106);
+    look(s, 0x020920, 0);
+    uint32_t d = heading(0x051C1A, a, s, rd32(a + O_DX));
+    charge(0x051C22, 150);
+    add32(a + O_X, d);
+    add32(a + O_Y, rd32(a + O_DY));
+    place(a, s);
+    animate(0x051C4A, a, 1, 4);
+    charge(0x051C64, 116);
+    wr16(s + TILE, frame_tile(0x051CB2, a));
+    wr16(s + FLAGS, rd16(s + FLAGS) | 0x10);
+    s = drawn(a, s, 0);
+    touch_sides(a);
+    charge(0x051C86, 26);
+    bool side = rd16(TOUCHED), end = side;
+    if (!side) {
+        charge(0x051CBA, 26);
+        end = rd16(STRUCK);
+        if (end) {
+            charge(0x051CC2, -2 + 30);
+            rocket_strikes_boss(a);
+        }
+    }
+    if (end) {
+        charge(0x051C90, (side ? 2 : 0) + 88);
+        wr32(a + O_STEP, 0x04C1B4);
+        start_over(a);
+    }
+    charge(0x051CB0, 16);
+    return s;
+}
+
 /* $4D064: one of eight blasts, two to each side in two rows. The far ones come an
    animation frame later, at the spots the near ones' maker left for them. */
 static uint32_t blast_step(uint32_t a, uint32_t s)
@@ -1103,18 +1143,20 @@ static uint32_t split_step(enum split k, uint32_t a, uint32_t s)
 }
 
 /* $4BDB2's call through O_STEP, for the i'th object: what it's doing. Returns where
-   the next sprite goes. The first two bosses' own are in bosses.c, and of the others the
-   first's round has only the ball, and the second's the ricochet. The rest of a special
-   round's go to the original, whose branches for them aren't here. */
+   the next sprite goes. The first three bosses' own are in bosses.c, and of the others the
+   first's round has only the ball, the second's the ricochet and the third's the rocket. The
+   rest of a special round's go to the original, whose branches for them aren't here. */
 static uint32_t object_step(uint32_t i, uint32_t a, uint32_t s)
 {
     uint32_t step = rd32(a + O_STEP);
     uint16_t special = rd16(SPECIAL_ROUND);
-    if ((special == 1 || special == 2) && boss_object_step(step, a, &s))
+    if (special && special <= 3 && boss_object_step(step, a, &s))
         return s;
     bool ball = step == 0x04C5A4 || step == 0x04C608 || step == 0x04CA54;
     bool ricochet = step == 0x04CB16 || step == 0x04CC18 || step == 0x04CD7C;
-    switch (!special || (special == 1 && ball) || (special == 2 && ricochet) ? step : 0) {
+    bool rocket = step == 0x051B78 || step == 0x051BEA || step == 0x04C1B4;
+    bool own = (special == 1 && ball) || (special == 2 && ricochet) || (special == 3 && rocket);
+    switch (!special || own ? step : 0) {
     case 0x04BDC4:
         return letter_step(a, s);
     case 0x04BFB4:
@@ -1157,6 +1199,12 @@ static uint32_t object_step(uint32_t i, uint32_t a, uint32_t s)
         return split_step(RUSHES, a, s);
     case 0x04D65A:
         return rush_step(a, s);
+    case 0x051B78:
+        wait_step(step, a, &s, 0x020920, 0, 0xBD, 0, 0x051BEA, 126);
+        charge(0x051BE8, 16);
+        return s;
+    case 0x051BEA:
+        return rocket_step(a, s);
     case 0x04D88C:
     case 0x04D93C:
     case 0x04D9EC:
@@ -1459,7 +1507,7 @@ static void copy_longs(uint32_t entry, uint32_t from, uint32_t to, uint32_t n)
 #define SPECIAL_GONE_2 0x0F6004u
 #define SPECIAL_SHARE 0x0F5ECAu /* round $13's: how many fives of the slots aren't in use */
 
-/* What a special round has in place of the flowers: the first two's bosses. The others' are
+/* What a special round has in place of the flowers: the first three's bosses. The others' are
    on the original. */
 static void special_step(uint16_t special)
 {
@@ -1482,6 +1530,8 @@ static void special_step(uint16_t special)
         boss1_step();
     else if (special == 2)
         boss2_step();
+    else if (special == 3)
+        boss3_step();
     else
         call_original_cleared(rd32(0x04B9D2 + 4u * (special - 1u)), 0x04B9B2);
     charge(0x04B9B2, 10);

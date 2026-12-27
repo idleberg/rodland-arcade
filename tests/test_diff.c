@@ -1173,14 +1173,14 @@ static void setup_touching(uint32_t seed)
     wr16(0x0F3050, 0);
 }
 
-/* What only some of the special rounds have, but the first two's bosses, is still on the
+/* What only some of the special rounds have, but the first three's bosses, is still on the
    original: bare rts's here. */
 static void stub_special(void)
 {
     static const uint32_t Stub[] = {0x012ADA, 0x012B58, 0x012BE6, 0x012CA0, 0x012D22, 0x058D8C};
     for (int i = 0; i < 6; i++)
         wr16(Stub[i], 0x4E75);
-    for (uint32_t i = 2; i < 12; i++) /* the steps, 7 for episode 1 and 5 for 2, but two */
+    for (uint32_t i = 3; i < 12; i++) /* the steps, 7 for episode 1 and 5 for 2, but three */
         wr16(rd32(0x04B9D2 + 4 * i), 0x4E75);
 }
 
@@ -1560,7 +1560,7 @@ static bool test_objects(void)
     }
     for (uint32_t special = 1; special <= 0x14 && ok; special++)
         for (uint32_t seed = 0; seed < 20 && ok; seed++) {
-            if (special < 3 || (special > 7 && special < 0x10)) /* the first have their own */
+            if (special < 4 || (special > 7 && special < 0x10)) /* the first have their own */
                 continue;
             setup_objects(seed);
             uint32_t step = special == 0x14 ? 0x058D8C
@@ -1767,6 +1767,94 @@ static bool test_boss2(void)
                 wr32(LAST_OBJECT + 2, 0x051964);
             }
             snprintf(name, sizeof name, "objects_step, second boss, layout %d, tick %d", (int)seed,
+                     t);
+            ok &= run(name, 0x04B968, objects_step, OBJECTS_CLOBBER, false);
+        }
+    }
+    return ok;
+}
+
+/* What the third special round's objects can be doing: falling, hopping, walking, going in a
+   puff, the blasts at its end, and the rocket: waiting, flying and going in a puff. */
+static const uint32_t Spawn3[8] = {0x050FA6, 0x051260, 0x0515DA, 0x051964,
+                                   0x05218E, 0x051B78, 0x051BEA, 0x04C1B4};
+
+/* The third special round, likewise. */
+static void setup_boss3(uint32_t seed)
+{
+    static const uint16_t EndStep[] = {0, 0, 0, 1, 2, 3, 4, 5};
+    static const uint16_t Leaving[] = {0xEE, 0xEF, 0xF0, 0xFFF, 0x20};
+    static const uint16_t Height[] = {0xF0,  0x50,  0x51,  0x4F,  0x4E,  0x10,
+                                      0xFF1, 0xFF2, 0xFF3, 0xFF4, 0xF00, 0x100};
+    static const uint16_t Stay[] = {0,    0xF,  0x10, 0x1F, 0x20, 0x27,
+                                    0x28, 0x2F, 0x30, 0x77, 0x78, 0x79};
+    static const uint16_t Ears[] = {0, 1, 3, 4, 5, 7, 8, 0xFFFF};
+    static const uint16_t Eyes[] = {0,   1,    2,    3,    6,    7,    8,    0xE,
+                                    0xF, 0x10, 0x11, 0x18, 0xAF, 0xB0, 0xB1, 0xFFFF};
+    static const uint16_t Trunk[] = {0, 1, 0xF, 0x10, 0x11};
+    static const uint16_t Blow[] = {0, 0, 0x0101, 0x0108, 0x0201, 0x0003, 0x0300, 0xFFFF};
+    static const uint16_t To[] = {0, 0x40, 0x80};
+    setup_boss1(seed);
+    wr16(SPECIAL_ROUND, 3);
+    if (!rd16(P1_STATE + 14) && !rd16(P1_STATE + 0x80 + 14)) /* or a spawn looks forever */
+        wr16(P1_STATE + 0x80 * dice(2) + 14, 0x42);
+    wr16(P1_STATE + 10, dice(0x100));
+    wr16(P1_STATE + 0x80 + 10, dice(0x100));
+    bool beaten = rd16(0x0F6014);
+    wr16(0x0F6012, beaten ? EndStep[dice(8)] : 0);
+    wr16(SPECIAL_TIME, dice(6) ? 0x100 : 0);
+    wr32(BOSS_Y, (uint32_t)(beaten ? Leaving[dice(5)] : Height[dice(12)]) << 16 | dice(4) << 14);
+    wr32(BOSS_X, (uint32_t)dice(0x1000) << 16);
+    wr16(0x0F001C, (uint16_t)(dice(3) - 1)); /* the shake */
+    wr16(0x0F5C54, dice(4) ? 1 : 0);         /* its leg, and the swing in it */
+    wr16(0x0F5C66, dice(28));
+    wr16(0x0F5C5A, To[dice(3)]);
+    wr32(0x0F5C56, (uint32_t)(dice(2) ? dice(0x100) : rd16(0x0F5C5A) + dice(5) - 2) << 16);
+    wr16(0x0F5C5E, dice(2));
+    wr16(0x0F5C60, (uint16_t)(dice(0x100) - 0x80));
+    wr16(0x0F5C62, (uint16_t)(dice(0x100) - 0x80));
+    wr16(0x0F5C64, dice(2));
+    wr16(0x0F5C68, dice(0x100));
+    wr16(0x0F5C6A, dice(0x100));
+    wr16(0x0F5C6C, 5 + dice(2));
+    wr32(0x0F5C6E, 0x10000);
+    wr16(0x0F5C72, Stay[dice(12)]); /* the stamp */
+    wr16(0x0F5C74, dice(2));
+    wr16(0x0F5C76, dice(4) ? 1 : 0);
+    wr16(0x0F5C78, Ears[dice(8)]);
+    wr16(0x0F5C7A, Eyes[dice(16)]);
+    wr16(0x0F5C7C, Trunk[dice(5)]);
+    wr16(0x0F5C7E, 0); /* as the round's start leaves it: only the others' bosses set it */
+    wr16(0x0F5C80, dice(3));
+    wr16(0x0F5C82, dice(3));
+    wr16(0x0F5C86, dice(6));
+    wr16(0x0F5C8C, dice(15));
+    wr16(0x0F5C8E, (uint16_t)(0x30 * dice(16) + dice(2)));
+    wr16(0x0F5CBE, dice(0x1A)); /* the blows it's had, and the next one */
+    wr16(0x0F3056, Blow[dice(8)]);
+    for (uint32_t i = 0; i < 20; i++) {
+        uint32_t a = 0x0F5652 + 0x20 * i, k = dice(8);
+        wr32(a + 2, Spawn3[k]);
+        if (k < 5)
+            continue;
+        wr32(a + 14, dice(4) ? 0 : 0x18000);
+        wr32(a + 18, 0xFFFD0000);
+        wr16(a + 22, 0);
+        wr16(a + 26, dice(k == 7 ? 3 : 4));
+        wr16(a + 28, 0);
+        wr16(a + 30, k == 5 ? dice(3) : (uint16_t)(0x13 + dice(2) + 0x10 * dice(2)));
+    }
+}
+
+/* The third special round over a few ticks, likewise. */
+static bool test_boss3(void)
+{
+    bool ok = true;
+    char name[64];
+    for (uint32_t seed = 0; seed < 4000 && ok; seed++) {
+        setup_boss3(seed);
+        for (int t = 0; t < 3 && ok; t++) {
+            snprintf(name, sizeof name, "objects_step, third boss, layout %d, tick %d", (int)seed,
                      t);
             ok &= run(name, 0x04B968, objects_step, OBJECTS_CLOBBER, false);
         }
@@ -2630,8 +2718,9 @@ static const struct {
     {"collisions", test_sprites_collide},
     {"collisions", test_collisions},
     {"objects", test_objects},
-    {"bosses", test_boss1},
-    {"bosses", test_boss2},
+    {"boss1", test_boss1},
+    {"boss2", test_boss2},
+    {"boss3", test_boss3},
     {"enemies", test_enemies},
     {"round", test_demo},
     {"session", test_hiscore_place},
