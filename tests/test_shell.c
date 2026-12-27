@@ -136,7 +136,7 @@ static void test_the_stick_moves_past_its_dead_zone(void)
 /* SDL's own keyboard state: with no window in focus, nothing else writes it. */
 static void key(SDL_Scancode k, bool down) { ((bool *)SDL_GetKeyboardState(NULL))[k] = down; }
 
-static void test_the_keyboard_is_player_1(void)
+static void test_the_keyboard_is_player_2(void)
 {
     static const struct {
         SDL_Scancode key;
@@ -148,8 +148,8 @@ static void test_the_keyboard_is_player_1(void)
         {SDL_SCANCODE_DOWN, 0xFFFF, 0xFB},
         {SDL_SCANCODE_Z, 0xFFFF, 0xEF},
         {SDL_SCANCODE_X, 0xFFFF, 0xDF},
-        {SDL_SCANCODE_1, 0xFFFE, 0xFF},
         {SDL_SCANCODE_2, 0xFFFD, 0xFF},
+        {SDL_SCANCODE_1, 0xFFFF, 0xFF}, /* nothing would move the player it started */
         /* MAME's coins, service coin and service switch: not here */
         {SDL_SCANCODE_5, 0xFFFF, 0xFF},
         {SDL_SCANCODE_6, 0xFFFF, 0xFF},
@@ -158,23 +158,43 @@ static void test_the_keyboard_is_player_1(void)
     };
     for (int i = 0; i < (int)SDL_arraysize(Keys); i++) {
         key(Keys[i].key, true);
-        expect(Keys[i].system, Keys[i].port, 0xFF);
+        expect(Keys[i].system, 0xFF, Keys[i].port);
         key(Keys[i].key, false);
     }
 }
 
-static void test_opposite_directions_are_neither(void)
+static void test_a_pad_and_the_keyboard_are_two_players(void)
 {
     SDL_Joystick *a = plug_in();
-    key(SDL_SCANCODE_LEFT, true);
+    button(a, SDL_GAMEPAD_BUTTON_START, true);
+    key(SDL_SCANCODE_2, true);
+    expect(0xFFFC, 0xFF, 0xFF);
+    button(a, SDL_GAMEPAD_BUTTON_START, false);
+    key(SDL_SCANCODE_2, false);
     button(a, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, true);
-    button(a, SDL_GAMEPAD_BUTTON_DPAD_UP, true);
-    expect(0xFFFF, 0xF7, 0xFF);
+    button(a, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    key(SDL_SCANCODE_LEFT, true);
+    key(SDL_SCANCODE_X, true);
+    expect(0xFFFF, 0xEE, 0xDD);
+    key(SDL_SCANCODE_LEFT, false);
+    key(SDL_SCANCODE_X, false);
+    unplug(a);
+    expect(0xFFFF, 0xFF, 0xFF);
+}
+
+static void test_opposite_directions_are_neither(void)
+{
+    SDL_Joystick *a = plug_in(), *b = plug_in(); /* b and the keyboard are both player 2's */
+    key(SDL_SCANCODE_LEFT, true);
+    button(b, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, true);
+    button(b, SDL_GAMEPAD_BUTTON_DPAD_UP, true);
+    expect(0xFFFF, 0xFF, 0xF7);
     key(SDL_SCANCODE_DOWN, true);
     expect(0xFFFF, 0xFF, 0xFF);
     key(SDL_SCANCODE_LEFT, false);
     key(SDL_SCANCODE_DOWN, false);
     unplug(a);
+    unplug(b);
 }
 
 static void test_a_waiting_pad_takes_the_free_player(void)
@@ -443,18 +463,18 @@ static void test_the_pages_are_laid_out(void)
     LOOK_AFTER(OPTIONS, Down, Pick);
     EXPECT_PAGE(12, "        FULLSCREEN <OFF>", "        VOLUME     <100>", "        CONTROLS");
     LOOK_AFTER(CONTROLS_PAGE, Down, Pick, Down, Down, Pick);
-    EXPECT_PAGE(6, "PLAYER <1>", "UP    UP           DPUP", "DOWN  DOWN         DPDOWN",
-                "LEFT  LEFT         DPLEFT", "RIGHT RIGHT        DPRIGHT", "BTN 1 Z            A",
-                "BTN 2 X            B", "START 1            START", "DEFAULTS");
-    LOOK_AFTER(CONTROLS_PAGE, Down, Pick, Down, Down, Pick, Pick);
-    EXPECT_PAGE(6, "PLAYER <2>", "UP    -            DPUP", "DOWN  -            DPDOWN",
+    EXPECT_PAGE(6, "PLAYER <1>", "UP    -            DPUP", "DOWN  -            DPDOWN",
                 "LEFT  -            DPLEFT", "RIGHT -            DPRIGHT", "BTN 1 -            A",
-                "BTN 2 -            B", "START 2            START", "DEFAULTS");
+                "BTN 2 -            B", "START -            START", "DEFAULTS");
+    LOOK_AFTER(CONTROLS_PAGE, Down, Pick, Down, Down, Pick, Pick);
+    EXPECT_PAGE(6, "PLAYER <2>", "UP    UP           DPUP", "DOWN  DOWN         DPDOWN",
+                "LEFT  LEFT         DPLEFT", "RIGHT RIGHT        DPRIGHT", "BTN 1 Z            A",
+                "BTN 2 X            B", "START 2            START", "DEFAULTS");
     /* a Back leaves the control as it was */
     LOOK_AFTER(CONTROLS_PAGE + 1, Down, Pick, Down, Down, Pick, Down, Pick);
-    EXPECT_PAGE(6, "PLAYER <1>", "UP    PRESS A KEY OR BUTTON", "DOWN  DOWN         DPDOWN",
-                "LEFT  LEFT         DPLEFT", "RIGHT RIGHT        DPRIGHT", "BTN 1 Z            A",
-                "BTN 2 X            B", "START 1            START", "DEFAULTS",
+    EXPECT_PAGE(6, "PLAYER <1>", "UP    PRESS A KEY OR BUTTON", "DOWN  -            DPDOWN",
+                "LEFT  -            DPLEFT", "RIGHT -            DPRIGHT", "BTN 1 -            A",
+                "BTN 2 -            B", "START -            START", "DEFAULTS",
                 "ESC OR GUIDE LEAVES IT AS IT WAS");
 }
 
@@ -469,8 +489,8 @@ static void test_the_menu_is_in_the_games_font(void)
     assert(colour_of("QUIT") == PINK);
 
     LOOK_AFTER(CONTROLS_PAGE, Down, Pick, Down, Down, Pick, Down, Down);
-    assert(colour_of("DOWN  DOWN         DPDOWN") == GREEN);
-    assert(colour_of("UP    UP           DPUP") == PINK);
+    assert(colour_of("DOWN  -            DPDOWN") == GREEN);
+    assert(colour_of("UP    -            DPUP") == PINK);
     assert(colour_of("PLAYER <1>") == PINK);
     assert(colour_of("DEFAULTS") == PINK);
 
@@ -527,7 +547,7 @@ static void test_values_are_in_brackets(void)
             assert(colour_of("CONTROLS") == GREEN);
             LOOK_AFTER_ON(pad, CONTROLS_PAGE, Down, Pick, Down, Down, Pick, Down, Ways[i]);
             assert(colour_of("PLAYER <1>") == PINK);
-            assert(colour_of("UP    UP           DPUP") == GREEN);
+            assert(colour_of("UP    -            DPUP") == GREEN);
         }
     }
 }
@@ -577,17 +597,17 @@ static void test_a_button_held_from_the_menu_waits_for_its_release(void)
 {
     static const SDL_Scancode Picks[] = {SDL_SCANCODE_Z, SDL_SCANCODE_RETURN, SDL_SCANCODE_SPACE};
     for (int i = 0; i < (int)SDL_arraysize(Picks); i++) {
-        set_control(false, 1, ROW_BUTTON1, (press){.key = Picks[i]});
+        set_control(false, 2, ROW_BUTTON1, (press){.key = Picks[i]});
         push_page(false, MAIN);
         push(false, (press){.key = Picks[i]});
         key(Picks[i], true);
         key(SDL_SCANCODE_RIGHT, true);
-        expect(0xFFFF, 0xFE, 0xFF); /* directions carry on */
-        expect(0xFFFF, 0xFE, 0xFF);
+        expect(0xFFFF, 0xFF, 0xFE); /* directions carry on */
+        expect(0xFFFF, 0xFF, 0xFE);
         key(Picks[i], false);
-        expect(0xFFFF, 0xFE, 0xFF);
+        expect(0xFFFF, 0xFF, 0xFE);
         key(Picks[i], true);
-        expect(0xFFFF, 0xEE, 0xFF);
+        expect(0xFFFF, 0xFF, 0xEE);
         key(Picks[i], false);
         key(SDL_SCANCODE_RIGHT, false);
         expect(0xFFFF, 0xFF, 0xFF);
@@ -635,24 +655,24 @@ static config saved(void)
 
 static void test_remapping_keys(void)
 {
-    set_control(false, 1, ROW_BUTTON1, (press){.key = SDL_SCANCODE_K});
-    expect_key(SDL_SCANCODE_K, 0xFFFF, 0xEF, 0xFF);
+    set_control(false, 2, ROW_BUTTON1, (press){.key = SDL_SCANCODE_K});
+    expect_key(SDL_SCANCODE_K, 0xFFFF, 0xFF, 0xEF);
     expect_key(SDL_SCANCODE_Z, 0xFFFF, 0xFF, 0xFF);
-    assert(saved().key[0][BUTTON1] == SDL_SCANCODE_K);
+    assert(saved().key[1][BUTTON1] == SDL_SCANCODE_K);
 
-    set_control(false, 1, ROW_BUTTON2, (press){.key = SDL_SCANCODE_K}); /* they swap */
-    expect_key(SDL_SCANCODE_K, 0xFFFF, 0xDF, 0xFF);
-    expect_key(SDL_SCANCODE_X, 0xFFFF, 0xEF, 0xFF);
+    set_control(false, 2, ROW_BUTTON2, (press){.key = SDL_SCANCODE_K}); /* they swap */
+    expect_key(SDL_SCANCODE_K, 0xFFFF, 0xFF, 0xDF);
+    expect_key(SDL_SCANCODE_X, 0xFFFF, 0xFF, 0xEF);
 
-    set_control(false, 2, ROW_UP, (press){.key = SDL_SCANCODE_K}); /* across players */
-    expect_key(SDL_SCANCODE_K, 0xFFFF, 0xFF, 0xF7);
-    assert(saved().key[0][BUTTON2] == SDL_SCANCODE_UNKNOWN);
+    set_control(false, 1, ROW_UP, (press){.key = SDL_SCANCODE_K}); /* across players */
+    expect_key(SDL_SCANCODE_K, 0xFFFF, 0xF7, 0xFF);
+    assert(saved().key[1][BUTTON2] == SDL_SCANCODE_UNKNOWN);
 
-    set_control(false, 1, ROW_UP, (press){.key = SDL_SCANCODE_ESCAPE}); /* leaves it */
-    expect_key(SDL_SCANCODE_UP, 0xFFFF, 0xF7, 0xFF);
+    set_control(false, 2, ROW_UP, (press){.key = SDL_SCANCODE_ESCAPE}); /* leaves it */
+    expect_key(SDL_SCANCODE_UP, 0xFFFF, 0xFF, 0xF7);
 
     defaults(false);
-    expect_key(SDL_SCANCODE_Z, 0xFFFF, 0xEF, 0xFF);
+    expect_key(SDL_SCANCODE_Z, 0xFFFF, 0xFF, 0xEF);
     expect_key(SDL_SCANCODE_K, 0xFFFF, 0xFF, 0xFF);
     config c = saved();
     assert(same(&c, &ConfigDefaults));
@@ -1051,7 +1071,8 @@ int main(int argc, char **argv)
     test_pads_play();
     test_a_waiting_pad_takes_the_free_player();
     test_the_stick_moves_past_its_dead_zone();
-    test_the_keyboard_is_player_1();
+    test_the_keyboard_is_player_2();
+    test_a_pad_and_the_keyboard_are_two_players();
     test_opposite_directions_are_neither();
     test_f3_resets_and_closing_quits();
     test_the_menu_pauses_the_game();
