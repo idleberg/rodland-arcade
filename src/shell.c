@@ -19,6 +19,7 @@ static config Config;
 static SDL_Window *Window;
 static SDL_Renderer *Renderer;
 static SDL_Texture *Screen;
+static SDL_Texture *Font;    /* a line of ASCII in each colour */
 static SDL_Gamepad *Pads[2]; /* each player's, or NULL */
 static Uint64 Due;           /* when the frame now running should have ended */
 
@@ -38,6 +39,25 @@ static void save_config(void)
         SDL_Log("rodland: can't save %s: %s", ConfigFile, SDL_GetError());
 }
 
+/* Layer 3's colours: the two that the start screen's PUSH 1P OR 2P BUTTON blinks between, and
+   white to blue-grey. */
+enum { GREEN, PINK, GREY, COLOURS };
+
+static bool load_font(void)
+{
+    uint32_t px[8][8];
+    Font = SDL_CreateTexture(Renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, 8 * 128,
+                             8 * COLOURS);
+    if (!Font)
+        return false;
+    for (int colour = 0; colour < COLOURS; colour++)
+        for (int c = 0; c < 128; c++) {
+            video_glyph(Rs, (unsigned)c, (unsigned)colour, px);
+            SDL_UpdateTexture(Font, &(SDL_Rect){8 * c, 8 * colour, 8, 8}, px, sizeof px[0]);
+        }
+    return SDL_SetTextureScaleMode(Font, SDL_SCALEMODE_NEAREST);
+}
+
 bool shell_open(const romset *rs)
 {
     Rs = rs;
@@ -51,7 +71,7 @@ bool shell_open(const romset *rs)
                                           SDL_LOGICAL_PRESENTATION_INTEGER_SCALE) ||
         !(Screen = SDL_CreateTexture(Renderer, SDL_PIXELFORMAT_XRGB8888,
                                      SDL_TEXTUREACCESS_STREAMING, SCREEN_W, SCREEN_H)) ||
-        !SDL_SetTextureScaleMode(Screen, SDL_SCALEMODE_NEAREST)) {
+        !SDL_SetTextureScaleMode(Screen, SDL_SCALEMODE_NEAREST) || !load_font()) {
         SDL_Log("rodland: %s", SDL_GetError());
         return false;
     }
@@ -381,33 +401,40 @@ static const char *button_label(int p, SDL_GamepadButton b)
     }
 }
 
-/* The font is 8 by 8: the picture has 32 columns and 28 lines. */
-#define COL(n) ((float)(8 * (n)))
-
-/* Sets the colour for row n's text, and draws a bar for it if the menu is there. */
-static void highlight(int n, int line)
+/* Text from a column and line of the picture, which has 32 and 28 of them. It's in capitals: the
+   game's font has no others. A character that it lacks is in SDL's, in white. */
+static void text(int col, int line, int colour, const char *s)
 {
-    bool at = n == Menu.at;
-    if (at) {
-        SDL_SetRenderDrawColor(Renderer, 255, 255, 255, 255);
-        SDL_RenderFillRect(Renderer, &(SDL_FRect){0, COL(line), SCREEN_W, 8});
+    static const char InFont[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<>[]-.,:;!?/=";
+    SDL_SetRenderDrawColor(Renderer, 255, 255, 255, 255);
+    for (const char *next = s; *s; s = next, col++) {
+        int c = SDL_toupper((int)SDL_StepUTF8(&next, NULL));
+        SDL_FRect at = {(float)(8 * col), (float)(8 * line), 8, 8};
+        if (c < 128 && SDL_strchr(InFont, c))
+            SDL_RenderTexture(Renderer, Font,
+                              &(SDL_FRect){(float)(8 * c), (float)(8 * colour), 8, 8}, &at);
+        else
+            SDL_RenderDebugTextFormat(Renderer, at.x, at.y, "%.*s", (int)(next - s), s);
     }
-    Uint8 c = at ? 0 : 255;
-    SDL_SetRenderDrawColor(Renderer, c, c, c, 255);
 }
+
+static int row_colour(int row) { return row == Menu.at ? GREEN : PINK; }
 
 static void draw_main(void)
 {
     static const char *const Name[MAIN_ROWS] = {"Resume", "Controls", "Fullscreen",
                                                 "Volume", "Reset",    "Quit"};
+    char value[16];
     for (int i = 0; i < MAIN_ROWS; i++) {
-        highlight(i, 9 + 2 * i);
-        SDL_RenderDebugText(Renderer, COL(9), COL(9 + 2 * i), Name[i]);
+        int line = 9 + 2 * i, colour = row_colour(i);
+        text(9, line, colour, Name[i]);
         if (i == FULLSCREEN)
-            SDL_RenderDebugText(Renderer, COL(20), COL(9 + 2 * i),
-                                SDL_GetWindowFlags(Window) & SDL_WINDOW_FULLSCREEN ? "on" : "off");
-        if (i == VOLUME)
-            SDL_RenderDebugTextFormat(Renderer, COL(20), COL(9 + 2 * i), "< %d%% >", Config.volume);
+            text(20, line, colour,
+                 SDL_GetWindowFlags(Window) & SDL_WINDOW_FULLSCREEN ? "<on >" : "<off>");
+        if (i == VOLUME) {
+            SDL_snprintf(value, sizeof value, "<%3d>", Config.volume);
+            text(20, line, colour, value);
+        }
     }
 }
 
@@ -415,47 +442,44 @@ static void draw_controls(void)
 {
     static const char *const Name[CONTROLS] = {"Right", "Left",  "Down", "Up",
                                                "Btn 1", "Btn 2", "Start"};
+    char key[13]; /* what fits before the button */
+    text(0, 3, GREY, "Player 1");
+    text(0, 12, GREY, "Player 2");
     for (int i = 0; i < DEFAULTS; i++) {
         int p = i / CONTROLS, control = control_at(i), line = 4 + i + 2 * p;
-        if (i % CONTROLS == 0)
-            SDL_RenderDebugTextFormat(Renderer, 0, COL(line - 1), "PLAYER %d", p + 1);
-        highlight(i, line);
-        SDL_RenderDebugText(Renderer, 0, COL(line), Name[control]);
+        text(0, line, row_colour(i), Name[control]);
         if (Menu.binding && i == Menu.at)
-            SDL_RenderDebugText(Renderer, COL(6), COL(line), "press a key or button");
+            text(6, line, GREEN, "press a key or button");
         else {
-            SDL_RenderDebugTextFormat(Renderer, COL(6), COL(line), "%.12s",
-                                      key_label(Config.key[p][control]));
-            SDL_RenderDebugText(Renderer, COL(19), COL(line),
-                                button_label(p, Config.button[p][control]));
+            SDL_strlcpy(key, key_label(Config.key[p][control]), sizeof key);
+            text(6, line, row_colour(i), key);
+            text(19, line, row_colour(i), button_label(p, Config.button[p][control]));
         }
-        SDL_SetRenderDrawColor(Renderer, 255, 255, 255, 255);
     }
-    highlight(DEFAULTS, 21);
-    SDL_RenderDebugText(Renderer, 0, COL(21), "Defaults");
-    highlight(BACK, 22);
-    SDL_RenderDebugText(Renderer, 0, COL(22), "Back");
+    text(0, 21, row_colour(DEFAULTS), "Defaults");
+    text(0, 22, row_colour(BACK), "Back");
 }
 
 static void draw_menu(void)
 {
+    char help[33];
     picture();
     SDL_SetRenderDrawBlendMode(Renderer, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(Renderer, 0, 0, 0, 192);
     SDL_RenderFillRect(Renderer, NULL);
-    SDL_SetRenderDrawColor(Renderer, 255, 255, 255, 255);
     if (Menu.controls)
         draw_controls();
     else
         draw_main();
-    SDL_SetRenderDrawColor(Renderer, 255, 255, 255, 255);
     if (Menu.binding)
-        SDL_RenderDebugText(Renderer, 0, COL(26), "Esc or Guide leaves it as it was");
+        text(0, 26, GREY, "Esc or Guide leaves it as it was");
     else {
-        SDL_RenderDebugTextFormat(Renderer, 0, COL(25), "Pick: %s or %s", key_label(SDL_SCANCODE_Z),
-                                  button_label(0, SDL_GAMEPAD_BUTTON_SOUTH));
-        SDL_RenderDebugTextFormat(Renderer, 0, COL(26), "Back: Esc or %s",
-                                  button_label(0, SDL_GAMEPAD_BUTTON_EAST));
+        SDL_snprintf(help, sizeof help, "Pick: %s or %s", key_label(SDL_SCANCODE_Z),
+                     button_label(0, SDL_GAMEPAD_BUTTON_SOUTH));
+        text(0, 25, GREY, help);
+        SDL_snprintf(help, sizeof help, "Back: Esc or %s",
+                     button_label(0, SDL_GAMEPAD_BUTTON_EAST));
+        text(0, 26, GREY, help);
     }
     SDL_RenderPresent(Renderer);
 }

@@ -13,10 +13,33 @@
 
 static romset Rs;
 
+/* No game's ROM in CI, so a made-up one. In layer 3's tile for each ASCII code, every line's
+   pixels are the code's bits. The text's colours are plain ones, not the game's. */
+#define GREEN 0x00FF00u
+#define PINK 0xFF00FFu
+#define BLUE 0x0000FFu
+#define WHITE 0xFFFFFFu /* SDL's font */
+
+static void make_rom(void)
+{
+    static const uint8_t Colour[3][2] = {{0x0F, 0x04}, {0xF0, 0xFA}, {0x00, 0xF2}};
+    for (int i = 0; i < 3; i++) {
+        uint8_t *pal = Rs.main + 0x475BA + 32 * i;
+        memcpy(pal, Colour[i], 2);       /* pen 0 */
+        memcpy(pal + 30, "\xFF\xFE", 2); /* pen 15: white, if it were drawn */
+    }
+    memset(Rs.scroll3, 0xFF, sizeof Rs.scroll3); /* pen 15, transparent */
+    for (int c = '!'; c < 0x80; c++)
+        for (int i = 0; i < 64; i++)
+            if (c >> (7 - i % 8) & 1)
+                Rs.scroll3[c * 32 + i / 2] &= i & 1 ? 0xF0 : 0x0F;
+}
+
 /* Before each shell_open: SDL_Quit clears the hints. */
 static void headless(const char *audio_driver)
 {
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software"); /* it keeps the picture it presented */
     SDL_SetHint(SDL_HINT_AUDIO_DRIVER, audio_driver);
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     /* the virtual pads alone, not the developer's own */
@@ -298,6 +321,121 @@ static void test_a_button_held_from_the_menu_waits_for_its_release(void)
     expect(0xFFFF, 0xFF, 0xFF);
 }
 
+/* What the window shows, as text: 32 columns and 28 lines, with each character's colour. One
+   that isn't in the made-up font is a ~. */
+static struct {
+    char text[28][33];
+    uint32_t colour[28][32];
+} Seen;
+
+static void look(void)
+{
+    SDL_Surface *s = SDL_RenderReadPixels(SDL_GetRenderer(SDL_GetWindows(NULL)[0]), NULL);
+    assert(s);
+    int scale = s->w / 256;
+    assert(scale && s->w == 256 * scale && s->h == 224 * scale);
+    memset(&Seen, 0, sizeof Seen);
+    for (int n = 0; n < 28 * 32; n++) {
+        int line = n / 32, col = n % 32, code = 0;
+        uint32_t *colour = &Seen.colour[line][col];
+        for (int y = 0; y < 8; y++) {
+            int bits = 0;
+            for (int x = 0; x < 8; x++) {
+                Uint8 r, g, b;
+                assert(SDL_ReadSurfacePixel(s, (8 * col + x) * scale, (8 * line + y) * scale, &r,
+                                            &g, &b, NULL));
+                bits = bits << 1 | (r || g || b);
+                if (r || g || b)
+                    *colour = (uint32_t)r << 16 | (uint32_t)g << 8 | b;
+            }
+            code = y && bits != code ? '~' : bits;
+        }
+        Seen.text[line][col] = (char)(code ? code : ' ');
+    }
+    SDL_DestroySurface(s);
+}
+
+/* Opens the menu, looks at it after these presses, and closes it with so many Backs. */
+static void look_after(const press *presses, int n, int backs)
+{
+    SDL_Event drawn = {.type = SDL_EVENT_POLL_SENTINEL}; /* the menu draws what's before it */
+    push(false, Open);
+    for (int i = 0; i < n; i++)
+        push(false, presses[i]);
+    assert(SDL_PushEvent(&drawn));
+    while (backs--)
+        push(false, Back);
+    assert(leaves() == 0);
+    look();
+}
+
+#define LOOK_AFTER(backs, ...)                                                                     \
+    look_after((const press[]){__VA_ARGS__}, (int)SDL_arraysize(((const press[]){__VA_ARGS__})),   \
+               backs)
+
+/* The colour of the line that says this and no more, or 0 if there's none in one colour. */
+static uint32_t colour_of(const char *want)
+{
+    for (int line = 0; line < 28; line++) {
+        const char *text = Seen.text[line];
+        int from = (int)strspn(text, " "), n = (int)strlen(want);
+        if (strncmp(text + from, want, (size_t)n) != 0 ||
+            text[from + n + (int)strspn(text + from + n, " ")])
+            continue;
+        uint32_t colour = Seen.colour[line][from];
+        for (int i = 0; i < n; i++)
+            if (want[i] != ' ' && Seen.colour[line][from + i] != colour)
+                return 0;
+        return colour;
+    }
+    SDL_Log("the menu doesn't say %s", want);
+    return 0;
+}
+
+/* In the start screen's font: green where the menu is, pink where it can go, and the third
+   colour where it can't. */
+static void test_the_menu_is_in_the_games_font(void)
+{
+    LOOK_AFTER(1, Down);
+    assert(colour_of("CONTROLS") == GREEN);
+    assert(colour_of("RESUME") == PINK);
+    assert(colour_of("RESET") == PINK);
+    assert(colour_of("QUIT") == PINK);
+    assert(colour_of("PICK: Z OR A") == BLUE);
+    assert(colour_of("BACK: ESC OR B") == BLUE);
+
+    LOOK_AFTER(2, Down, Pick, Down);
+    assert(colour_of("DOWN  DOWN         DPDOWN") == GREEN);
+    assert(colour_of("UP    UP           DPUP") == PINK);
+    assert(colour_of("UP    -            DPUP") == PINK);
+    assert(colour_of("DEFAULTS") == PINK);
+    assert(colour_of("BACK") == PINK);
+    assert(colour_of("PLAYER 1") == BLUE);
+    assert(colour_of("PLAYER 2") == BLUE);
+
+    LOOK_AFTER(3, Down, Pick, Pick); /* the first Back leaves the control as it was */
+    assert(colour_of("UP    PRESS A KEY OR BUTTON") == GREEN);
+    assert(colour_of("ESC OR GUIDE LEAVES IT AS IT WAS") == BLUE);
+}
+
+/* The brackets stay where they are. */
+static void test_values_are_in_brackets(void)
+{
+    LOOK_AFTER(1, Down, Down);
+    assert(colour_of("FULLSCREEN <OFF>") == GREEN);
+    assert(colour_of("VOLUME     <100>") == PINK);
+    LOOK_AFTER(1, Down, Down, Pick);
+    assert(colour_of("FULLSCREEN <ON >") == GREEN);
+    LOOK_AFTER(1, Down, Down, Pick, Down, Left);
+    assert(colour_of("FULLSCREEN <OFF>") == PINK);
+    assert(colour_of("VOLUME     < 90>") == GREEN);
+    LOOK_AFTER(1, Down, Down, Down, Left, Left, Left, Left, Left, Left, Left, Left, Left);
+    assert(colour_of("VOLUME     <  0>") == GREEN);
+    LOOK_AFTER(1, Down, Down, Down, Right, Right, Right, Right, Right, Right, Right, Right, Right,
+               Right);
+    assert(colour_of("VOLUME     <100>") == GREEN);
+}
+
 static bool same(const config *a, const config *b)
 {
     return (a->rom && b->rom ? strcmp(a->rom, b->rom) == 0 : a->rom == b->rom) &&
@@ -415,6 +553,36 @@ static void test_remapping_buttons(void)
     defaults(true);
     config c = saved();
     assert(same(&c, &ConfigDefaults));
+}
+
+/* A key's label is whole, whatever is on the key: SDL's font has what the game's lacks. */
+static void test_a_label_the_font_lacks_characters_for(void)
+{
+    static const struct {
+        SDL_Scancode key;
+        const char *text, *lacks; /* on the line, and a * under each character from SDL's font */
+    } Keys[] = {
+        {SDL_SCANCODE_KP_MULTIPLY, "UP    KEYPAD ~     DPUP", "             *"},
+        {SDL_SCANCODE_APOSTROPHE, "UP    ~            DPUP", "      *"},
+        {SDL_SCANCODE_F5, "UP    ~1~          DPUP", "      * *"}, /* two bytes each */
+        {SDL_SCANCODE_SLASH, "UP    /            DPUP", ""},
+    };
+    const char *f5 = SDL_GetScancodeName(SDL_SCANCODE_F5);
+    assert(SDL_SetScancodeName(SDL_SCANCODE_F5, "\xC3\x96"
+                                                "1"
+                                                "\xC3\x84"));
+    for (int i = 0; i < (int)SDL_arraysize(Keys); i++) {
+        LOOK_AFTER(2, Down, Pick, Pick, (press){.key = Keys[i].key}, Down);
+        int line = 0;
+        while (strncmp(Seen.text[line], Keys[i].text, strlen(Keys[i].text)) != 0)
+            assert(++line < 28);
+        for (int col = 0; Keys[i].text[col]; col++) {
+            bool lacks = col < (int)strlen(Keys[i].lacks) && Keys[i].lacks[col] == '*';
+            assert(Keys[i].text[col] == ' ' || Seen.colour[line][col] == (lacks ? WHITE : PINK));
+        }
+    }
+    assert(SDL_SetScancodeName(SDL_SCANCODE_F5, f5));
+    defaults(false);
 }
 
 static void test_fullscreen_is_saved(void)
@@ -700,6 +868,7 @@ int main(int argc, char **argv)
         test_reset_boots_the_game_again();
         return 0;
     }
+    make_rom();
     headless("none"); /* there isn't one */
     SDL_RemovePath("test_shell.txt");
     shell_config("test_shell.txt");
@@ -713,8 +882,11 @@ int main(int argc, char **argv)
     test_the_menu_pauses_the_game();
     test_the_menu_works_from_either_device();
     test_a_button_held_from_the_menu_waits_for_its_release();
+    test_the_menu_is_in_the_games_font();
+    test_values_are_in_brackets();
     test_remapping_keys();
     test_remapping_buttons();
+    test_a_label_the_font_lacks_characters_for();
     test_fullscreen_is_saved();
     test_a_frame_takes_its_time();
     test_the_config_round_trips();

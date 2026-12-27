@@ -114,9 +114,8 @@ static void draw_sprites(const romset *rs)
 }
 
 /* RRRRGGGGBBBBRGBx: each channel's lowest bit is in the last 4. */
-static uint32_t rgb(unsigned colour)
+static uint32_t rgb(unsigned c)
 {
-    unsigned c = rd16(PALETTE_RAM + 2 * colour);
     unsigned r = (c >> 11 & 0x1E) | (c >> 3 & 1);
     unsigned g = (c >> 7 & 0x1E) | (c >> 2 & 1);
     unsigned b = (c >> 3 & 0x1E) | (c >> 1 & 1);
@@ -134,7 +133,7 @@ void video_frame(const romset *rs, uint32_t out[SCREEN_H][SCREEN_W])
         const layer l3 = layer_at(rs->scroll3, sizeof rs->scroll3, SCROLL3_RAM, VREG_SCROLL3);
         uint32_t pal[0x400];
         for (unsigned i = 0; i < 0x400; i++)
-            pal[i] = rgb(i);
+            pal[i] = rgb(rd16(PALETTE_RAM + 2 * i));
         for (unsigned y = 0; y < SCREEN_H; y++)
             for (unsigned x = 0; x < SCREEN_W; x++) {
                 /* the topmost: layer 3, the sprites, layer 2, then layer 1,
@@ -155,4 +154,14 @@ void video_frame(const romset *rs, uint32_t out[SCREEN_H][SCREEN_W])
     memcpy(Obj[1], mem + OBJ_RAM, OBJ_RAM_LEN);
     memcpy(Table[0], Table[1], SPRITE_TABLE_LEN);
     memcpy(Table[1], mem + SPRITE_TABLE, SPRITE_TABLE_LEN);
+}
+
+void video_glyph(const romset *rs, unsigned c, unsigned colour, uint32_t out[8][8])
+{
+    const uint8_t *pal = rs->main + 0x0475BA + 32 * colour; /* as palette_load_banks has it */
+    for (unsigned y = 0; y < 8; y++)
+        for (unsigned x = 0; x < 8; x++) {
+            unsigned p = pen(rs->scroll3, sizeof rs->scroll3, c, x, y);
+            out[y][x] = p == 15 ? 0 : 0xFF000000 | rgb(word(pal + 2 * p));
+        }
 }

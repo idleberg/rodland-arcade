@@ -14,4 +14,8 @@
    but keeps the sprites going. */
 void video_frame(const romset *rs, uint32_t out[SCREEN_H][SCREEN_W]);
 
+/* A character of the game's font, layer 3's tiles by ASCII code, in one of that layer's
+   colours, as 0xAARRGGBB: opaque, or 0. All from the ROM: the game fades palette RAM. */
+void video_glyph(const romset *rs, unsigned c, unsigned colour, uint32_t out[8][8]);
+
 #endif
