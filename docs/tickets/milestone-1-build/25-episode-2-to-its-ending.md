@@ -16,3 +16,5 @@ A slice too big for one session is split at triage: the new parts take the next 
 ## Comments
 
 **2026-12-20:** Deferred: whether to port episode 2 at all is undecided. The `episode2` recording (ticket 06) stays, so the decision costs nothing either way.
+
+**2026-12-27:** Left out of milestone 1, so it no longer blocks ticket 27. Whether to port it later is still open. `mise run coverage` lists where the C still goes to the original for it.

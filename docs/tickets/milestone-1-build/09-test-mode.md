@@ -18,3 +18,5 @@ A slice too big for one session is split at triage: the new parts take the next 
 **2026-12-22:** Deferred: the port has no DIP switch features for now, so test mode can't be reached in it. Service mode is meant to come back with the launch menu, an upcoming feature (milestone 1's map).
 
 **2026-12-23:** The `testmode` run was dropped (ticket 08), so this ticket no longer waits for it or measures a C frontier on it. It stays deferred.
+
+**2026-12-27:** Left out of milestone 1, so it no longer blocks ticket 27. It stays deferred, for the launch menu's service mode.

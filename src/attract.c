@@ -911,6 +911,7 @@ static void attract_start(unsigned extra)
     wr32(MAP3, 0);
     wr16(ATTRACT_STATE, 0);
     wr16(ATTRACT_TICKS, 0);
+    /* left out: episode 2's ending, which game_session hands back to the original */
     call_original(0x003D06, 0x0024B6);
     charge(0x0024B6, 56);
     wr16(EPISODE, 1);

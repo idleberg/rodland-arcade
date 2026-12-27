@@ -1,9 +1,11 @@
 # Blocks of the original that no input reaches, for the coverage tool (tools/coverage.c): the
 # program, the blocks, and why. Only the first block of each way that's never taken is here,
-# whether the C has it or leaves it out. A reason that starts with "untranslated" is for a block
-# that can be reached, but that no master run or test gets to.
+# whether the C has it or leaves it out. A reason that starts with "left out:" is for a block that
+# can be reached, but that milestone 1 does without.
 
-main $232C: untranslated: the trap into the test mode, ticket 09
+main $232C: left out: the test mode, ticket 09
+main $465C $46A0 $46CA $4778: left out: episode 2's ending and the way between the episodes, ticket 25
+main $12CA0 $12D22 $1AC44 $1AC5E $4EF74 $4EFDE $4FD4C $4FD5A $5672A $58D8C: left out: episode 2's special rounds, ticket 25
 
 # The flags of the game's other versions, each written once at boot
 main $271A $2C14 $3DD8 $21C5C $25D14: $F0D7A is always 1

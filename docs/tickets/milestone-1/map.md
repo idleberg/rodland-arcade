@@ -4,7 +4,7 @@ Label: wayfinder:map
 
 ## Destination
 
-Milestone 1 is fully planned: every architectural decision is made (with an ADR where one is warranted), and the work is split into feature tickets, the first of them ready for an agent. Milestone 1 itself is an accurate, feature-complete port of the World version: every code path a player or operator can reach, sound included, reproducing the original's slowdown. It's verified by parity against master runs, by pixel-exact screenshots at selected frames, and by sound-CPU RAM parity.
+Milestone 1 is fully planned: every architectural decision is made (with an ADR where one is warranted), and the work is split into feature tickets, the first of them ready for an agent. Milestone 1 itself is an accurate, feature-complete port of the World version: every code path a player or operator can reach, but for episode 2 and the test mode (amended 2026-12-27), sound included, reproducing the original's slowdown. It's verified by parity against master runs, by pixel-exact screenshots at selected frames, and by sound-CPU RAM parity.
 
 ## Notes
 
@@ -42,6 +42,7 @@ Nothing: milestone 1's work is feature tickets 01–32 in `../milestone-1-build/
 
 ## Out of scope
 
+- Episode 2 and the test mode (decided 2026-12-27). Their tickets, 25 and 09 in `../milestone-1-build/`, stay deferred.
 - Removing the slowdown: the next milestone, as a flag over milestone 1's CPU-time model.
 - The Japanese version: its code is shifted throughout and would need a second address set.
 - Save states, widescreen and high-score persistence: post-parity enhancements.

@@ -1202,6 +1202,7 @@ static uint32_t object_step(uint32_t i, uint32_t a, uint32_t s)
     case 0x04DBB4:
         return points_step((step - 0x04D8F4) / 0xB0, a, s);
     default:
+        /* left out: episode 2 */
         return call_original_object(step, 0x04BDBC, (uint16_t)i, a, s);
     }
 }
@@ -1498,6 +1499,7 @@ static void special_step(uint16_t special)
     charge(0x04B972, 2 + 54);
     if (rd16(EPISODE) == 2) {
         charge(0x04B9B6, 80);
+        /* left out: episode 2 */
         call_original_cleared(rd32(0x04B9EE + 4u * (special & 15)), 0x04B9CE);
         charge(0x04B9CE, 10);
         return;
@@ -1505,7 +1507,7 @@ static void special_step(uint16_t special)
     charge(0x04B98A, 2 + 46);
     if (special == 0x14) {
         charge(0x04B99E, 2 + 20);
-        call_original_cleared(0x058D8C, 0x04B9A4);
+        call_original_cleared(0x058D8C, 0x04B9A4); /* left out: episode 2 */
         charge(0x04B9A4, 10);
         return;
     }

@@ -863,7 +863,7 @@ static void pieces_boss(void)
 static void special(uint32_t blk, uint32_t addr, unsigned cycles)
 {
     charge(blk, cycles);
-    call_original(addr, blk + 4);
+    call_original(addr, blk + 4); /* left out: episode 2 */
 }
 
 /* The rest of a tick in a special round, in place of the rod, the enemies'

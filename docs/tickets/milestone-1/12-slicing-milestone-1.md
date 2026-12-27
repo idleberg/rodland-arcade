@@ -51,3 +51,5 @@ What are milestone 1's feature tickets, in the order the master runs reach the c
   Release packaging comes last (28), once coverage is clean (27).
 
 **2026-12-23, amended:** there are five master runs. `testmode` was dropped (milestone 1 build, ticket 08), and ticket 09 (Test mode), still deferred, is checked by differential tests alone.
+
+**2026-12-27, amended:** milestone 1 leaves out episode 2 (ticket 25) and the test mode (ticket 09). `coverage` lists what's left of them on the original as **left out**, apart from the other three lists, so the untranslated list can be empty without them. The release build then needs a way to link with those calls still in the C (ticket 28).

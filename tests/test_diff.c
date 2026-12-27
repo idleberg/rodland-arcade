@@ -122,7 +122,11 @@ void call_original_enemy(uint32_t addr, uint32_t ret, unsigned depth, const uint
                          const uint32_t a[4])
 {
     (void)depth;
-    if (rd16(addr) != 0x48B9) { /* $158B0 is a bare rts as it is */
+    if (rd16(addr) == 0x4E75) { /* a bare rts isn't worth a call: the C has those */
+        fprintf(stderr, "diff: the port calls the rts at $%06X\n", addr);
+        exit(1);
+    }
+    if (rd16(addr) != 0x48B9) {
         call_original(addr, ret);
         return;
     }

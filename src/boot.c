@@ -174,7 +174,7 @@ void game_main(void)
     wr16(0x0F3014, 0);
     wr16(0x0F3016, 0);
     if (!(mem[IO_DSW] & 0x80)) {
-        jump_original(0x002322, AtService);
+        jump_original(0x002322, AtService); /* left out: the test mode */
         return;
     }
     charge(0x002322, 30);

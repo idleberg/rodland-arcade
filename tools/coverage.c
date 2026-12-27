@@ -1,6 +1,6 @@
 /* coverage <allowlist> <file>...: what milestone 1 still lacks, for the main and the sound
    program. Files that end in .c are the port's sources. The others say what ran in a master
-   run or a differential test (src/cover.h). Prints three lists:
+   run or a differential test (src/cover.h). Prints four lists:
 
    1. untranslated: the calls into Musashi in the sources, and the blocks of main that the C
       goes on to and Musashi ran in its place. Not what those blocks go on to in turn. The
@@ -8,9 +8,10 @@
    2. unverified: the other blocks that never ran though the original can go on to them from
       one that did, so each is a side of a branch, or a call, that nothing has tried. Also any
       that a charge() in the sources names in full.
-   3. dead: those the allowlist has as ones no input can reach, each with the reason. A
-      reason that starts with "untranslated" puts a block in list 1 instead: it can be
-      reached, but no master run does.
+   3. dead: those the allowlist has as ones no input can reach, each with the reason.
+   4. left out: what would be in list 1, but milestone 1 does without (tickets 09 and 25).
+      It's a block whose reason starts with "left out:", or a call with a comment that does,
+      on its line or the one before.
 
    ponytail: a routine that only a table leads to, and that only charges blocks it works out,
    is in no list if it never ran. A build with the compiler's line coverage showed that there
@@ -164,20 +165,23 @@ static void read_charges(program *p, const char *line)
     }
 }
 
-/* Prints the calls into Musashi in a source, and returns how many. */
-static int read_source(const char *path)
+/* Prints the calls into Musashi in a source, those left out or the others, and returns how
+   many. */
+static int read_source(const char *path, bool left_out)
 {
     static const char *const Calls[] = {"call_original", "jump_original"};
     FILE *f = open_file(path, "r");
     char line[512];
     int found = 0;
+    bool noted = false, before;
     for (int n = 1; fgets(line, sizeof line, f); n++) {
+        before = noted, noted = strstr(line, "/* left out:");
         read_charges(&Main, line);
         read_charges(&Sound, line);
         const char *note = strstr(line, "/*");
         for (int i = 0; line[0] == ' ' && i < 2; i++) { /* not where they're defined */
             const char *call = strstr(line, Calls[i]);
-            if (call && !(note && note < call)) {
+            if (call && !(note && note < call) && (noted || before) == left_out) {
                 printf("  %s:%d: %s", path, n, line + strspn(line, " "));
                 found++;
             }
@@ -223,14 +227,18 @@ static void find_gaps(program *p)
     }
 }
 
-enum list { UNTRANSLATED, UNVERIFIED, DEAD, NONE };
+enum list { UNTRANSLATED, UNVERIFIED, DEAD, LEFT_OUT, NONE };
+
+static bool is_left_out(const char *reason) { return reason && !strncmp(reason, "left out:", 9); }
 
 static enum list list_of(const program *p, uint32_t a)
 {
     const char *reason = p->reason[a / 2];
     if (!p->from[a / 2])
         return NONE;
-    if (p->original[a / 2] || (reason && !strncmp(reason, "untranslated", 12)))
+    if (is_left_out(reason))
+        return LEFT_OUT;
+    if (p->original[a / 2])
         return UNTRANSLATED;
     return reason ? DEAD : UNVERIFIED;
 }
@@ -268,7 +276,7 @@ static int wrong_entries(const program *p)
     int n = 0;
     for (uint32_t a = 0; a < CODE_END; a += 2) {
         const char *reason = p->reason[a / 2];
-        bool ran = p->ran[a / 2] || p->original[a / 2];
+        bool ran = p->ran[a / 2] || (p->original[a / 2] && !is_left_out(reason));
         if (reason && (!p->from[a / 2] || ran)) {
             printf("coverage: the allowlist has %s $%06X, but %s\n", p->name, a,
                    ran ? "it ran" : "nothing that ran leads to it");
@@ -300,18 +308,23 @@ int main(int argc, char **argv)
     find_gaps(&Main);
     find_gaps(&Sound);
 
-    int calls = 0;
+    int untranslated = 0, left_out = 0;
     puts("untranslated:");
     for (int i = 2; i < argc; i++)
         if (is_source(argv[i]))
-            calls += read_source(argv[i]);
-    int blocks = print_list(UNTRANSLATED);
+            untranslated += read_source(argv[i], false);
+    untranslated += print_list(UNTRANSLATED);
     puts("unverified:");
     int unverified = print_list(UNVERIFIED);
     puts("dead:");
     int dead = print_list(DEAD);
+    puts("left out:");
+    for (int i = 2; i < argc; i++)
+        if (is_source(argv[i]))
+            left_out += read_source(argv[i], true);
+    left_out += print_list(LEFT_OUT);
     int wrong = wrong_entries(&Main) + wrong_entries(&Sound);
-    printf("coverage: %d calls and %d blocks untranslated, %d unverified, %d dead\n", calls, blocks,
-           unverified, dead);
-    return calls || blocks || unverified || wrong;
+    printf("coverage: %d untranslated, %d unverified, %d dead, %d left out\n", untranslated,
+           unverified, dead, left_out);
+    return untranslated || unverified || wrong;
 }

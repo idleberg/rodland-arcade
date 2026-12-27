@@ -22,9 +22,8 @@ void at_block(uint32_t block);
 
 /* Also the host's: the 68000's registers and modes, which translated code
    leaves alone, and the code still on the original. The call sites of
-   call_original and jump_original are what's left to translate, as are the
-   addresses game_session hands back, and the release build can't link while
-   any remain (milestone 1's ticket 12). */
+   call_original and jump_original are what milestone 1 leaves out, episode 2
+   and the test mode, as are the addresses game_session hands back. */
 
 /* Runs the original routine at addr on the registers as they stand, as its
    jsr would, and returns when it does. ret is that jsr's return address: it's

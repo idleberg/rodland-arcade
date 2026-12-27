@@ -1650,7 +1650,7 @@ static void enemy_frame(uint32_t a, uint32_t s, uint32_t frames, uint32_t fn)
     }
     charge(0x014B0E, 28);
     wr16(s + FLAGS, flags);
-    if (fn == 0x0467FA) /* a bare rts, as most have */
+    if (fn == 0x0467FA || fn == 0x0158B0 || fn == 0x0158B2) /* a bare rts, as most have */
         charge(fn, 16);
     else if (fn == 0x014DF8 || fn == 0x014FAC || fn == 0x0154F8)
         shot_throw(fn, a);
@@ -1666,6 +1666,7 @@ static void enemy_frame(uint32_t a, uint32_t s, uint32_t frames, uint32_t fn)
         parts_hide(a);
     else { /* what the other kinds have, $15AEA on */
         uint32_t d[5] = {frame & 0xFFF, flags, colours, frame & 0xF000, 2u * at};
+        /* left out: episode 2 */
         call_original_enemy(fn, 0x014B14, 112, d, (uint32_t[4]){a, s, frames, fn});
     }
     charge(0x014B14, 16);
@@ -1966,6 +1967,7 @@ static void shots_step(void)
                 else if (fn == 0x015056)
                     shot7_step(shot, s);
                 else /* the other kinds', $158B4 on */
+                    /* left out: episode 2 */
                     call_original_enemy(fn, 0x014B56, 80, (uint32_t[5]){4 - i, 4u * kind},
                                         (uint32_t[4]){0, 0, shot, s});
             }
