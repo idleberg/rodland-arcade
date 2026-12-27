@@ -1,6 +1,6 @@
 /* A round: what sets it up, and the parts of its tick that aren't the players,
-   the enemies or the objects. The demo and the game share them. Charges as in
-   game.c. */
+   the enemies or the objects. The demo and the game share them. The high scores'
+   name entry is here too. Charges as in game.c. */
 #include "actors.h"
 #include "game.h"
 #include "mem.h"
@@ -221,8 +221,391 @@ static void hiscore_place(void)
     charge(0x01F9D4, 16);
 }
 
+/* The ranking, where those who got into the table give their names: letters to point a hand at,
+   ten columns of four, with a minute to do it in. */
+#define NAME_SECONDS 0x0F632Au /* left, in BCD */
+#define NAME_TICKS 0x0F632Cu   /* left of this one's 60 */
+#define NAME_LENGTHS 0x0F6342u
+#define HANDS 0x0F634Au     /* x and y a player, off screen at $100 */
+#define HAND_KEYS 0x0F6352u /* a word a player: which of the letters it's at, 12 a column */
+#define LIST_FROM 0x0F6356u /* the first of the four places shown, from -3 */
+#define LIST_WAIT 0x0F6358u
+#define LIST_SEEKS 0x0F635Au   /* whose place isn't there yet, as HISCORE_PLACED */
+#define DIGIT_COLOUR 0x0F635Cu /* and flags */
+#define HAND_REPEATS 0x0F635Eu /* a word a player: ticks till a held direction counts again */
+#define KEY_SPACE 0x0F6362u    /* the first of 15 words that the start sets */
+#define KEY_BACK 0x0F6364u
+#define KEY_END 0x0F6366u
+#define HAND_FROM 0x0F6368u  /* the letters' first x and y a player... */
+#define HAND_TO 0x0F6370u    /* ...and the last */
+#define HAND_STEP 0x0F6378u  /* x and y */
+#define KEY_WRAP 0x0F637Cu   /* a row and a column, in HAND_KEYS */
+#define HANDS_OFF 0x1000100u /* a hand of HANDS off screen */
+
+/* In ROM. */
+#define NAME_SETUP_1 0x01FBEAu /* from KEY_SPACE to KEY_WRAP */
+#define NAME_TEXT_1 0x01FC18u  /* two of four tiles */
+#define NAME_LETTERS 0x01FDA8u
+#define NAME_PICTURE 0x01FE98u
+#define NAME_COLOURS 0x01FF98u
+#define NAME_NUMBERS_1 0x0201FCu /* the places', four tiles each */
+
+/* $1F9D6, step 1: the screen. $F0D7A picks the texts and the letters: attract.c. */
+static void names_start(void)
+{
+    charge(0x01F9D6, 42);
+    charge(0x01F9E8, 2 + 12);
+    charge(0x01F9EE, 320);
+    for (uint32_t i = 0; i < 30; i += 2)
+        wr16(KEY_SPACE + i, rd16(NAME_SETUP_1 + i));
+    clear_scroll1();
+    charge(0x01FA4E, 80);
+    wr16(PALETTE_RAM, 0x582);
+    wr16(0x0F0020, 0); /* layer 2 back to 0, 0 */
+    wr16(0x0F0024, 0);
+    clear_scroll2();
+    charge(0x01FA6C, 28);
+    for (uint32_t r = 0; r < 16; r++) {
+        charge(0x01FA7A, 20);
+        for (uint32_t c = 0; c < 8; c++) {
+            charge(0x01FA80, 22);
+            wr16(SCROLL2_RAM + 2 + 0x20 * r + 2 * c, rd16(NAME_PICTURE + 16 * r + 2 * c));
+        }
+        charge(0x01FA86, 4 + 42);
+    }
+    charge(0x01FA92, 4 + 28);
+    for (uint32_t i = 0; i < 32; i += 2) {
+        charge(0x01FAA0, 22);
+        wr16(PALETTE_RAM + 0x200 + i, rd16(NAME_COLOURS + i));
+    }
+    charge(0x01FAA6, 4 + 20);
+    clear_scroll3();
+    charge(0x01FAAC, 42);
+    charge(0x01FABE, 2 + 12);
+    charge(0x01FAC4, 202);
+    for (uint32_t i = 0; i < 4; i++) { /* NAME */
+        wr16(0x09805C + 0x40 * i, rd16(NAME_TEXT_1 + 2 * i));
+        wr16(0x09849C + 0x40 * i, rd16(NAME_TEXT_1 + 8 + 2 * i));
+    }
+    charge(0x01FB06, 2 + 12);
+    charge(0x01FB0C, 48);
+    for (uint32_t r = 0; r < 30; r++) {
+        charge(0x01FB18, 24);
+        for (uint32_t c = 0; c < 4; c++) {
+            charge(0x01FB1C, 38);
+            wr16(0x0980A2 + 0x40 * r + 6 * c, rd16(NAME_LETTERS + 8 * r + 2 * c));
+        }
+        charge(0x01FB28, 4 + 46);
+    }
+    charge(0x01FB32, 4 + 20);
+    clear_sprites();
+    charge(0x01FB38, 114);
+    uint16_t placed = rd16(HISCORE_PLACED);
+    for (uint32_t p = 0; p < 2; p++) {
+        bool in = placed >> p & 1;
+        if (p)
+            charge(0x01FB78, 18);
+        if (in)
+            charge(p ? 0x01FB7E : 0x01FB64, 2 + 56);
+        wr32(HANDS + 4 * p, in ? rd32(HAND_FROM + 4 * p) : HANDS_OFF);
+        wr16(NAME_LENGTHS + 2 * p, 0);
+        wr16(HAND_KEYS + 2 * p, 0);
+    }
+    charge(0x01FB92, 184);
+    wr16(LIST_FROM, 0xFFFD);
+    wr16(LIST_WAIT, 0);
+    wr16(LIST_SEEKS, placed);
+    wr16(HISCORE_STEP, 2);
+}
+
+/* $200EC: a score's eight digits along layer 3, leading zeros as spaces. */
+static void name_score(uint32_t dst, uint32_t score)
+{
+    bool shown = false;
+    charge(0x0200EC, 136);
+    for (int i = 28; i >= 0; i -= 4, dst += 0x40) {
+        uint16_t digit = score >> i & 15;
+        charge(0x0200F4, 8);
+        for (int bit = 0; bit < 4; bit++)
+            charge(0x0200F8, 28);
+        charge(0x020100, 4 + 14);
+        shown |= digit != 0;
+        if (shown)
+            charge(0x020106, 2 + 42);
+        else
+            charge(0x020118, 8);
+        wr16(dst, shown ? digit | 0x30 | rd16(DIGIT_COLOUR) : 0x20);
+        charge(0x02011C, 30);
+    }
+    charge(0x020126, 4 + 148);
+}
+
+/* $2006E: the four places from LIST_FROM on, each its number and its score. The list has nothing
+   above the first, and a blank one after the last. */
+static void name_list(uint32_t dst)
+{
+    int16_t place = (int16_t)rd16(LIST_FROM);
+    charge(0x02006E, 58);
+    charge(0x020086, 2 + 12);
+    charge(0x02008C, 8);
+    for (int i = 0; i < 4; i++, place++, dst += 0x44) {
+        charge(0x020090, 30);
+        if (place >= 0) {
+            uint32_t number = NAME_NUMBERS_1 + 8u * (uint32_t)place, score = 0;
+            charge(0x02009A, 2 + 132);
+            wr16(dst, rd16(number));
+            wr16(dst + 0x40, rd16(number + 2));
+            wr16(dst + 0x2C0, rd16(number + 4));
+            wr16(dst + 0x300, rd16(number + 6));
+            if (place < 25) {
+                charge(0x0200C0, 2 + 56);
+                score = rd32(HISCORE_TABLE + 22u * (uint32_t)place);
+            }
+            charge(0x0200D0, 38);
+            wr16(DIGIT_COLOUR, 0);
+            name_score(dst + 0xC0, score);
+        }
+        charge(0x0200DC, 46);
+    }
+    charge(0x0200EA, 4 + 16);
+}
+
+/* $20330: the seconds left, two by two tiles a digit. */
+static void name_seconds(void)
+{
+    uint16_t left = rd16(NAME_SECONDS);
+    charge(0x020330, 242);
+    for (uint32_t i = 0; i < 2; i++) {
+        uint32_t dst = 0x09841C - 0x80 * i;
+        uint16_t tile = (uint16_t)(0x34F5 + 4 * (left >> 4 * i & 15));
+        wr16(dst, tile);
+        wr16(dst + 0x40, tile + 1);
+        wr16(dst + 2, tile + 2);
+        wr16(dst + 0x42, tile + 3);
+    }
+}
+
+/* $1FFB8, step 2: every ten ticks each list is a place on, till its player's is the third. */
+static void names_seek(void)
+{
+    charge(0x01FFB8, 26);
+    if (rd16(LIST_WAIT)) {
+        charge(0x01FFC2, 2 + 30);
+        add16(LIST_WAIT, 0xFFFF);
+        charge(0x02006C, 16);
+        return;
+    }
+    uint16_t seeks = rd16(LIST_SEEKS);
+    for (uint32_t p = 0; p < 2; p++) {
+        uint32_t blk = 0x2Au * p;
+        charge(p ? 0x01FFFC : 0x01FFCC, p ? 18 : 34);
+        if (!(seeks >> p & 1))
+            continue;
+        charge(0x01FFD8 + blk, 2 + 30);
+        name_list(0x09800C + 0x400 * p);
+        charge(0x01FFE2 + blk, 46);
+        if ((int16_t)(rd16(LIST_FROM) + 2) >= (int16_t)rd16(HISCORE_RANKS + 2 * p)) {
+            charge(0x01FFF4 + blk, 2 + 24);
+            wr16(LIST_SEEKS, rd16(LIST_SEEKS) & (uint16_t)~(1u << p));
+        }
+    }
+    charge(0x020026, 70);
+    add16(LIST_FROM, 1);
+    wr16(LIST_WAIT, 10);
+    if (!rd16(LIST_SEEKS)) {
+        charge(0x020040, 2 + 98);
+        wr16(HAND_REPEATS, 10);
+        wr16(HAND_REPEATS + 2, 10);
+        wr16(NAME_SECONDS, 0x60);
+        wr16(NAME_TICKS, 60);
+        name_seconds();
+        charge(0x020064, 20);
+        wr16(HISCORE_STEP, 3);
+    }
+    charge(0x02006C, 16);
+}
+
+/* $20654: a player's hand a letter on, round the edges. The original goes on past a space in the
+   letters, but only the other version's have any. */
+static void hand_moves(uint32_t p, uint16_t way)
+{
+    static const uint32_t Way[4] = {0x020668, 0x0206A8, 0x0206EC, 0x020730};
+    charge(0x020654, 38);
+    charge(0x020664, 2 + 8);
+    for (uint32_t d = 0; d < 4; d++) { /* right, left, down, up: the first that's pressed */
+        charge(Way[d], 18);
+        if (!(way >> d & 1))
+            continue;
+        bool back = d & 1, outer = d == 0 || d == 3;
+        uint32_t axis = d & 2, at = HANDS + 4 * p + axis, key = HAND_KEYS + 2 * p;
+        uint16_t step = rd16(HAND_STEP + axis), keys = axis ? 1 : 12, wrap = rd16(KEY_WRAP + axis);
+        int16_t from = (int16_t)rd16(HAND_FROM + 4 * p + axis);
+        int16_t to = (int16_t)rd16(HAND_TO + 4 * p + axis);
+        charge(Way[d] + 0x06, 2 + 62);
+        add16(at, back ? (uint16_t)-step : step);
+        add16(key, back ? (uint16_t)-keys : keys);
+        int16_t now = (int16_t)rd16(at);
+        if (back ? now < from : now > to) {
+            charge(Way[d] + 0x18, 2 + (outer ? 36 : 46));
+            wr16(at, (uint16_t)(back ? to : from));
+            add16(key, back ? wrap : (uint16_t)-wrap);
+        }
+        charge(Way[d] + (outer ? 0x22 : 0x26), 44);
+        break;
+    }
+    charge(0x02076C, 16);
+}
+
+/* $2076E: the letter a player's hand is at goes into the name. */
+static void name_types(uint32_t p)
+{
+    uint16_t key = rd16(HAND_KEYS + 2 * p);
+    uint32_t len = NAME_LENGTHS + 2 * p;
+    uint32_t end = rd32(HISCORE_NAMES + 4 * p) + 2u * rd16(len);
+    charge(0x02076E, 38);
+    charge(0x02077E, 2 + 8);
+    charge(0x020782, 34);
+    if (key == rd16(KEY_BACK)) {
+        charge(0x0207C4, 14);
+        if (rd16(len)) {
+            charge(0x0207CA, 2 + 42);
+            add16(len, 0xFFFF);
+            wr16(end - 2, 0x20);
+        }
+    } else {
+        charge(0x02078E, 2 + 26);
+        bool end_key = key == rd16(KEY_END), done = end_key;
+        if (!done) {
+            bool space = key == rd16(KEY_SPACE);
+            charge(0x020798, 2 + 34);
+            if (!space)
+                charge(0x0207A6, 2 + 22);
+            charge(0x0207AC, 56);
+            wr16(end, space ? 0x20 : rd16(NAME_LETTERS + 2u * key));
+            add16(len, 1);
+            done = rd16(len) >= 8;
+        }
+        if (done) {
+            charge(0x0207BC, (end_key ? 0 : 2) + 22);
+            wr16(len, 8);
+        }
+    }
+    charge(0x0207D6, 16);
+}
+
+/* $207D8: a player's name so far, and a line where the next letter goes. */
+static void name_draws(uint32_t p)
+{
+    uint32_t dst = 0x09815C + 0x440 * p, name = rd32(HISCORE_NAMES + 4 * p);
+    uint16_t len = rd16(NAME_LENGTHS + 2 * p);
+    charge(0x0207D8, 8);
+    for (uint32_t i = 0; i < 8; i++) {
+        charge(0x0207DC, 48);
+        wr16(dst + 0x40 * i, rd16(name + 2 * i));
+    }
+    charge(0x0207EE, 4 + 26);
+    if (len < 8) {
+        charge(0x0207F6, -2 + 52);
+        wr16(dst + 0x40u * len, 0x5F);
+    } else
+        charge(0x0207D6, 16);
+}
+
+/* A player's part of step 3. A direction that's held counts again every ten ticks, and the
+   score blinks. */
+static void name_entered(uint32_t p)
+{
+    uint32_t blk = 0x110 * p, inputs = WORK_RAM + 6 * p, repeat = HAND_REPEATS + 2 * p;
+    uint16_t way = rd16(inputs + 2), held = rd16(inputs) & 15, wait = 10, colour = 0;
+    charge(0x020398 + blk, 2 + 34);
+    if (!way) {
+        charge(0x0203A6 + blk, 2 + 62);
+        if (held == (rd16(inputs + 4) & 15)) {
+            charge(0x0203C0 + blk, 2 + 30);
+            wait = (uint16_t)(rd16(repeat) - 1);
+            if (!wait) {
+                charge(0x0203CC + blk, 2 + 12);
+                way = held;
+                wait = 10;
+            }
+        }
+    }
+    charge(0x0203D2 + blk, 134);
+    wr16(repeat, wait);
+    hand_moves(p, way);
+    charge(0x020406 + blk, 36);
+    if (rd16(inputs + 2) & 0x10) {
+        charge(0x020414 + blk, 2 + 66);
+        name_types(p);
+    }
+    charge(0x02042A + blk, 62);
+    name_draws(p);
+    charge(0x020440 + blk, 54);
+    if (rd16(NAME_TICKS) < 30) {
+        charge(0x020456 + blk, 2 + 20);
+        colour = 0x1000;
+    }
+    charge(0x02045E + blk, 30);
+    if (rd16(NAME_LENGTHS + 2 * p) >= 8) {
+        charge(0x02046A + blk, 2 + 84);
+        wr16(HISCORE_PLACED, rd16(HISCORE_PLACED) & (uint16_t)~(1u << p));
+        wr32(HANDS + 4 * p, HANDS_OFF);
+        colour = 0;
+    }
+    charge(0x02048A + blk, 50);
+    wr16(DIGIT_COLOUR, colour);
+    name_score(0x098154 + 0x400 * p, rd32(HISCORE_BEST + 4 * p));
+}
+
+/* $20386, step 3: the letters, till everybody's done or the time is up, and a second more. */
+static void names_enter(void)
+{
+    charge(0x020386, 26);
+    if (rd16(HISCORE_PLACED)) {
+        for (uint32_t p = 0; p < 2; p++) {
+            charge(p ? 0x02049A : 0x020390, p ? 34 : 2 + 18);
+            if (rd16(HISCORE_PLACED) >> p & 1)
+                name_entered(p);
+        }
+        charge(0x0205AA, 178);
+        for (uint32_t p = 0; p < 2; p++) {
+            uint32_t s = SPRITE_TABLE + 0x10 + 0x40 * p;
+            wr16(s + FLAGS, (uint16_t)(2 + p));
+            wr32(s + X, rd32(HANDS + 4 * p));
+            wr16(s + TILE, (uint16_t)(0x2EC + p));
+        }
+        if (!rd16(HISCORE_PLACED)) {
+            charge(0x0205E8, 2 + 40);
+            wr16(NAME_SECONDS, 0);
+            wr16(NAME_TICKS, 60);
+        }
+    }
+    charge(0x0205F6, 34);
+    add16(NAME_TICKS, 0xFFFF);
+    if (!rd16(NAME_TICKS)) {
+        uint16_t left = rd16(NAME_SECONDS);
+        charge(0x020602, 2 + 56);
+        if (left) {
+            charge(0x020614, 2 + 54);
+            wr16(NAME_SECONDS, (uint16_t)(left - (left & 15 ? 1 : 7)));
+            wr16(NAME_TICKS, 60);
+            name_seconds();
+            charge(0x020626, 10);
+        } else {
+            charge(0x02062A, 154);
+            wr16(HISCORE_STEP, 0);
+            wr16(HISCORE_PLAYERS, 0);
+            wr32(HISCORE_BEST, 0);
+            wr32(HISCORE_BEST + 4, 0);
+            wr32(HISCORE_ROUND, 0);
+            charge(0x020800, 16);
+        }
+    }
+    charge(0x020652, 16);
+}
+
 /* $1F830: keeps each player's best score, until the name entry is due. Its steps go
-   through the table at $1F8AA, and all but the first are on the original. */
+   through the table at $1F8AA. */
 void hiscore_check(void)
 {
     static const uint32_t Blk[2][2] = {{0x01F83E, 0x01F84E}, {0x01F862, 0x01F872}};
@@ -241,10 +624,8 @@ void hiscore_check(void)
     }
     if (on || rd16(HISCORE_DUE)) {
         charge(0x01F890, (on ? 0 : 2) + 72);
-        if (rd16(HISCORE_STEP))
-            call_original_saved(rd32(0x01F8AA + 4u * rd16(HISCORE_STEP)), 0x01F8A4);
-        else
-            hiscore_place();
+        static void (*const Step[])(void) = {hiscore_place, names_start, names_seek, names_enter};
+        Step[rd16(HISCORE_STEP)]();
     }
     charge(0x01F8A4, 140);
 }

@@ -1300,9 +1300,7 @@ static void game_end(void)
     do {
         next_frame(0x0078B8);
         charge(0x0078C4, 20);
-        push_return(0x0078CA);
         hiscore_check();
-        pop_return();
         charge(0x0078CA, 26);
     } while (rd16(HISCORE_STEP));
     charge(0x0078D2, -2 + 20);

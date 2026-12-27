@@ -34,9 +34,6 @@ void call_original(uint32_t addr, uint32_t ret);
 /* The same with D0-D7 at 0, for routines that count on their high words being clear. */
 void call_original_cleared(uint32_t addr, uint32_t ret);
 
-/* The same where the original saves D0-D6 and A0-A6 around the jsr. */
-void call_original_saved(uint32_t addr, uint32_t ret);
-
 /* The same for the i'th of the round's objects, by what its record at a says it's
    doing, with D0-D5 saved around it: s is where its sprite goes. Returns where the
    next one does. */
@@ -190,9 +187,11 @@ void boss2_step(void);
 void boss3_step(void);
 void boss4_step(void);
 void boss5_step(void);
+void boss6_step(void);
 void ball_strikes_part(void);
 void ricochet_strikes_boss(void);
 void rocket_strikes_boss(uint32_t a);
+bool rocket_strikes_boss6(uint32_t a);
 bool boss_object_step(uint32_t step, uint32_t a, uint32_t *s);
 void enemies_step(void);
 uint32_t cosine(unsigned angle);

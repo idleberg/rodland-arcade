@@ -567,22 +567,6 @@ void call_original_cleared(uint32_t addr, uint32_t ret)
     call_original(addr, ret);
 }
 
-/* The registers go on the stack as movem.l D0-D6/A0-A6, -(A7) has them. */
-void call_original_saved(uint32_t addr, uint32_t ret)
-{
-    unsigned sp = reg(M68K_REG_A7), r[15];
-    for (int i = 15; i--;) {
-        r[i] = reg(M68K_REG_D0 + i);
-        if (i != 7)
-            push(r[i], 4);
-    }
-    call_original(addr, ret);
-    for (int i = 0; i < 15; i++)
-        if (i != 7)
-            set_reg(M68K_REG_D0 + i, r[i]);
-    set_reg(M68K_REG_A7, sp);
-}
-
 /* The data registers are 0, as the original's step clears them, but for those it
    counts the objects in. In a special round A2 is where the blinks at its start left it,
    at the end of the colours' second copy: strike_enemies takes the enemy's place from

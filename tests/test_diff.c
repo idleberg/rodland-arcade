@@ -101,7 +101,6 @@ void call_original(uint32_t addr, uint32_t ret)
 }
 
 void call_original_cleared(uint32_t addr, uint32_t ret) { call_original(addr, ret); }
-void call_original_saved(uint32_t addr, uint32_t ret) { call_original(addr, ret); }
 uint32_t call_original_object(uint32_t addr, uint32_t ret, uint16_t i, uint32_t a, uint32_t s)
 {
     (void)i, (void)a;
@@ -340,17 +339,18 @@ static bool test_inputs(void)
                 wr16(0x0F0D66 + 4 * k, held >> k & 1 ? 0xFFFF : 0);
             ok &= run("coin_switches", 0x003714, coin_switches, 0, false);
         }
-    /* the credits at, below and near 99, with coins short of a ratio or not */
+    /* the credits at, below and near 99, with coins short of a ratio or not; and with free play
+       latched and coin A off it since: 99 more a tick for no coins */
     static const uint16_t Credits[] = {0x00, 0x45, 0x98, 0x99};
-    for (int c = 0; c < 4; c++)
+    for (int c = 0; c < 8; c++)
         for (unsigned pending = 0; pending < 4; pending++) {
             setup();
-            wr16(0x0F0D62, Credits[c]);
+            wr16(0x0F0D62, Credits[c % 4]);
             wr16(0x0F0D68, (uint16_t)(pending & 1));
             wr16(0x0F0D6C, (uint16_t)pending);
             wr16(0x0F0D70, (uint16_t)(3 - pending));
-            wr32(0x0F0D72, 0x00020001); /* coin A: 2 coins 1 credit */
-            wr32(0x0F0D76, 0x00010004); /* coin B: 1 coin 4 credits */
+            wr32(0x0F0D72, c < 4 ? 0x00020001 : 0x00000099); /* coin A: 2 coins 1 credit */
+            wr32(0x0F0D76, 0x00010004);                      /* coin B: 1 coin 4 credits */
             ok &= run("credits_update", 0x0037C6, credits_update, 0, false);
         }
     setup(); /* no coinage latched yet */
@@ -827,7 +827,7 @@ static bool test_texts(void)
 }
 
 /* The players, with and without lives and for each SW2 1-2, and the best
-   scores, up to the name entry: a bare rts here. */
+   scores, up to the name entry. */
 static bool test_player_init(void)
 {
     bool ok = true;
@@ -843,19 +843,16 @@ static bool test_player_init(void)
         }
     static const uint32_t Best[] = {0x4999, 0x5000, 0x5001};
     for (int b = 0; b < 9; b++)
-        for (uint16_t step = 0; step < 4; step++)
-            for (uint16_t due = 0; due < 2; due++) {
-                setup();
-                wr32(0x0F4224, 0x5000);
-                wr32(0x0F4228, 0x5000);
-                wr32(0x0F632E, Best[b % 3]);
-                wr32(0x0F6332, Best[b / 3]);
-                wr16(0x0F6324, due);
-                wr16(0x0F6328, step);
-                if (step)
-                    wr16(rd32(0x01F8AA + 4u * step), 0x4E75);
-                ok &= run("hiscore_check", 0x01F830, hiscore_check, 1 << 7, false);
-            }
+        for (uint16_t due = 0; due < 2; due++) {
+            setup();
+            wr32(0x0F4224, 0x5000);
+            wr32(0x0F4228, 0x5000);
+            wr32(0x0F632E, Best[b % 3]);
+            wr32(0x0F6332, Best[b / 3]);
+            wr16(0x0F6324, due);
+            wr16(0x0F6328, 0);
+            ok &= run("hiscore_check", 0x01F830, hiscore_check, 1 << 7, false);
+        }
     return ok;
 }
 
@@ -1173,14 +1170,14 @@ static void setup_touching(uint32_t seed)
     wr16(0x0F3050, 0);
 }
 
-/* What only some of the special rounds have, but the first five's bosses, is still on the
+/* What only some of the special rounds have, but the first six's bosses, is still on the
    original: bare rts's here. */
 static void stub_special(void)
 {
     static const uint32_t Stub[] = {0x012ADA, 0x012B58, 0x012BE6, 0x012CA0, 0x012D22, 0x058D8C};
     for (int i = 0; i < 6; i++)
         wr16(Stub[i], 0x4E75);
-    for (uint32_t i = 5; i < 12; i++) /* the steps, 7 for episode 1 and 5 for 2, but five */
+    for (uint32_t i = 6; i < 12; i++) /* the steps, 7 for episode 1 and 5 for 2, but six */
         wr16(rd32(0x04B9D2 + 4 * i), 0x4E75);
 }
 
@@ -1560,7 +1557,7 @@ static bool test_objects(void)
     }
     for (uint32_t special = 1; special <= 0x14 && ok; special++)
         for (uint32_t seed = 0; seed < 20 && ok; seed++) {
-            if (special < 6 || (special > 7 && special < 0x10)) /* the first have their own */
+            if (special != 7 && special < 0x10) /* the first have their own */
                 continue;
             setup_objects(seed);
             uint32_t step = special == 0x14 ? 0x058D8C
@@ -1898,6 +1895,7 @@ static void setup_last_boss(uint32_t seed, uint16_t special)
     wr16(0x0F5C7E, dice(2));
     wr16(0x0F5CD4, Doing[dice(7)]);
     wr16(0x0F5D10, dice(2));
+    memset(mem + 0x0F5D3C, 0, 14); /* the third one's, as the round's start leaves them */
 }
 
 /* Its first form, in the fourth. */
@@ -1966,6 +1964,55 @@ static void setup_boss5(uint32_t seed)
     wr16(0x0F600E, dice(2));
 }
 
+/* Its third form, in the sixth, with its spawns, which are the third round's and their rocket. */
+static void setup_boss6(uint32_t seed)
+{
+    static const uint16_t Doing[] = {0, 1, 1, 1, 2, 2, 4};
+    static const uint16_t Clock[] = {0, 1, 2, 7, 8, 0xF, 0x10, 0x18, 0x1F, 0x20, 0x70, 0x78};
+    static const uint16_t Stays[] = {0,    0xF,  0x10, 0x17, 0x18, 0x1F, 0x20,  0x27, 0x28,
+                                     0x2F, 0x30, 0x31, 0xEF, 0xF0, 0xFF, 0x100, 0x101};
+    static const uint16_t Tail[] = {0, 4, 5, 9, 0xA};
+    static const uint16_t Along[] = {0, 1, 2, 0x30, 0x50, 0x100, 0xFB0, 0xFD0, 0xFFE, 0xFFF};
+    static const uint16_t Height[] = {0, 4, 8, 0x40, 0xCF, 0xD0};
+    static const uint16_t Blow[] = {0, 0x0101, 0x0108, 0x0201, 0x0003, 0x0300, 0xFFFF, 0xFFFF};
+    setup_boss3(seed);
+    wr16(SPECIAL_ROUND, 6);
+    for (uint32_t i = 0; i < 0x100; i++) /* its tiles keep the colours that are there */
+        wr16(SCROLL2_RAM + 2 * i, dice(0x10000));
+    bool beaten = !dice(4);
+    uint16_t leg = dice(10), step = beaten ? dice(9) : dice(4), doing = step < 6 ? 3 : 4;
+    bool side = leg == 2 || leg == 3 || leg == 6 || leg == 9;
+    wr16(0x0F6014, 0); /* only the first three set these */
+    wr16(0x0F6012, 0);
+    wr16(0x0F5D14, 0);
+    wr16(0x0F5C8E, dice(0x100)); /* what its spawns spin by */
+    wr16(0x0F5C92, step < 6 ? dice(2) : 0);
+    wr16(0x0F5C66, leg);
+    wr16(0x0F5C7C, Clock[dice(12)]);
+    wr16(0x0F5C7E, dice(2));
+    wr16(0x0F5CC8, dice(0x28)); /* the blows it's had, and the next one */
+    wr16(0x0F3056, Blow[dice(8)]);
+    wr16(0x0F5CD4, beaten ? doing : Doing[dice(7)]);
+    wr16(0x0F5D28, dice(4));
+    wr16(0x0F5D3C, dice(4) ? 1 : 0);
+    wr16(0x0F5D3E, Stays[dice(17)]);
+    wr16(0x0F5D40, step);
+    wr16(0x0F5D42, dice(4) ? 1 : 0);
+    wr16(0x0F5D44, Tail[dice(5)]);
+    wr16(0x0F5D46, dice(side ? 3 : 8));
+    wr16(0x0F5D48, beaten);
+    wr16(0x0F600E, 0);
+    wr32(BOSS_X, (uint32_t)Along[dice(10)] << 16);
+    wr32(BOSS_Y, (uint32_t)Height[dice(6)] << 16);
+    for (uint32_t i = 0; i < 20; i++) {
+        uint32_t a = 0x0F5652 + 0x20 * i;
+        if (step >= 6) /* gone with the picture they were in front of */
+            wr16(a, 0);
+        if (rd32(a + 2) == 0x05218E) /* and only the first three end in blasts */
+            wr32(a + 2, 0x050FA6);
+    }
+}
+
 /* Those over a few ticks, likewise, but no further than the forms that are in C. */
 static bool test_last_boss(const char *form, void (*set)(uint32_t))
 {
@@ -1973,7 +2020,7 @@ static bool test_last_boss(const char *form, void (*set)(uint32_t))
     char name[64];
     for (uint32_t seed = 0; seed < 4000 && ok; seed++) {
         set(seed);
-        for (int t = 0; t < 3 && ok && rd16(SPECIAL_ROUND) <= 5; t++) {
+        for (int t = 0; t < 3 && ok && rd16(SPECIAL_ROUND) <= 6; t++) {
             snprintf(name, sizeof name, "objects_step, %s, layout %d, tick %d", form, (int)seed, t);
             ok &= run(name, 0x04B968, objects_step, OBJECTS_CLOBBER, false);
         }
@@ -1983,6 +2030,7 @@ static bool test_last_boss(const char *form, void (*set)(uint32_t))
 
 static bool test_boss4(void) { return test_last_boss("fourth boss", setup_boss4); }
 static bool test_boss5(void) { return test_last_boss("fifth boss", setup_boss5); }
+static bool test_boss6(void) { return test_last_boss("sixth boss", setup_boss6); }
 
 /* What's still on the original below the enemies: the kinds' own routines for a frame
    of their animation and for their shots, but those of the kinds in C. Here they only
@@ -2654,6 +2702,53 @@ static bool test_session_extra(void)
     return ok;
 }
 
+/* The name entry's three steps after hiscore_place, for a tick or two: the start, the list as it
+   goes by, and the letters, with the hand anywhere on them and anything pressed or held. */
+static bool test_hiscore_names(void)
+{
+    static const uint16_t Repeat[] = {1, 2, 10}, Ticks[] = {1, 2, 0x1D, 0x1E, 0x1F, 0x3C};
+    static const uint16_t Seconds[] = {0, 1, 0x10, 0x59, 0x60}, Key[] = {87, 99, 111};
+    bool ok = true;
+    char name[64];
+    for (uint32_t seed = 0; seed < 3000 && ok; seed++) {
+        uint16_t step = 1 + seed % 3, from = dice(26);
+        setup_attract();
+        Dice = 0x9E3779B9u * (seed + 1);
+        wr16(0x0F6328, step);
+        wr16(0x0F6326, step < 3 ? 1 + dice(3) : dice(4)); /* whose names */
+        for (uint32_t i = 0; i < 25; i++)
+            wr32(HISCORE_TABLE + 22 * i, some_score() >> 4 * dice(8));
+        wr16(0x0F6356, (uint16_t)(from - 3)); /* the list */
+        wr16(0x0F6358, dice(2));
+        wr16(0x0F635A, dice(4));
+        memcpy(mem + 0x0F6362, mem + 0x01FBEA, 30); /* what the start sets for the letters */
+        wr16(0x0F632A, Seconds[dice(5)]);
+        wr16(0x0F632C, Ticks[dice(6)]);
+        for (uint32_t p = 0; p < 2; p++) {
+            uint16_t place = dice(2) ? dice(25) : (uint16_t)(from + dice(3) - 2) % 25;
+            uint16_t key = dice(3) ? 12 * dice(10) + dice(4) : Key[dice(3)];
+            wr16(0x0F6346 + 2 * p, place);
+            wr32(0x0F633A + 4 * p, HISCORE_TABLE + 22u * place + 4);
+            wr32(HISCORE_BEST + 4 * p, some_score() >> 4 * dice(8));
+            wr16(0x0F6342 + 2 * p, dice(9));
+            wr16(0x0F6352 + 2 * p, key);
+            wr16(0x0F634A + 4 * p, rd16(0x0F6368 + 4 * p) + key / 12 * 0x18);
+            wr16(0x0F634C + 4 * p, rd16(0x0F636A + 4 * p) + key % 4 * 0x18);
+            wr16(0x0F635E + 2 * p, Repeat[dice(3)]);
+            uint16_t held = dice(0x20);
+            wr16(WORK_RAM + 6 * p, held); /* now, what's new of it, and the last time */
+            wr16(P1_PRESSED + 6 * p, dice(2) ? 0 : dice(2) ? 0x10 : dice(0x40));
+            wr16(WORK_RAM + 4 + 6 * p, dice(4) ? held : dice(0x20));
+        }
+        for (int t = 0; t < 2 && ok; t++) {
+            snprintf(name, sizeof name, "hiscore_check, step %d, layout %d, tick %d", step,
+                     (int)seed, t);
+            ok &= run(name, 0x01F830, hiscore_check, 1 << 7, false);
+        }
+    }
+    return ok;
+}
+
 /* Everybody out: the ten seconds to go on in, run out, hurried along or used, from a
    round, its flowers and special rounds; and the end of the game, on noise where it
    clears. */
@@ -2845,9 +2940,11 @@ static const struct {
     {"boss3", test_boss3},
     {"boss4", test_boss4},
     {"boss5", test_boss5},
+    {"boss6", test_boss6},
     {"enemies", test_enemies},
     {"round", test_demo},
     {"session", test_hiscore_place},
+    {"session", test_hiscore_names},
     {"session", test_session_leaves},
     {"session", test_session},
 };
