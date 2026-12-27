@@ -262,6 +262,7 @@ void rng_step(void)
 #define GAME_BEST 0x0F22DAu
 #define GAME_WORST 0x0F22E4u
 #define GAME_LONGEST 0x0F22EEu /* minutes */
+#define EXTRAS_WON 0x0F22F6u
 #define COINS_USED 0x0F22FCu
 #define GAMES_CONTINUED 0x0F22F8u
 #define GAME_LIST 0x0F22FEu /* best first, each in 8 bytes: the minutes in a word */
@@ -406,7 +407,7 @@ static void bookkeeping_game(void)
     charge(0x001570, 16);
 }
 
-/* $1388, $139C: one more. */
+/* $1388, $139C, $15FE: one more. */
 static void bookkeeping_count(uint32_t blk, uint32_t count)
 {
     charge(blk, 40);
@@ -443,6 +444,9 @@ void bookkeeping_call(unsigned service)
         break;
     case 4:
         bookkeeping_game();
+        break;
+    case 7:
+        bookkeeping_count(0x0015FE, EXTRAS_WON);
         break;
     case 10:
         bookkeeping_tick();

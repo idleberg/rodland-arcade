@@ -124,6 +124,7 @@ void draw_number(uint32_t src, uint16_t x, uint16_t y, uint16_t colour, unsigned
 uint32_t draw_text_at(uint32_t rec);
 uint32_t draw_text_wide_at(uint32_t rec);
 void draw_number_at(uint32_t rec);
+void blank_text(uint32_t blk, uint32_t next, uint32_t dst, unsigned cols);
 void attract_loop(void);
 void attract_story(void);
 void attract_title(void);
@@ -169,6 +170,11 @@ void drifters_step(void);
 void bobbers_init(void);
 void bobbers_step(void);
 void players_step(void);
+void player_text(uint32_t p);
+void letters_text(uint32_t p);
+#define NO_LETTERS 5u /* spaces over them */
+#define ALL_LETTERS 6u
+void letter_text(uint32_t p, uint32_t i);
 uint32_t ground_find(uint32_t s, bool narrow);
 void shots_clear(void);
 void collisions_step(void);
@@ -179,8 +185,11 @@ void object_clear(uint32_t a);
 void object_leave(uint32_t a, uint32_t s);
 void animate(uint32_t blk, uint32_t a, uint16_t mask, uint16_t frames);
 void boss1_step(void);
+void boss2_step(void);
 void ball_strikes_part(void);
 bool boss1_object_step(uint32_t step, uint32_t a, uint32_t *s);
 void enemies_step(void);
+uint32_t cosine(unsigned angle);
+uint32_t sine(uint32_t blk, uint16_t angle);
 
 #endif

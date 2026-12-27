@@ -4,9 +4,6 @@
 #include "actors.h"
 #include "game.h"
 
-/* The words from here to OBJECTS_GONE are 0 at the start of a tick. The first are counts
-   of each kind of object, which the original only keeps. */
-#define OBJECT_COUNTS 0x0F58D2u
 #define RUSHES_COUNT 0x0F58F4u
 #define BLAST_SPOTS 0x0F5926u /* x and y of the four far blasts */
 #define SPLIT_WAY 0x0F5936u
@@ -1454,8 +1451,8 @@ static void copy_longs(uint32_t entry, uint32_t from, uint32_t to, uint32_t n)
 #define SPECIAL_GONE_2 0x0F6004u
 #define SPECIAL_SHARE 0x0F5ECAu /* round $13's: how many fives of the slots aren't in use */
 
-/* What a special round has in place of the flowers: the first one's boss. The others' are
-   on the original. */
+/* What a special round has in place of the flowers: the first two's bosses. The others' are
+   on the original, as is most of the second one's. */
 static void special_step(uint16_t special)
 {
     charge(0x04B972, 2 + 54);
@@ -1475,6 +1472,8 @@ static void special_step(uint16_t special)
     charge(0x04B9A8, 48);
     if (special == 1)
         boss1_step();
+    else if (special == 2)
+        boss2_step();
     else
         call_original_cleared(rd32(0x04B9D2 + 4u * (special - 1u)), 0x04B9B2);
     charge(0x04B9B2, 10);

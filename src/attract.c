@@ -45,7 +45,7 @@ static void columns(uint32_t blk, unsigned blk_c, uint32_t next, unsigned next_c
 
 /* Spaces over cols columns of 32 rows from dst in layer 3, the row pairs'
    loop at blk and the columns' at next. */
-static void blank_text(uint32_t blk, uint32_t next, uint32_t dst, unsigned cols)
+void blank_text(uint32_t blk, uint32_t next, uint32_t dst, unsigned cols)
 {
     for (unsigned c = 0; c < cols; c++) {
         for (unsigned r = 0; r < 32; r += 2) {

@@ -40,29 +40,54 @@ static bool is_p1(uint32_t a) { return a == P1_STATE; }
 /* By the sprite as of the last tick, so not yet for one who's just come in. */
 static bool looks_p1(uint32_t a) { return (rd16(a + TYPE) & 0xF0) == 0x10; }
 
-/* $E95E on: one EXTRA letter, i, or 5 for the spaces: two texts, one after the
-   other. */
-static void letter_text(uint32_t d, uint32_t i)
+/* $E95E on: one EXTRA letter, i, or NO_LETTERS or ALL_LETTERS: two texts, one
+   after the other. The second player's code and texts are $69E on, here and below. */
+void letter_text(uint32_t p, uint32_t i)
 {
-    uint32_t blk = 0x00E95E + d + 0x22 * i;
+    uint32_t d = 0x69E * p, blk = 0x00E95E + d + 0x22 * i;
     charge(blk, 68);
-    uint32_t next = draw_text_wide_at(0x00ECFE + d + 0x20 * i);
+    uint32_t next = draw_text_wide_at((i == ALL_LETTERS ? 0x00EDCE : 0x00ECFE + 0x20 * i) + d);
     charge(blk + 0x12, 60);
     draw_text_wide_at(next);
     charge(blk + 0x20, 16);
 }
 
-/* $E818, $EEB6: a player's side of the screen: their score, their lives and the
-   letters they've just got. The second player's code and texts are $69E on. */
-static void player_text(uint32_t p, uint32_t a)
+/* $E8A6, $EF44: the letters they've just got. */
+void letters_text(uint32_t p)
 {
     uint32_t d = 0x69E * p, got = NEW_LETTERS + 10 * p, letters = EXTRA_LETTERS + 2 * p;
+    charge(0x00E8A6 + d, 62);
+    for (uint32_t i = 0; i < 5; i++) {
+        uint32_t blk = 0x00E8CC + d + 0x20 * i - 0x20;
+        if (i)
+            charge(blk, 22);
+        if (rd16(got + 2 * i)) {
+            charge(blk + (i ? 6 : 8), -2 + 18);
+            letter_text(p, i);
+            charge(blk + (i ? 10 : 12), i ? 58 : 54);
+            wr16(got + 2 * i, 0xFFFF);
+            wr16(letters, (uint16_t)(rd16(letters) | 1u << i));
+        }
+    }
+    charge(0x00E94C + d, 26);
+    if (!rd16(letters)) {
+        charge(0x00E954 + d, -2 + 18);
+        letter_text(p, NO_LETTERS);
+    }
+    charge(0x00E958 + d, 52);
+}
+
+/* $E818, $EEB6: a player's side of the screen: their score, their lives and the
+   letters they've just got. */
+void player_text(uint32_t p)
+{
+    uint32_t d = 0x69E * p;
     charge(0x00E818 + d, 116);
     draw_text_at(0x00EB08 + d);
     charge(0x00E82E + d, 92);
     draw_number_at(0x00EB1E + d);
     charge(0x00E844 + d, 142);
-    int16_t lives = (int16_t)rd16(a + P_LIVES);
+    int16_t lives = (int16_t)rd16(player(p) + P_LIVES);
     if (lives == -1) {
         charge(0x00E85C + d, -2 + 68);
         draw_text_at(0x00EC04 + d); /* FREE */
@@ -82,25 +107,8 @@ static void player_text(uint32_t p, uint32_t a)
         charge(0x00E892 + d, 74);
         draw_text_wide_at(rd32(table + 4u * (uint32_t)(lives - 1)));
     }
-    charge(0x00E8A2 + d, 114);
-    for (uint32_t i = 0; i < 5; i++) {
-        uint32_t blk = 0x00E8CC + d + 0x20 * i - 0x20;
-        if (i)
-            charge(blk, 22);
-        if (rd16(got + 2 * i)) {
-            charge(blk + (i ? 6 : 8), -2 + 18);
-            letter_text(d, i);
-            charge(blk + (i ? 10 : 12), i ? 58 : 54);
-            wr16(got + 2 * i, 0xFFFF);
-            wr16(letters, (uint16_t)(rd16(letters) | 1u << i));
-        }
-    }
-    charge(0x00E94C + d, 26);
-    if (!rd16(letters)) {
-        charge(0x00E954 + d, -2 + 18);
-        letter_text(d, 5);
-    }
-    charge(0x00E958 + d, 52);
+    charge(0x00E8A2 + d, 52);
+    letters_text(p);
 }
 
 /* $EA4C, $F0EA: INSERT COIN for a player who's out; $EAAA, $F148: PUSH and their
@@ -1613,7 +1621,7 @@ void players_step(void)
                         player1_init();
                 }
                 charge(0x00E646, 32);
-                player_text(p, a);
+                player_text(p);
                 charge(0x00E64C, 18);
                 player_act(a, s, input);
                 charge(0x00E650, 18);

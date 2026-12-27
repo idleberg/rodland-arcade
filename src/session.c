@@ -54,9 +54,9 @@ void episode_select(void)
 #define STORY_SCENES 0x004506u
 #define SPECIAL_START 0x0047E0u
 #define SPECIAL_LOOP 0x004E2Cu
-/* and still on the original, with the endings in STORY_SCENES: */
-#define EXTRA_P1 0x005818u /* extra_bonus_p1 and p2, with all five letters */
+#define EXTRA_P1 0x005818u
 #define EXTRA_P2 0x006694u
+/* The endings, in STORY_SCENES, are still on the original. */
 
 #define OTHER_EPISODE 0x0F3044u   /* 1: not the default one, so it goes on to the other */
 #define SPECIALS_DONE 0x0F3066u   /* a bit for each special round there has been */
@@ -97,14 +97,15 @@ static void clear_counts(void)
     wr16(ENEMIES_GONE, 0);
 }
 
-/* What each loop starts with. */
-static void next_frame(uint32_t blk)
+/* What each loop starts with. extra: falling through to it, from another loop. */
+static void next_frame_after(int extra, uint32_t blk)
 {
-    charge(blk, 20);
+    charge(blk, (unsigned)(extra + 20));
     wait_vblank();
     charge(blk + 6, 20);
     sound_update();
 }
+static void next_frame(uint32_t blk) { next_frame_after(0, blk); }
 
 /* Frames until vblank is through with the job that flag is on for. */
 static void wait_off(uint32_t blk, uint32_t flag)
@@ -1389,9 +1390,573 @@ static uint32_t all_out(void)
     return 0;
 }
 
+/* The EXTRA bonus: a player has all five letters, and gets a life and 10000 points for
+   them. The second player's code is the first one's $E7C on, then $E7A and more, and its
+   scene the other way round. */
+
+/* The five letters as they fly, in PART_SPRITES, each with a state of 12 bytes. */
+#define TRAILS 0x0F408Eu
+#define TRAIL_SIZE 12u
+#define T_ANGLE 0x0
+#define T_X_PART 0x2 /* 16.16, the rest of what it has moved */
+#define T_Y_PART 0x6
+#define T_DONE 0xA /* 1 there. The one that leaves: 1 falling, -1 bursting */
+
+/* The words' ticks, and those they stay for: STORY_PAGE and STORY_HOLD in attract.c. */
+#define WORDS_TICKS 0x0F6388u
+#define WORDS_HOLD 0x0F6390u
+
+/* $8E4: n lines or so, going nowhere. */
+static void delay(unsigned n)
+{
+    charge(0x0008E4, 28);
+    for (unsigned i = 0; i < n; i++) {
+        charge(0x0008EA, 8);
+        for (int k = 0; k < 0x1A8; k++)
+            charge(0x0008EE, 14);
+        charge(0x0008F4, 4 + 10);
+    }
+    charge(0x0008F8, 4 + 44);
+}
+
+static void trail_set(uint32_t i, uint16_t flags, uint16_t x, uint16_t y, uint16_t tile)
+{
+    uint32_t s = PART_SPRITES + 16 * i;
+    wr16(s + FLAGS, flags);
+    wr16(s + X, x);
+    wr16(s + Y, y);
+    wr16(s + TILE, tile);
+    for (uint32_t w = 0; w < TRAIL_SIZE; w += 2)
+        wr16(TRAILS + TRAIL_SIZE * i + w, 0);
+}
+
+/* A letter goes d on, along one axis. */
+static void trail_go(uint32_t part, uint32_t at, uint32_t d)
+{
+    add32(part, d);
+    add16(at, rd16(part));
+    wr16(part, 0);
+}
+
+/* Half a turn on from angle, cosine's way. blk is where the original has its correction. */
+static uint32_t cosine_behind(uint32_t blk, uint16_t angle)
+{
+    unsigned i = (angle + 0x80u) & 0xFF;
+    if (i >= 0x80) {
+        charge(blk, -2 + 16);
+        i = 0x100 - i;
+    }
+    return cosine(i);
+}
+
+/* $5D64, $6BDE: the letters where they start, below the screen, with trails. */
+static void trails_on(uint32_t p)
+{
+    uint32_t d = 0xE7A * p, from = p ? 0x007386 : 0x006506;
+    charge(0x005D64 + d, 224);
+    wr16(VREG_SPRITE_FLAG, 0x1E);
+    wr16(EXTRA_LETTERS + 2 * p, 0);
+    for (uint32_t i = 0; i < 5; i++, from += 8) {
+        charge(0x005DAA + d, 182);
+        wr16(NEW_LETTERS + 10 * p + 2 * i, 0);
+        trail_set(i, rd16(from), rd16(from + 2), rd16(from + 4), rd16(from + 6));
+    }
+    charge(0x005DD8 + d, 4 + 60);
+}
+
+/* A letter's curve to the middle: how far a tick for the table's t, times t and a part of
+   it. The original's shifts take t for unsigned, so a negative one also moves it by a
+   multiple of $1000, which doesn't show. */
+struct pace {
+    uint8_t times;
+    int8_t sign;
+    uint8_t up, down;
+};
+static uint32_t paced(struct pace n, uint32_t t)
+{
+    return t * n.times + (uint32_t)n.sign * (t << n.up >> n.down);
+}
+
+/* $612E on, $6FAC on */
+static void trail_fly(uint32_t p, uint32_t i)
+{
+    /* the blocks after its two table lookups, from entry, and their cycles */
+    static const struct {
+        uint32_t entry;
+        uint8_t second, there;
+        uint16_t x_c;
+        struct pace x;
+    } Way[2][5] = {{{0x00612E, 0x82, 0xB4, 246, {5, 0, 0, 0}},
+                    {0x0061EE, 0x80, 0xB6, 238, {4, 0, 0, 0}},
+                    {0x0062B0, 0x86, 0xBE, 266, {3, 1, 0, 2}},
+                    {0x00637A, 0x86, 0xBC, 264, {3, -1, 0, 2}},
+                    {0x006442, 0x84, 0xB8, 256, {2, 1, 0, 2}}},
+                   {{0x006FAC, 0x84, 0xB6, 256, {4, -1, 0, 1}},
+                    {0x00706E, 0x86, 0xBC, 264, {3, 1, 0, 2}},
+                    {0x007136, 0x82, 0xBA, 246, {3, 0, 0, 0}},
+                    {0x0071FC, 0x82, 0xB8, 244, {3, 0, 0, 0}},
+                    {0x0072C0, 0x86, 0xBA, 264, {3, 1, 0, 2}}}};
+    static const struct {
+        uint16_t c, last;
+        struct pace y;
+    } Down[5] = {{194, 0x48, {5, 0, 0, 0}},
+                 {214, 0x50, {5, 1, 0, 2}},
+                 {226, 0x58, {6, -1, 1, 3}},
+                 {216, 0x60, {7, -1, 0, 2}},
+                 {206, 0x68, {8, 1, 0, 1}}};
+    uint32_t t = TRAILS + TRAIL_SIZE * i, s = PART_SPRITES + 16 * i, blk = Way[p][i].entry;
+    charge(blk, 78);
+    if (!rd16(t + T_DONE)) {
+        uint16_t angle = rd16(t + T_ANGLE);
+        charge(blk + 0x18, 2 + 94);
+        uint32_t by = sine(blk + 0x36, (uint16_t)(angle + 0x80 * p));
+        charge(blk + 0x46, Way[p][i].x_c);
+        trail_go(t + T_X_PART, s + X, paced(Way[p][i].x, by));
+        by = cosine_behind(blk + Way[p][i].second, angle);
+        charge(blk + Way[p][i].second + 8, Down[i].c);
+        trail_go(t + T_Y_PART, s + Y, paced(Down[i].y, by));
+        add16(t + T_ANGLE, 2);
+        if ((int16_t)rd16(t + T_ANGLE) >= (int16_t)Down[i].last) {
+            charge(blk + Way[p][i].there, -2 + 16);
+            wr16(t + T_DONE, 1);
+        }
+    }
+    charge(blk + Way[p][i].there + 6, 52);
+}
+
+/* $5DDE, $6C58: a tick of that. True until they're all there, and gone. */
+static bool trails_fly(uint32_t p)
+{
+    static const uint8_t Call[5] = {0, 8, 0xC, 0x10, 0x14};
+    uint32_t d = 0xE7A * p;
+    unsigned there = 0;
+    for (uint32_t i = 0; i < 5; i++) {
+        charge(0x005DDE + d + Call[i], i ? 18 : 66);
+        trail_fly(p, i);
+    }
+    charge(0x005DF6 + d, 24);
+    for (uint32_t i = 0; i < 5; i++) {
+        charge(0x005E02 + d, 38);
+        there += rd16(TRAILS + TRAIL_SIZE * i + T_DONE);
+    }
+    charge(0x005E10 + d, 4 + 26);
+    if (there == 5) {
+        charge(0x005E1A + d, -2 + 56);
+        wr16(VREG_SPRITE_FLAG, 0);
+        for (uint32_t i = 0; i < 5; i++) {
+            charge(0x005E34 + d, 182);
+            trail_set(i, 0, 0x180, 0x180, 0);
+        }
+    }
+    charge(0x005E6A + d, (there == 5 ? 4 : 0) + 68);
+    return there != 5;
+}
+
+/* $5E70, $6CEA: one sprite in the middle in their place. */
+static void trail_centre(uint32_t p)
+{
+    charge(0x005E70 + 0xE7A * p, 232);
+    trail_set(0, 0xF, 0x7C, 0x74, 0x391);
+}
+
+/* $5EAC, $6D26: that one in a small circle. */
+static void trail_circle(uint32_t p)
+{
+    uint32_t d = 0xE7E * p;
+    uint16_t angle = rd16(TRAILS + T_ANGLE);
+    charge(p ? 0x006D26 : 0x005EAC, p ? 146 : 138);
+    /* player 2's half a turn on, and cosine_behind another */
+    uint32_t by = cosine_behind(0x005ED4 + d, (uint16_t)(angle + 0x80 * !p));
+    charge(0x005EDC + d, 232);
+    trail_go(TRAILS + T_X_PART, PART_SPRITES + X, by >> 3);
+    by = sine(0x005F12 + d, angle);
+    charge(0x005F22 + d, 236);
+    trail_go(TRAILS + T_Y_PART, PART_SPRITES + Y, (0u - by) >> 3);
+    wr16(TRAILS + T_ANGLE, (angle + 2) & 0xFF);
+}
+
+/* Twice t more for each half turn it has been going. */
+static uint32_t wider(uint32_t blk, int16_t angle, uint32_t t)
+{
+    uint32_t by = t;
+    for (int n = 0; n < 4 && angle >= 0x80 * (n + 1); n++) {
+        charge(blk + 8 * (uint32_t)n, -2 + (n == 3 ? 8 : 30));
+        by += 2 * t;
+    }
+    return by;
+}
+
+/* $5F52, $6DD0: out in a spiral to where the player's next life is shown, down to it and
+   gone in a burst. False once it has. */
+static bool trail_leave(uint32_t p)
+{
+    uint32_t d = 0xE7E * p, t = TRAILS, s = PART_SPRITES;
+    int16_t done = (int16_t)rd16(t + T_DONE);
+    bool more = true;
+    charge(0x005F52 + d, 94);
+    if (!done) {
+        int16_t angle = (int16_t)rd16(t + T_ANGLE);
+        charge(0x005F6A + d, 2 + 94);
+        uint32_t by = sine(0x005F88 + d, (uint16_t)(angle + 0x80));
+        charge(0x005F98 + d, 100);
+        by = wider(0x005FAC + d, angle, by);
+        charge(0x005FC6 + d, 158);
+        trail_go(t + T_X_PART, s + X, p ? 0u - by : by);
+        by = cosine_behind(0x005FF2 + d, (uint16_t)angle);
+        charge(0x005FFA + d, 100);
+        by = wider(0x00600E + d, angle, by);
+        charge(0x006028 + d, 114);
+        trail_go(t + T_Y_PART, s + Y, by);
+        add16(t + T_ANGLE, 4);
+        if ((int16_t)rd16(t + T_ANGLE) >= 0x280) {
+            int16_t lives = (int16_t)rd16(player(p) + P_LIVES);
+            charge(0x006048 + d, 2 + 42);
+            if (lives == -1) {
+                charge(0x006058 + d, -2 + 8);
+                lives = 1;
+            }
+            charge(0x00605C + d, 18);
+            if (lives > 6) {
+                charge(0x006062 + d, -2 + 8);
+                lives = 6;
+            }
+            charge(0x006066 + d, 56);
+            uint16_t to = rd16(0x006116 + d + 2 * (uint32_t)(int32_t)lives);
+            int16_t x = (int16_t)rd16(s + X);
+            if (p ? (int16_t)to >= x : (int16_t)to <= x) {
+                charge(0x00607A + d, 2 + 38);
+                wr16(s + X, to);
+                wr16(t + T_DONE, 1);
+            }
+        }
+    } else {
+        charge(0x006088 + d, 22);
+        if (done > 0) {
+            charge(0x00608E + d, -2 + 54);
+            add16(s + Y, 2);
+            if ((int16_t)rd16(s + Y) >= 0xDC) {
+                charge(0x0060A0 + d, -2 + 90);
+                wr16(s + Y, 0xDC);
+                wr16(t + T_DONE, 0xFFFF);
+                wr32(t + T_X_PART, 0x10000); /* now its clock, and its frame */
+                wr32(t + T_Y_PART, 0);
+            }
+        } else {
+            charge(0x0060BA + d, 62);
+            add32(t + T_X_PART, 0x3333);
+            if (rd16(t + T_X_PART)) {
+                charge(0x0060CC + d, -2 + 60);
+                wr16(t + T_X_PART, 0);
+                uint16_t tile = rd16(0x006124 + d + 2u * rd16(t + T_Y_PART));
+                more = !(tile & 0x8000);
+                charge((more ? 0x0060DC : 0x0060E6) + d, more ? -2 + 38 : 164);
+                if (more) {
+                    wr16(s + TILE, tile);
+                    add16(t + T_Y_PART, 1);
+                } else {
+                    trail_set(0, 0, 0x180, 0x180, 0);
+                    wr16(VREG_SPRITE_FLAG, 0);
+                }
+            }
+        }
+    }
+    charge(0x006110 + d, 68);
+    return more;
+}
+
+/* $25D06: the words that come up on layer 3, one every 16 ticks, with a face that says
+   them on layer 2. True once they've stayed for a while. */
+static bool bonus_words(bool start)
+{
+    uint32_t map = rd32(MAP2);
+    bool one = rd16(EPISODE) == 1;
+    charge(0x025D06, 34);
+    charge(0x027774, 14);
+    if (start) {
+        charge(0x02777A, 2 + 40);
+        wr16(WORDS_TICKS, 0);
+        wr16(WORDS_HOLD, 0);
+    }
+    uint16_t ticks = rd16(WORDS_TICKS);
+    charge(0x027786, 26);
+    if (rd16(WORDS_HOLD)) {
+        charge(0x02778E, -2 + 10);
+        charge(0x025D26, 26);
+        charge(0x025D2E, -2 + 30);
+        add16(WORDS_HOLD, 0xFFFF);
+        if (!rd16(WORDS_HOLD)) {
+            charge(0x025E34, 24);
+            return true;
+        }
+        charge(0x025D38, 2 + 30);
+        if (!one) {
+            charge(0x025D44, 2 + 30);
+            if (ticks < 0x19) {
+                charge(0x025D50, 2 + 38);
+                if (!(ticks & 7)) {
+                    uint16_t tile = rd16(0x025EC2 + (ticks >> 2));
+                    charge(0x025D60, 2 + 120);
+                    wr16(map + 0xC8, tile);
+                    wr16(map + 0xE8, tile + 1);
+                    add16(WORDS_TICKS, 1);
+                    return false;
+                }
+            }
+        }
+        charge(0x025DFE, 36);
+        add16(WORDS_TICKS, 1);
+        return false;
+    }
+    charge(0x027792, 34);
+    if (!(ticks & 15)) {
+        uint32_t n = ticks >> 3;
+        uint16_t tile = rd16(0x0279AC + n);
+        charge(0x02779E, -2 + 108);
+        if (!tile) { /* that was the last */
+            charge(0x025E06, 90);
+            wr16(WORDS_HOLD, 99);
+            wr16(WORDS_TICKS, 0);
+            charge(one ? 0x025E32 : 0x025E24, one ? 16 : -2 + 48);
+            if (!one) {
+                wr16(map + 0xC8, 0x49B1);
+                wr16(map + 0xE8, 0x49B2);
+            }
+            return false;
+        }
+        charge(0x0277C6, 2 + 70);
+        wr16(SCROLL3_RAM + rd16(0x027A00 + n), tile);
+        charge(one ? 0x0277EE : 0x0277DE, one ? 104 : -2 + 48);
+        if (one) {
+            tile = rd16(0x02784C + n) | 0x6000;
+            wr16(map + 0xEA, tile);
+            wr16(map + 0x10A, tile + 1);
+        } else
+            wr16(map + 0xCA, rd16(0x0278FC + n));
+    }
+    charge(0x027814, 36);
+    add16(WORDS_TICKS, 1);
+    return false;
+}
+
+/* $652E, $656A, $661A, $6656 and player 2's: a line of text, or spaces over it. */
+static void bonus_text(uint32_t entry, uint32_t p, uint32_t text)
+{
+    uint32_t d = 0xE80 * p;
+    charge(entry + d, 108);
+    draw_text_at(text + d);
+    charge(entry + 0x16 + d, 60);
+}
+
+/* $656A, $73EA: 10000 points, and the text that says so. */
+static void bonus_points(uint32_t p)
+{
+    uint32_t d = 0xE80 * p;
+    bool on = rd16(GAME_ACTIVE);
+    charge(0x00656A + d, 98);
+    if (on) {
+        charge(0x00657C + d, 2 + 76);
+        score_add(0x006580 + d, P1_SCORE + 4 * p, 0x10000);
+    }
+    charge(0x0065DC + d, 104);
+    draw_text_at(0x0065F8 + d);
+    charge(0x0065F2 + d, 60);
+}
+
+/* A life, unless they're endless, in the row of them. */
+static void bonus_life(uint32_t p)
+{
+    uint32_t d = 0xE7A * p;
+    int16_t lives = (int16_t)rd16(player(p) + P_LIVES);
+    charge(0x005C38 + d, -2 + 62);
+    wr16(SOUND_REQUEST, (uint16_t)(0x340 + p));
+    if (lives == -1)
+        return;
+    charge(0x005C50 + d, -2 + 34);
+    wr16(player(p) + P_LIVES, (uint16_t)(lives + 1));
+    if (lives > 6) {
+        charge(0x005C5A + d, -2 + 8);
+        lives = 6;
+    }
+    charge(0x005C5E + d, 48);
+    charge(0x005C74 + d, 74);
+    draw_text_wide_at(rd32(0x00EB32 + 0x69E * p + 4 * (uint32_t)(int32_t)lives));
+}
+
+/* All five letters on, then off, and so on, n times. extra: falling through to it. */
+static void letters_blink(int extra, uint32_t blk, uint32_t p, uint32_t n)
+{
+    for (uint32_t i = 0; i < n; i++, blk += 0x10) {
+        charge(blk, (unsigned)((i ? 0 : extra) + 20));
+        letter_text(p, i & 1 ? NO_LETTERS : ALL_LETTERS);
+        charge(blk + 6, 28);
+        delay(0x78);
+    }
+}
+
+/* $5818, $6694 */
+static uint32_t extra_bonus(uint32_t p)
+{
+    uint32_t d = 0xE7C * p;
+    charge(0x005818 + d, 44);
+    bookkeeping_call(7);
+    charge(0x005826 + d, 228);
+    wr16(SOUND_REQUEST, 0xFF);
+    clear_counts();
+    wr32(FLOWERS_SECONDS, 0);
+    wr16(FLOWERS_DONE, 0);
+    add16(FLOWERS_TIMES, 1);
+    wr16(ENEMIES_TURN, 0);
+    clear_sprites();
+    wait_off(0x005868 + d, FADE_ON);
+    charge(0x00587C + d, -2 + 40);
+    wr16(FADE_PASSES, 0xF);
+    wr16(FADE_OUT, 1);
+    wait_off(0x00588C + d, FADE_OUT);
+
+    /* the player's letters blink, then light up one after the other, three times */
+    letters_blink(-2, 0x0058A0 + d, p, 4);
+    charge(0x0058E0 + d, 8);
+    for (int n = 0; n < 3; n++) {
+        for (uint32_t i = 0; i < 5; i++) {
+            uint32_t blk = 0x0058E4 + 0x3C * i + d;
+            charge(blk, 20);
+            letter_text(p, NO_LETTERS);
+            charge(blk + 6, 140);
+            for (uint32_t k = 0; k < 5; k++)
+                wr16(NEW_LETTERS + 10 * p + 2 * k, k == i);
+            letters_text(p);
+            charge(blk + 0x32, 28);
+            delay(0x3C);
+        }
+        charge(0x005A10 + d, 10);
+    }
+    letters_blink(4, 0x005A14 + d, p, 2);
+
+    charge(0x005A34 + d, 18);
+    trails_on(p);
+    charge(0x005A38 + d, 32);
+    delay(0x78);
+    charge(0x005A44 + d, 20);
+    wr16(SOUND_REQUEST, 0x26);
+    bool more;
+    do {
+        next_frame(0x005A4C + d);
+        charge(0x005A58 + d, 18);
+        more = trails_fly(p);
+        charge(0x005A5C + d, 14);
+    } while (more);
+    charge(0x005A60 + d, -2 + 18);
+    trail_centre(p);
+    charge(0x005A64 + d, 8);
+    for (int i = 0; i < 10; i++) {
+        charge(0x005A68 + d, 20);
+        wr16(BLINK_ON, 1);
+        wait_off(0x005A70 + d, BLINK_ON);
+        charge(0x005A84 + d, -2 + 10);
+    }
+
+    /* the maps give way to a picture that fades in */
+    bool one = rd16(EPISODE) == 1;
+    charge(0x005A88 + d, 4 + 204);
+    wr16(SOUND_REQUEST, 0xE);
+    queue_palette(0, 0x0477BA);
+    queue_palette(1, 0x0477BA);
+    save_map8(rd32(MAP1), MAPS_WERE);
+    charge(0x005ACC + d, 104);
+    save_map8(rd32(MAP1_RIGHT), MAPS_WERE + 0x100);
+    charge(0x005AEA + d, 36);
+    clear_scroll1();
+    charge(0x005AF6 + d, 88);
+    draw_map16_2(rd32(MAP2), MAPS_WERE + 0x200, 0); /* which turns it on its side */
+    charge(0x005B0E + d, 46);
+    uint32_t blk = (one ? 0x005B1E : 0x005B6C) + d;
+    charge(blk, (one ? -2 : 0) + 88);
+    draw_map16_2(one ? 0x04B3BA : 0x04B5BA, rd32(MAP2), one ? 0x400 : 0x800);
+    charge(blk + 0x18, 44);
+    delay(10);
+    charge(blk + 0x28, one ? 106 : 96);
+    wr16(FADE_PASSES, 0xF);
+    wr32(FADE_TO, 0x0479BA);
+    wr32(FADE_TO + 4, one ? 0x01E8E6 : 0x01EAE6);
+    wr16(FADE_ON, 0xFFFF);
+    do {
+        next_frame(0x005BB8 + d);
+        charge(0x005BC4 + d, 18);
+        trail_circle(p);
+        charge(0x005BC8 + d, 26);
+    } while (rd16(FADE_ON));
+    charge(0x005BD0 + d, -2 + 28);
+    bonus_words(true);
+    do {
+        next_frame(0x005BDA + d);
+        charge(0x005BE6 + d, 18);
+        trail_circle(p);
+        charge(0x005BEA + d, 24);
+        more = !bonus_words(false);
+        charge(0x005BF2 + d, 14);
+    } while (more);
+    for (int extra = -2;; extra = 0) { /* round to the top of the circle */
+        next_frame_after(extra, 0x005BF6 + d);
+        charge(0x005C02 + d, 18);
+        trail_circle(p);
+        charge(0x005C06 + d, p ? 30 : 34);
+        if (!rd16(TRAILS + T_ANGLE))
+            break;
+    }
+
+    d = 0xE7A * p;
+    charge(0x005C12 + d, -2 + 20);
+    charge(0x025E3A, 28);
+    blank_text(0x025E48, 0x025E5A, 0x098014, 18);
+    charge(0x025E68, 4 + 16);
+    charge(0x005C18 + d, 18);
+    trail_centre(p);
+    charge(0x005C1C + d, 20);
+    wr16(SOUND_REQUEST, 0x27);
+    do {
+        next_frame(0x005C24 + d);
+        charge(0x005C30 + d, 18);
+        more = trail_leave(p);
+        charge(0x005C34 + d, 14);
+    } while (more);
+    bonus_life(p);
+    charge(0x005C84 + d, 18);
+    bonus_text(0x00652E, p, 0x00654A);
+    charge(0x005C88 + d, 8);
+    for (int i = 0; i < 60; i++) {
+        next_frame(0x005C8C + d);
+        charge(0x005C98 + d, 10);
+    }
+    charge(0x005C9C + d, 4 + 18);
+    bonus_points(p);
+    charge(0x005CA0 + d, 20);
+    player_text(p);
+    charge(0x005CA6 + d, 60);
+    wr16(SOUND_REQUEST, 0xFF);
+    wr16(FADE_PASSES, 0xF);
+    wr16(FADE_OUT, 1);
+    wait_off(0x005CBE + d, FADE_OUT);
+
+    charge(0x005CD2 + d, -2 + 18);
+    bonus_text(0x00661A, p, 0x006636);
+    charge(0x005CD6 + d, 18);
+    bonus_text(0x006656, p, 0x006672);
+    charge(0x005CDA + d, 18);
+    draw_scene();
+    charge(0x005CDE + d, 192);
+    fade_back(0xF, PALETTE_WAS);
+    draw_map8(MAPS_WERE, rd32(MAP1), 0);
+    charge(0x005D1E + d, 104);
+    draw_map8(MAPS_WERE + 0x100, rd32(MAP1_RIGHT), 0);
+    charge(0x005D3C + d, 104);
+    draw_map16_2(MAPS_WERE + 0x200, rd32(MAP2), 0);
+    charge(0x005D5A + d, 26);
+    return ROUND_OVER;
+}
+
 /* $3D06: the game, from its scene at at. Returns 0 at its end, or where the original
-   goes on: the endings and the EXTRA bonuses are still there. The hybrid is called again
-   where they lead back. */
+   goes on: the endings are still there. The hybrid is called again where they lead
+   back. */
 uint32_t game_session(uint32_t at)
 {
     for (;;) {
@@ -1422,6 +1987,12 @@ uint32_t game_session(uint32_t at)
             break;
         case FLOWERS_LOOP:
             at = flowers_loop();
+            break;
+        case EXTRA_P1:
+            at = extra_bonus(0);
+            break;
+        case EXTRA_P2:
+            at = extra_bonus(1);
             break;
         case ALL_OUT:
             at = all_out();

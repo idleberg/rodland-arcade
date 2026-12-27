@@ -64,10 +64,10 @@ enum {
 #define FACING 0x40 /* of FLAGS: right */
 
 /* Half a turn of the table's 256 to the circle. */
-static uint32_t cosine(unsigned angle) { return rd32(0x002F10 + 4 * angle); }
+uint32_t cosine(unsigned angle) { return rd32(0x002F10 + 4 * angle); }
 
 /* A quarter of a turn behind it. blk is where the original has its two corrections. */
-static uint32_t sine(uint32_t blk, uint16_t angle)
+uint32_t sine(uint32_t blk, uint16_t angle)
 {
     int at = angle & 0xFF, i = at - 0x40;
     if (i < 0) {
@@ -1451,6 +1451,112 @@ done:
     charge(0x014EA8, extra + 76);
 }
 
+/* $155DC and $1570C, for the kinds that shoot with a row of parts: this frame's, from the
+   enemy on the way it's facing. tiles has their colours, how many they are, and four tiles
+   for each frame. One without a tile is off the screen, and so are those after it. */
+static void parts_draw(uint32_t a, uint32_t s, uint32_t tiles)
+{
+    bool high = tiles == 0x01578C;
+    uint32_t blk = high ? 0x01574A : 0x015616, part = rd32(a + E_SHOT);
+    charge(high ? 0x01570C : 0x0155DC, 118);
+    if (!part) {
+        charge(blk + 0x3C, 100);
+        return;
+    }
+    charge(high ? 0x01571E : 0x0155EE, 2 + (high ? 136 : 128));
+    uint16_t flags = rd16(tiles) | (rd16(s + FLAGS) & 0xC0), n = rd16(tiles + 2);
+    uint16_t x = rd16(s + X), y = (uint16_t)(rd16(s + Y) - (high ? 8 : 0));
+    bool right = flags & FACING;
+    charge(right ? blk + 0x0A : blk, right ? 8 : -2 + 26);
+    if (!right)
+        x -= 0x10;
+    tiles += 4 + (uint32_t)(int16_t)(rd16(a + E_FRAME) << 3);
+    for (uint16_t i = 0; i < n; i++, part += 16, tiles += 2) {
+        charge(blk + 0x0E, 48);
+        x += right ? 0x10 : (uint16_t)-0x10;
+        wr16(part + FLAGS, flags);
+        wr16(part + TILE, rd16(tiles));
+        if (!rd16(tiles)) {
+            charge(blk + 0x1C, -2 + 16);
+            x = y = 0x180;
+        }
+        charge(blk + 0x24, 66);
+        wr16(part + X, x);
+        wr16(part + Y, y);
+        wr16(part + TYPE, 0x8061);
+    }
+    charge(blk + 0x3C, 4 + 100);
+}
+
+/* $16852: those parts gone. */
+static void parts_hide(uint32_t a)
+{
+    uint32_t part = rd32(a + E_SHOT);
+    charge(0x016852, 50);
+    if (part) {
+        uint16_t n = rd16(a + E_PARTS);
+        charge(0x01685C, -2 + 32);
+        do {
+            charge(0x016866, 110);
+            wr32(part + TYPE, 0); /* and HIT */
+            wr16(part + FLAGS, 0);
+            wr16(part + X, 0x180);
+            wr16(part + Y, 0x180);
+            wr16(part + TILE, 0);
+            part += 16;
+        } while (--n);
+    }
+    charge(0x016886, (part ? 4 : 0) + 44);
+}
+
+/* $158A0 */
+static void fly_over(uint32_t a)
+{
+    charge(0x0158A0, 68);
+    wr32(a + E_SHOT, 0);
+    wr16(a + E_ENDED, 2);
+}
+
+/* $15820: at one frame it turns to its player, to fly at them. The original means it to go
+   on to a wall or the screen's edge, but looks for that in the frame's colours, which are
+   never above 15: so the flight is over at once. */
+static void fly_at_player(uint32_t a, uint32_t s)
+{
+    charge(0x015820, 58);
+    if (!rd32(a + E_SHOT)) {
+        charge(0x01582A, -2 + 26);
+        if (rd16(a + E_FRAME) != 8) {
+            charge(0x01589A, 52);
+            return;
+        }
+        uint32_t p = rd16(a + E_PLAYER) != 1;
+        charge(0x015834, 2 + 74);
+        if (p)
+            charge(0x01584E, -2 + 12);
+        charge(0x015854, 34);
+        bool right = (int16_t)rd16(player(p) + X) > (int16_t)rd16(a + X);
+        charge(right ? 0x015864 : 0x01585E, right ? 10 : -2 + 22);
+        uint16_t flags = rd16(s + FLAGS);
+        flags = right ? flags | FACING : flags & ~FACING;
+        charge(0x015868, 24);
+        wr16(a + FLAGS, flags);
+        wr16(s + FLAGS, flags);
+    }
+    uint16_t sides = rd16(a + E_SIDES);
+    charge(0x015870, 26);
+    if (!(sides & 2)) {
+        charge(0x015878, -2 + 26);
+        if (!(sides & 4)) {
+            charge(0x015880, -2 + 26);
+            if ((int16_t)rd16(a + X) < 0xF0)
+                charge(0x015888, -2 + 18);
+        }
+    }
+    charge(0x015896, 18);
+    fly_over(a);
+    charge(0x01589A, 52);
+}
+
 /* $14A4C: a frame of the list at frames, if one is due, and fn, the original's routine
    for each of them. */
 static void enemy_frame(uint32_t a, uint32_t s, uint32_t frames, uint32_t fn)
@@ -1525,6 +1631,16 @@ static void enemy_frame(uint32_t a, uint32_t s, uint32_t frames, uint32_t fn)
         charge(fn, 16);
     else if (fn == 0x014DF8)
         shot1_throw(a);
+    else if (fn == 0x0155DC)
+        parts_draw(a, s, 0x015658);
+    else if (fn == 0x01570C)
+        parts_draw(a, s, 0x01578C);
+    else if (fn == 0x015820)
+        fly_at_player(a, s);
+    else if (fn == 0x0158A0)
+        fly_over(a);
+    else if (fn == 0x016852)
+        parts_hide(a);
     else { /* what the other kinds have, $14FAC on */
         uint32_t d[5] = {frame & 0xFFF, flags, colours, frame & 0xF000, 2u * at};
         call_original_enemy(fn, 0x014B14, 112, d, (uint32_t[4]){a, s, frames, fn});

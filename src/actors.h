@@ -98,6 +98,7 @@
 #define E_THROWN 0x92 /* off the rod: 1 or, off the left side, -1 */
 #define E_ANGLE 0x94  /* of that, or of a flier's way */
 #define E_SHOT 0x96   /* the one it has out, or its other parts' first sprite */
+#define E_PARTS 0x9A  /* how many of those there are */
 #define E_WARPED 0x9C /* 1: up has to be let go before the next door */
 
 /* The round's objects', 20 of $20 bytes. +0 is 0 with none there, -1 with one that hasn't
@@ -125,7 +126,10 @@
 #define BLOW_LANDED 0x0F5938u /* 1 with one of them */
 #define BOSS_X 0x0F0020u      /* layer 2's scroll, where that enemy is */
 #define BOSS_Y 0x0F0024u
-#define SPECIAL_TIME 0x0F3068u  /* ticks left for its bonus, or -1 for no limit */
+#define SPECIAL_TIME 0x0F3068u /* ticks left for its bonus, or -1 for no limit */
+/* The words from here to OBJECTS_GONE are 0 at the start of a tick. The first are counts
+   of each kind of object, which the original only keeps. */
+#define OBJECT_COUNTS 0x0F58D2u
 #define OBJECTS_DRAWN 0x0F590Cu /* sprites so far this tick */
 #define SPECIAL_DRAWN 0x0F590Eu /* the same for a special round's own */
 #define OBJECTS_GONE 0x0F5912u  /* sprites to hide after the last one */

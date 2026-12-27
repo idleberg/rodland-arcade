@@ -1090,8 +1090,8 @@ static void port_bookkeeping_call(void) { bookkeeping_call(In[0]); }
 static bool test_bookkeeping(void)
 {
     bool ok = true;
-    static const uint8_t Service[] = {1, 3, 11, 12, 13, 14, 15, 16};
-    for (int i = 0; i < 8; i++) {
+    static const uint8_t Service[] = {1, 3, 7, 11, 12, 13, 14, 15, 16};
+    for (int i = 0; i < 9; i++) {
         setup();
         In[0] = Service[i];
         ok &= run("bookkeeping_call", 0x00130A, port_bookkeeping_call, 0, false);
@@ -1173,15 +1173,21 @@ static void setup_touching(uint32_t seed)
     wr16(0x0F3050, 0);
 }
 
-/* What only some of the special rounds have, but the first one's boss, is still on the
-   original: bare rts's here. */
+/* What only some of the special rounds have, but the first one's boss and how the second
+   one's arrives, is still on the original: bare rts's here. */
 static void stub_special(void)
 {
     static const uint32_t Stub[] = {0x012ADA, 0x012B58, 0x012BE6, 0x012CA0, 0x012D22, 0x058D8C};
     for (int i = 0; i < 6; i++)
         wr16(Stub[i], 0x4E75);
-    for (uint32_t i = 1; i < 12; i++) /* the steps, 7 for episode 1 and 5 for 2, but the first */
+    for (uint32_t i = 2; i < 12; i++) /* the steps, 7 for episode 1 and 5 for 2, but two */
         wr16(rd32(0x04B9D2 + 4 * i), 0x4E75);
+    wr16(0x0540C8, 0x4E75); /* the second boss's times to spawn */
+    wr16(0x0541AA, 0x4E75);
+    for (uint32_t i = 1; i < 15; i++) /* its ways but the first, and what else it draws */
+        wr16(rd32(0x0533F0 + 4 * i), 0x4E75);
+    for (uint32_t i = 1; i < 6; i++)
+        wr16(rd32(0x05392A + 4 * i), 0x4E75);
 }
 
 /* The same in a special round, with its enemy on layer 2, and with its own objects' sprites
@@ -1560,7 +1566,7 @@ static bool test_objects(void)
     }
     for (uint32_t special = 1; special <= 0x14 && ok; special++)
         for (uint32_t seed = 0; seed < 20 && ok; seed++) {
-            if (special == 1 || (special > 7 && special < 0x10)) /* the first is test_boss1's */
+            if (special < 3 || (special > 7 && special < 0x10)) /* the first have their own */
                 continue;
             setup_objects(seed);
             uint32_t step = special == 0x14 ? 0x058D8C
@@ -1693,14 +1699,46 @@ static bool test_boss1(void)
     return ok;
 }
 
+/* The second special round's step in any state, as far as it's in C. */
+static bool test_boss2(void)
+{
+    static const uint16_t Faced[] = {0, 8, 0x10, 0x18, 0xFFFF, 1, 7, 0x17};
+    static const uint16_t Up[] = {0xF10, 0xFAC, 0xFAD, 0xFAE, 0xFB0, 0xFFE};
+    bool ok = true;
+    char name[64];
+    for (uint32_t seed = 0; seed < 2000 && ok; seed++) {
+        setup_boss1(seed);
+        stub_special();
+        wr16(0x051F82, 0x4E75); /* the first one's too, but the others' branches aren't in C */
+        wr16(0x05061A, 0x4E75);
+        for (uint32_t i = 0; i < 20; i++) /* its objects are the first one's too */
+            wr16(0x0F5652 + 0x20 * i, 0);
+        wr16(SPECIAL_ROUND, 2);
+        wr16(BOSS_Y, dice(2) ? Up[dice(6)] : dice(0x1000));
+        wr16(BOSS_X, 0xFD0);
+        wr16(0x0F5C66, dice(3) ? 0 : dice(15));
+        wr16(0x0F5C78, Faced[dice(8)]);
+        wr16(0x0F5C86, dice(11));
+        wr16(0x0F5C8C, dice(15));
+        wr16(0x0F5C8E, 0x10 * dice(16));
+        wr16(0x0F5CD4, dice(2) ? 0 : dice(6));
+        wr16(0x0F5D1E, dice(3));
+        wr16(0x0F3056, dice(4) ? 0 : 0x101);
+        if (rd16(0x0F3056) && rd16(SPECIAL_TIME)) /* a blow */
+            wr16(0x053F70, 0x4E75);
+        snprintf(name, sizeof name, "objects_step, second boss, layout %d", (int)seed);
+        ok &= run(name, 0x04B968, objects_step, OBJECTS_CLOBBER, false);
+    }
+    return ok;
+}
+
 /* What's still on the original below the enemies: the kinds' own routines for a frame
-   of their animation and for their shots, but the first kind's. Here they only store
-   what they're handed: movem.w and movem.l to ENEMY_REGS, then rts. */
+   of their animation and for their shots, but those of the kinds up to round 11. Here they only
+   store what they're handed: movem.w and movem.l to ENEMY_REGS, then rts. */
 static void stub_shooters(void)
 {
-    static const uint32_t Frame[] = {0x014FAC, 0x0154F8, 0x0155DC, 0x01570C, 0x015820,
-                                     0x0158A0, 0x015AEA, 0x015CA4, 0x015EC4, 0x016128,
-                                     0x016486, 0x0165D2, 0x01671E, 0x016852};
+    static const uint32_t Frame[] = {0x014FAC, 0x0154F8, 0x015AEA, 0x015CA4, 0x015EC4,
+                                     0x016128, 0x016486, 0x0165D2, 0x01671E};
     static const uint32_t Shot[] = {0x014EAE, 0x015056, 0x0158B4, 0x015D4E,
                                     0x015FC4, 0x015BA0, 0x016220};
     size_t frames = sizeof Frame / sizeof *Frame, shots = sizeof Shot / sizeof *Shot;
@@ -1874,13 +1912,20 @@ static void setup_enemies(uint32_t seed)
         wr16(a + 0x92, dice(12) ? 0 : dice(2) ? 1 : 0xFFFF);
         wr16(a + 0x94, Thrown[dice(9)]);
         wr32(a + 0x96, dice(3) ? 0 : 0x0F48C2 + 34u * dice(5));
+        uint32_t does = rd32(rec + 8) + 4; /* what each thing it can be doing has for a frame */
+        bool parts = rd32(does + 8) == 0x016852, flies = rd32(does + 8 * 5) == 0x015820;
+        if (parts)
+            wr32(a + E_SHOT, dice(4) ? PART_SPRITES + 0x40 * e : 0);
+        wr16(a + E_PARTS, 1 + dice(4));
         wr16(a + 0x9C, dice(3) ? 0 : 1);
         if (doing == 5 && dice(2)) { /* shooting: at the frame it throws at, or waits at */
             wr16(a + 0x54, 5);
             wr32(a + 0x3C, 0x10000);
             wr16(a + 0x5A, dice(2) ? 8 : frames);
             wr32(a + 0x5C, 0x10000);
-            wr32(a + 0x96, rd16(rec + 20) == 0x104 ? 0 : 0x0F48C2 + 34u * dice(5));
+            if (!parts)
+                wr32(a + E_SHOT,
+                     rd16(rec + 20) == 0x104 || (flies && dice(4)) ? 0 : 0x0F48C2 + 34u * dice(5));
             wr32(a + 0x6C, 0);
             wr32(a + 0x78, 0);
             wr16(a + 0x80, 0x8011); /* on a riser, so that it goes on */
@@ -2289,9 +2334,9 @@ static bool test_session_special(void)
 static bool test_session_flowers(void)
 {
     static const struct {
-        uint32_t at, exit;
-        int frame;       /* when a player's letters are all there, their lives gone... */
-        uint8_t p, what; /* 1 letters, 2 lives, 3 the round over; 4 the enemies already turned */
+        uint32_t at, extra; /* and the bonus it leads to */
+        int frame;          /* when a player's letters are all there, their lives gone... */
+        uint8_t p, what;    /* 1 letters, 2 lives, 3 the round over; 4 the enemies already turned */
     } Case[] = {
         {0x005398, 0, 0, 0, 0},         {0x005398, 0x005818, 90, 0, 1},
         {0x005398, 0x006694, 90, 1, 1}, {0x00550A, 0, 0, 0, 0},
@@ -2313,8 +2358,7 @@ static bool test_session_flowers(void)
             wr16(0x0F3076, 1);
             wr16(0x0F3078, 60);
         }
-        session_stops(0x004382, 0x0044D2, 0x007514, 0, 1);
-        ExitAt = Case[c].exit;
+        session_stops(0x004382, 0x0044D2, 0x007514, Case[c].extra, 1);
         Poke.frame = Case[c].frame;
         Poke.a = Case[c].what == 1   ? EXTRA_LETTERS + 2u * Case[c].p
                  : Case[c].what == 2 ? P1_STATE + P_LIVES
@@ -2323,6 +2367,31 @@ static bool test_session_flowers(void)
         snprintf(name, sizeof name, "game_session, the flowers done, case %d, players %d", c,
                  both + 1);
         ok &= session_case(name, Case[c].at);
+    }
+    return ok;
+}
+
+/* The EXTRA bonus for each player in each episode, from the last letter to the round's end:
+   with every number of lives, points that carry, and in a demo's game, which gets none. */
+static bool test_session_extra(void)
+{
+    static const uint16_t Lives[] = {0xFFFF, 1, 2, 5, 6, 7};
+    static const uint32_t Points[] = {0, 0x99999, 0x890000, 0x99989999};
+    bool ok = true;
+    char name[64];
+    for (uint32_t k = 0; k < 2 * 2 * 6; k++) {
+        uint32_t p = k / 2 % 2;
+        uint16_t lives = Lives[k / 4];
+        setup_in_round(k);
+        player2_init();
+        wr16(player(p) + P_LIVES, lives);
+        wr16(EXTRA_LETTERS + 2 * p, 0x1F);
+        wr32(P1_SCORE + 4 * p, Points[dice(4)]);
+        wr16(GAME_ACTIVE, k % 5 ? 0xFFFF : 0);
+        session_stops(0x0044D2, 0, 0, 0, 1);
+        snprintf(name, sizeof name, "game_session, EXTRA, episode %d, player %d, lives %d",
+                 (int)(k & 1) + 1, (int)p + 1, (int16_t)lives);
+        ok &= session_case(name, p ? 0x006694 : 0x005818);
     }
     return ok;
 }
@@ -2380,6 +2449,7 @@ static bool test_session(void)
     ok &= test_session_next();
     ok &= test_session_special();
     ok &= test_session_flowers();
+    ok &= test_session_extra();
     ok &= test_session_over();
     return ok;
 }
@@ -2513,6 +2583,7 @@ static const struct {
     {"collisions", test_collisions},
     {"objects", test_objects},
     {"bosses", test_boss1},
+    {"bosses", test_boss2},
     {"enemies", test_enemies},
     {"round", test_demo},
     {"session", test_hiscore_place},

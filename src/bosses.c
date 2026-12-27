@@ -1,5 +1,5 @@
-/* What the special rounds have in place of the flowers, so far the first one's: its boss,
-   and what comes out of it. Charges as in game.c. */
+/* What the special rounds have in place of the flowers, so far the first one's, its boss
+   and what comes out of it, and how the second one's boss arrives. Charges as in game.c. */
 #include "actors.h"
 #include "game.h"
 
@@ -1279,6 +1279,177 @@ void boss1_step(void)
     add16(BOSS_MOVED, 1);
     add16(SHAPE_CLOCK, 1);
     add16(BOSS_TICKS, 1);
+}
+
+/* The second boss, on layer 2 too. So far here: its way in, and its face. */
+#define BOSS2_LEG 0x0F5C66u /* which of its ways it's on, of $F */
+#define BOSS2_X 0x0F5C68u   /* where the last one ended */
+#define BOSS2_Y 0x0F5C6Au
+#define BOSS2_CLOCK 0x0F5C7Cu /* a third one, with BOSS_RESTED and BOSS_MOVED */
+#define BOSS2_FACE 0x0F5D1Eu  /* of three */
+#define BOSS2_DOING 0x0F5CD4u /* what else there is to draw, 0 for nothing */
+
+/* $53F70: the time is up, or else a blow, which is still on the original. */
+static void boss2_hit(void)
+{
+    bool late = !rd16(SPECIAL_TIME);
+    if (!late && rd16(SPECIAL_HIT)) {
+        call_original_cleared(0x053F70, 0x053322);
+        return;
+    }
+    charge(0x053F70, 122);
+    if (late) {
+        charge(0x054006, 50);
+        wr16(BOSS2_DOING, 4);
+        wr16(SPECIAL_HIT, 0xFFFF);
+    } else {
+        charge(0x053F7E, 2 + 26);
+        charge(0x05401A, 20);
+        wr16(SPECIAL_HIT, 0);
+    }
+    charge(0x054020, 116);
+}
+
+/* $54068: when to spawn, as in shape_step. */
+static void boss2_shape(void)
+{
+    charge(0x054068, 26);
+    if (!rd16(SHAPE_ON)) {
+        charge(0x054072, 2 + 60);
+        wr16(SPAWN_COUNT, 0);
+        wr16(SHAPE_CLOCK, 0);
+        add16(SHAPE_ON, 1);
+    }
+    uint32_t shape = rd16(SHAPE), next = rd32(0x054026 + 4 * shape);
+    charge(0x054084, 118);
+    wr16(SHAPE_LEN, rd16(0x054052 + 2 * shape));
+    if (next == 0x0540AA) {
+        charge(0x0540AA, 76);
+        if (rd16(0x0541B2 + 2u * rd16(SHAPE_NEXT)) != rd16(SHAPE_CLOCK)) {
+            charge(0x0540C6, 2 + 16);
+            return;
+        }
+        next = 0x0540C8;
+    }
+    call_original_cleared(next, 0x053326);
+}
+
+/* $533DC: the way it's on. The first is up from below. */
+static void boss2_move(void)
+{
+    uint32_t way = rd32(0x0533F0 + 4u * rd16(BOSS2_LEG));
+    charge(0x0533DC, 64);
+    if (way != 0x05351E) {
+        call_original_cleared(way, 0x05332A);
+        return;
+    }
+    charge(0x05351E, 90);
+    add32(BOSS_Y, 0x20000);
+    wr16(BOSS_Y, rd16(BOSS_Y) & 0xFFF);
+    if (rd16(BOSS_Y) >= 0xFB0) {
+        charge(0x05353C, 2 + 76);
+        add16(BOSS2_LEG, 1);
+        wr16(BOSS2_X, rd16(BOSS_X));
+        wr16(BOSS2_Y, rd16(BOSS_Y));
+    }
+    charge(0x053556, 16);
+}
+
+/* $537F6: one of three pictures of its face, every eight ticks, and round again. */
+static void boss2_face(void)
+{
+    uint32_t face = rd16(BOSS2_FACE), to = rd32(0x05380C + 4 * face);
+    uint16_t clock = rd16(BOSS_RESTED);
+    charge(0x0537F6, 66);
+    charge(0x053818, 30);
+    if (clock)
+        charge(0x053844, 18);
+    if (clock && clock != 8)
+        charge(0x05386C, 18);
+    if (clock != 0 && clock != 8 && clock != 0x10) {
+        charge(0x053894, 18);
+        if ((int16_t)clock >= 0x18) {
+            charge(0x05389C, 2 + 20);
+            wr16(BOSS_RESTED, 0xFFFF);
+        }
+        charge(0x0538A4, 16);
+        return;
+    }
+    uint32_t n = clock / 8, blk = 0x053824 + 0x28 * n;
+    charge(blk, 2 + 30);
+    charge(blk + (face == 2 ? 0x16 : 0x0C), face == 2 ? 22 : 2 + 22);
+    uint32_t tiles = (face == 2 ? 0x0538F2 : 0x0538CE) + 0xC * n;
+    charge(0x0538A6, 8);
+    for (uint32_t i = 0; i < 6; i++) {
+        charge(0x0538AA, 50);
+        wr16(to + 0x20 * (i / 2) + 2 * (i & 1), rd16(tiles + 2 * i) | 0x6000);
+        if (i & 1)
+            charge(0x0538BE, 2 + 20);
+        charge(0x0538C6, 18);
+    }
+    charge(0x0538CC, -2 + 16);
+}
+
+/* $537E2 */
+static void boss2_draw(void)
+{
+    charge(0x0537E2, 18);
+    boss2_face();
+    charge(0x0537E6, 26);
+    if (!rd16(BOSS_BEATEN)) {
+        uint32_t draw = rd32(0x05392A + 4u * rd16(BOSS2_DOING));
+        charge(0x0537F0, 2 + 18);
+        charge(0x053916, 64);
+        if (draw == 0x053942)
+            charge(0x053942, 16);
+        else
+            call_original_cleared(draw, 0x0537F4);
+    }
+    charge(0x0537F4, 16);
+}
+
+/* $532B8: the second special round's, once a tick. */
+void boss2_step(void)
+{
+    charge(0x0532B8, 26);
+    if (rd16(BOSS_BEATEN)) {
+        charge(0x0532C2, 2 + 18);
+        call_original_cleared(0x051F82, 0x0532C6);
+        charge(0x0532C6, 106);
+    } else {
+        charge(0x0532CE, 122);
+        if (!rd16(BOSS_ON)) {
+            charge(0x0532DC, 2 + 18);
+            objects_hide_1();
+            charge(0x0532E0, 18);
+            objects_hide_2();
+            charge(0x0532E4, 80);
+            draw_map16_2(0x01B0E6, SCROLL2_RAM, 0xC00);
+            charge(0x0532FC, 96);
+            wr16(BOSS_Y, 0xF10);
+            wr16(BOSS_X, 0xFD0);
+            wr16(OBJECT_COUNTS, 0);
+            add16(BOSS_ON, 1);
+        }
+        charge(0x05331E, 18);
+        boss2_hit();
+        charge(0x053322, 18);
+        boss2_shape();
+        charge(0x053326, 18);
+        boss2_move();
+        charge(0x05332A, 26);
+        if (rd16(SPAWN_DUE)) {
+            charge(0x053334, 2 + 18);
+            call_original_cleared(0x05061A, 0x053338);
+        }
+    }
+    charge(0x053338, 18);
+    boss2_draw();
+    charge(0x05333C, 196);
+    add16(BOSS_RESTED, 1);
+    add16(BOSS_MOVED, 1);
+    add16(BOSS2_CLOCK, 1);
+    add16(SHAPE_CLOCK, 1);
 }
 
 /* An object of the first special round's, if what it's doing is one of these. *s is where

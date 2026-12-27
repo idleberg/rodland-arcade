@@ -817,8 +817,8 @@ void enemies_init(void)
         }
         if (k < 6) {
             charge(0x012EEC, 48);
-            wr32(e + 0x96, part);
-            wr16(e + 0x9A, 4);
+            wr32(e + E_SHOT, part);
+            wr16(e + E_PARTS, 4);
             part += 0x40;
         }
         charge(0x012EFC, 94);
