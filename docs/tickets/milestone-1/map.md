@@ -42,7 +42,7 @@ Nothing: milestone 1's work is feature tickets 01–32 in `../milestone-1-build/
 
 ## Out of scope
 
-- Episode 2 and the test mode (decided 2026-12-27). Their tickets, 25 and 09 in `../milestone-1-build/`, stay deferred.
+- Episode 2 and the test mode (decided 2026-12-27). The test mode's ticket, 09 in `../milestone-1-build/`, stays deferred. Episode 2 is being ported after all, in tickets 25 and 41 to 44 there, but stays switched off in the release build (amended 2026-12-27).
 - Removing the slowdown: the next milestone, as a flag over milestone 1's CPU-time model.
 - The Japanese version: its code is shifted throughout and would need a second address set.
 - Save states, widescreen and high-score persistence: post-parity enhancements.
