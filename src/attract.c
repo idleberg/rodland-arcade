@@ -186,7 +186,7 @@ static bool story_next_page(void)
 
 /* The rest of $21916, the ending: its last page is left out if the game goes on to the other
    episode. Under that page's picture, the code that chooses the other episode comes up
-   after a while. Returns the page's colours. */
+   after a while, if this build has that. Returns the page's colours. */
 static uint32_t story_ending(void)
 {
     if (rd16(OTHER_EPISODE)) {
@@ -206,7 +206,8 @@ static uint32_t story_ending(void)
             for (uint32_t r = 0; r < 16; r++, src += 2) {
                 if (r % 4 == 0)
                     charge(0x022168, 90);
-                wr16(0x094014 + 2 * c + 0x20 * r, rd16(src));
+                if (HasEpisode2)
+                    wr16(0x094014 + 2 * c + 0x20 * r, rd16(src));
             }
             charge(0x022184, 4 + 26);
         }

@@ -14,7 +14,7 @@ CC0 1.0 (`LICENSE.md`). The licence covers this repo's own work. Rod-Land and it
 
 With [mise](https://mise.jdx.dev): `mise install`, then `mise run test` to build and test, and `mise run play` to play. `hk install --mise` sets up the git hooks.
 
-`play` is the release build, which is all translated code. It has episode 1. Episode 2 isn't translated yet, so the code for it on the start screen does nothing. `mise run play-dev` plays the dev build, which has both: it runs what isn't translated on a 68000 emulator.
+`play` is the release build, which is all translated code. It has episode 1. Episode 2 isn't translated yet, so the code for it on the start screen does nothing, and the ending doesn't show it. `mise run play-dev` plays the dev build, which has both: it runs what isn't translated on a 68000 emulator.
 
 Both look for the ROM's folder on their command line (`mise run play <folder>`), in `RODLAND_ROMSET`, and in the config, then ask for it.
 
@@ -38,7 +38,7 @@ They aren't signed. macOS blocks the app the first time: allow it in System Sett
 
 These need MAME (`brew install mame`; set `MAME_BIN` if it's somewhere other than `mame` on the `PATH`). `mise run mame` plays the set. `mise run record <run>` plays it and records the inputs. `mise run capture <run> [last frame]` replays them headless, to the last frame or to the recording's end. With no recording, it runs with no input to the last frame, which it then needs. It writes the run's packed reference to `work/ref/<run>/` and its input log to `tests/fixtures/<run>.log`, which is committed. It refuses to run on a MAME version other than the one the committed log names. `tools/capture.lua` documents both. Add a `SHOT <frame>` line to the log for a screenshot at that frame in the next capture.
 
-`mise run parity <run>` replays the input log on the hybrid dev build, from reset, and compares it with the reference (`tools/parity.c`). At each `SHOT` frame it also draws the picture and compares it with MAME's screenshot, pixel for pixel. `mise run test` runs it on `attract` when that reference is there. It also plays the input logs of episode 1, and a whole game to the ending, on the release build and the hybrid, and checks that they're the same at every frame (`tests/test_release.c`). `mise run charges <start> <end>` prints the cycle charges for the basic blocks of a routine in `out/main.bin`, for its translation.
+`mise run parity <run>` replays the input log on the hybrid dev build, from reset, and compares it with the reference (`tools/parity.c`). At each `SHOT` frame it also draws the picture and compares it with MAME's screenshot, pixel for pixel. `mise run test` runs it on `attract` when that reference is there. It also plays the input logs of episode 1, and a whole game to the ending, on the release build and the hybrid, and checks that they're the same at every frame, but for episode 2's code, which only the hybrid's ending shows (`tests/test_release.c`). `mise run charges <start> <end>` prints the cycle charges for the basic blocks of a routine in `out/main.bin`, for its translation.
 
 `mise run coverage` replays every run, runs the differential tests, and lists what the port still lacks (`tools/coverage.c`): calls into the emulator, blocks of the original that nothing has run, and those that no input can reach. The reasons for the last are in `re/dead.txt`.
 

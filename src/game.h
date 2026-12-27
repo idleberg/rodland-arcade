@@ -28,7 +28,7 @@ void at_block(uint32_t block);
    attract_loop's, which starts a game (release.c). */
 
 /* Also the host's: false where it hasn't got episode 2, so the start screen's code for the
-   other episode does nothing. */
+   other episode does nothing, and the ending doesn't show it. */
 extern const bool HasEpisode2;
 
 /* Runs the original routine at addr on the registers as they stand, as its

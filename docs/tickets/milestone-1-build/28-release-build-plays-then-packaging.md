@@ -13,7 +13,7 @@ Status: ready-for-human
 **Blocked by:** 14 (Zip reading), 15 (Config and menu), 20 (Audio output), 27 (Coverage audit).
 
 - [x] The release build links without Musashi.
-- [ ] Played live, the release build reaches episode 1's ending with sound, with nothing that differs from MAME.
+- [ ] Played live, the release build reaches episode 1's ending with sound, with nothing that differs from MAME but the password for Part 2, which is left out of the last picture.
 - [ ] A `v*` tag builds the three archives, with the notices and the licence, and attaches them to a release.
 - [ ] `mise run test` passes, and CI passes on all three platforms.
 
@@ -23,8 +23,8 @@ Status: ready-for-human
 
 - **Two hosts** share `src/host.h`, and a program links one: `src/hybrid.c`, or `src/release.c`, which is all C. `src/soundcpu.c` no longer needs Musashi, and both use it. The release binary has no symbol of Musashi's.
 - **What's left out:** the start screen's code does nothing in the release build (`HasEpisode2`, in `episode_select`). `attract_loop`'s call to `$3D06` runs `game_session`. Any other call to the original logs its address and aborts, and no test got to one.
-- **The ending still shows the password for Part 2** (coin, Down three times, Start), as the original does. The release build ignores it.
-- **The release build is the same as the hybrid** in RAM, sound RAM, audio and clock at every frame (`tests/test_release.c`, in `mise run test`): `attract`, `smoke`, `freeplay` and `episode1`, and a scripted game of 50,000 frames through rounds 1 to 31, all of the last boss's forms and the ending. The script clears rounds by writing to RAM, so it isn't a played game. Five faults put into the release host on purpose were each caught.
+- **The ending doesn't show the password for Part 2** (coin, Down three times, Start), as the release build hasn't got it. "End" is still there, with black under it, and the timing is the same. The dev build shows the password, as the original does.
+- **The release build is the same as the hybrid** in RAM, sound RAM, audio and clock at every frame, but for the password's tiles, which have to be blank (`tests/test_release.c`, in `mise run test`): `attract`, `smoke`, `freeplay` and `episode1`, and a scripted game of 50,000 frames through rounds 1 to 31, all of the last boss's forms and the ending. The script clears rounds by writing to RAM, so it isn't a played game. Five faults put into the release host on purpose were each caught.
 - **Against MAME**, parity still passes on all five runs, through the hybrid. Without the trace, a run parts from MAME's where a tick ends within some 50 cycles of the end of its frame: `attract` at frame 2053, `episode1` at 15770. That's the limit of the cycle model (ADR 0008), and the dev build does the same, so live play can take a frame more or less than MAME there.
 - **The archives** come from `.github/workflows/release.yml`. Run by hand, it builds them as `v0`, without a release. The macOS one was built here with the workflow's commands: both architectures start, the signature is valid (ad hoc), and the notices and the licence are in it, next to the app and inside it.
 - **`THIRD-PARTY-NOTICES.txt` lacked code that SDL bundles** and whose licences ask for a notice: yuv2rgb in every build, and X.Org's, xdg-user-dirs' and Wayland's in the Linux one. They're in it now, and ADR 0010 says to check again when SDL is updated.
