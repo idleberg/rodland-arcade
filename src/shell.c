@@ -205,6 +205,13 @@ static unsigned held(int p)
 
 static unsigned Stale[2]; /* buttons held since the menu closed: not presses in the game */
 
+/* As the menu closes: directions carry on. */
+static void hold_back(void)
+{
+    for (int p = 0; p < 2; p++)
+        Stale[p] = held(p) & ~0xFu;
+}
+
 static void inputs(void)
 {
     unsigned now[2];
@@ -235,6 +242,8 @@ static int nav(const SDL_Event *e)
         case SDL_SCANCODE_RIGHT:
             return NAV_RIGHT;
         case SDL_SCANCODE_Z:
+        case SDL_SCANCODE_RETURN:
+        case SDL_SCANCODE_SPACE:
             return NAV_PICK;
         case SDL_SCANCODE_ESCAPE:
             return NAV_BACK;
@@ -252,6 +261,7 @@ static int nav(const SDL_Event *e)
         case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
             return NAV_RIGHT;
         case SDL_GAMEPAD_BUTTON_SOUTH:
+        case SDL_GAMEPAD_BUTTON_START:
             return NAV_PICK;
         case SDL_GAMEPAD_BUTTON_EAST:
         case SDL_GAMEPAD_BUTTON_GUIDE:
@@ -260,20 +270,23 @@ static int nav(const SDL_Event *e)
     return NAV_NONE;
 }
 
-enum { RESUME, CONTROLS_PAGE, FULLSCREEN, VOLUME, RESET, QUIT, MAIN_ROWS };
-/* the Controls page: each player's controls, and below them */
-enum { DEFAULTS = 2 * CONTROLS, BACK, CONTROLS_ROWS };
+/* The menu's rows: the main list, then Options, then Controls. Back goes to the page before. */
+enum { RESUME, OPTIONS, RESET, QUIT };
+enum { FULLSCREEN = QUIT + 1, VOLUME, TO_CONTROLS };
+enum { PLAYER = TO_CONTROLS + 1, CONTROL, DEFAULTS = CONTROL + CONTROLS, ROWS };
+static const int First[] = {RESUME, FULLSCREEN, PLAYER, ROWS}; /* each page's */
 
 static struct {
-    int at; /* the row it's on */
-    bool controls;
+    int page;
+    int at[3];    /* where it is on each page, from the page's first row */
+    int player;   /* whose controls the Controls page shows */
     bool binding; /* the next press is what the control at the row gets */
 } Menu;
 
 /* The control on a row of the Controls page: up, down, left, right, the rest. */
 static int control_at(int row)
 {
-    int i = row % CONTROLS;
+    int i = row - CONTROL;
     return i <= UP ? UP - i : i;
 }
 
@@ -316,49 +329,77 @@ static void turn_volume(int by)
     save_config();
 }
 
+/* Turns the row's value up or down, if it has one. */
+static void change(int row, int by)
+{
+    if (row == FULLSCREEN)
+        toggle_fullscreen();
+    else if (row == VOLUME)
+        turn_volume(10 * by);
+    else if (row == PLAYER)
+        Menu.player = !Menu.player;
+}
+
+/* False if that closes the menu. */
+static bool pick(int row)
+{
+    switch (row) {
+    case RESUME:
+        return false;
+    case RESET:
+        hold_back();
+        longjmp(ShellExit, SHELL_RESET);
+    case QUIT:
+        longjmp(ShellExit, SHELL_QUIT);
+    case OPTIONS:
+    case TO_CONTROLS:
+        Menu.page++;
+        break;
+    case FULLSCREEN:
+    case VOLUME:
+    case PLAYER:
+        change(row, 1);
+        break;
+    case DEFAULTS:
+        SDL_memcpy(Config.key, ConfigDefaults.key, sizeof Config.key);
+        SDL_memcpy(Config.button, ConfigDefaults.button, sizeof Config.button);
+        save_config();
+        break;
+    default:
+        Menu.binding = true;
+    }
+    return true;
+}
+
 /* False once the menu closes. */
 static bool menu_event(const SDL_Event *e)
 {
     if (shell_event(e))
         return true;
+    int *at = &Menu.at[Menu.page], rows = First[Menu.page + 1] - First[Menu.page];
+    int row = First[Menu.page] + *at;
     if (Menu.binding) {
-        Menu.binding = !bind(Menu.at / CONTROLS, control_at(Menu.at), e);
+        Menu.binding = !bind(Menu.player, control_at(row), e);
         return true;
     }
-    int go = nav(e), rows = Menu.controls ? CONTROLS_ROWS : MAIN_ROWS;
-    if (go == NAV_UP || go == NAV_DOWN)
-        Menu.at = (Menu.at + (go == NAV_UP ? rows - 1 : 1)) % rows;
-    if ((go == NAV_LEFT || go == NAV_RIGHT) && !Menu.controls && Menu.at == VOLUME)
-        turn_volume(go == NAV_LEFT ? -10 : 10);
-    if (go == NAV_BACK || (go == NAV_PICK && Menu.controls && Menu.at == BACK)) {
-        if (!Menu.controls)
-            return false;
-        Menu.controls = false;
-        Menu.at = CONTROLS_PAGE;
-    } else if (go == NAV_PICK && Menu.controls) {
-        if (Menu.at < DEFAULTS)
-            Menu.binding = true;
-        else {
-            SDL_memcpy(Config.key, ConfigDefaults.key, sizeof Config.key);
-            SDL_memcpy(Config.button, ConfigDefaults.button, sizeof Config.button);
-            save_config();
-        }
-    } else if (go == NAV_PICK)
-        switch (Menu.at) {
-        case RESUME:
-            return false;
-        case CONTROLS_PAGE:
-            Menu.controls = true;
-            Menu.at = 0;
-            break;
-        case FULLSCREEN:
-            toggle_fullscreen();
-            break;
-        case RESET:
-            longjmp(ShellExit, SHELL_RESET);
-        case QUIT:
-            longjmp(ShellExit, SHELL_QUIT);
-        }
+    switch (nav(e)) {
+    case NAV_UP:
+        *at = (*at + rows - 1) % rows;
+        break;
+    case NAV_DOWN:
+        *at = (*at + 1) % rows;
+        break;
+    case NAV_LEFT:
+        change(row, -1);
+        break;
+    case NAV_RIGHT:
+        change(row, 1);
+        break;
+    case NAV_PICK:
+        return pick(row);
+    case NAV_BACK:
+        return Menu.page-- > 0;
+    }
     return true;
 }
 
@@ -418,69 +459,70 @@ static void text(int col, int line, int colour, const char *s)
     }
 }
 
-static int row_colour(int row) { return row == Menu.at ? GREEN : PINK; }
-
-static void draw_main(void)
-{
-    static const char *const Name[MAIN_ROWS] = {"Resume", "Controls", "Fullscreen",
-                                                "Volume", "Reset",    "Quit"};
-    char value[16];
-    for (int i = 0; i < MAIN_ROWS; i++) {
-        int line = 9 + 2 * i, colour = row_colour(i);
-        text(9, line, colour, Name[i]);
-        if (i == FULLSCREEN)
-            text(20, line, colour,
-                 SDL_GetWindowFlags(Window) & SDL_WINDOW_FULLSCREEN ? "<on >" : "<off>");
-        if (i == VOLUME) {
-            SDL_snprintf(value, sizeof value, "<%3d>", Config.volume);
-            text(20, line, colour, value);
-        }
-    }
-}
-
-static void draw_controls(void)
+static void draw_control(int control, int line, bool selected)
 {
     static const char *const Name[CONTROLS] = {"Right", "Left",  "Down", "Up",
                                                "Btn 1", "Btn 2", "Start"};
+    int colour = selected ? GREEN : PINK;
     char key[13]; /* what fits before the button */
-    text(0, 3, GREY, "Player 1");
-    text(0, 12, GREY, "Player 2");
-    for (int i = 0; i < DEFAULTS; i++) {
-        int p = i / CONTROLS, control = control_at(i), line = 4 + i + 2 * p;
-        text(0, line, row_colour(i), Name[control]);
-        if (Menu.binding && i == Menu.at)
-            text(6, line, GREEN, "press a key or button");
-        else {
-            SDL_strlcpy(key, key_label(Config.key[p][control]), sizeof key);
-            text(6, line, row_colour(i), key);
-            text(19, line, row_colour(i), button_label(p, Config.button[p][control]));
-        }
+    text(0, line, colour, Name[control]);
+    if (Menu.binding && selected) {
+        text(6, line, colour, "press a key or button");
+        return;
     }
-    text(0, 21, row_colour(DEFAULTS), "Defaults");
-    text(0, 22, row_colour(BACK), "Back");
+    SDL_strlcpy(key, key_label(Config.key[Menu.player][control]), sizeof key);
+    text(6, line, colour, key);
+    text(19, line, colour, button_label(Menu.player, Config.button[Menu.player][control]));
+}
+
+static void draw_row(int row, int line, bool selected)
+{
+    static const char *const Main[] = {"Resume", "Options", "Reset", "Quit"};
+    int colour = selected ? GREEN : PINK;
+    char value[33];
+    switch (row) {
+    case RESUME:
+    case OPTIONS:
+    case RESET:
+    case QUIT:
+        text((33 - (int)SDL_strlen(Main[row])) / 2, line, colour, Main[row]);
+        break;
+    case FULLSCREEN:
+        SDL_snprintf(value, sizeof value, "Fullscreen <%s>",
+                     SDL_GetWindowFlags(Window) & SDL_WINDOW_FULLSCREEN ? "on " : "off");
+        text(8, line, colour, value);
+        break;
+    case VOLUME:
+        SDL_snprintf(value, sizeof value, "Volume     <%3d>", Config.volume);
+        text(8, line, colour, value);
+        break;
+    case TO_CONTROLS:
+        text(8, line, colour, "Controls");
+        break;
+    case PLAYER:
+        SDL_snprintf(value, sizeof value, "Player <%d>", Menu.player + 1);
+        text(0, line, colour, value);
+        break;
+    case DEFAULTS:
+        text(0, line, colour, "Defaults");
+        break;
+    default:
+        draw_control(control_at(row), line, selected);
+    }
 }
 
 static void draw_menu(void)
 {
-    char help[33];
+    int first = First[Menu.page], rows = First[Menu.page + 1] - first;
     picture();
     SDL_SetRenderDrawBlendMode(Renderer, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(Renderer, 0, 0, 0, 192);
     SDL_RenderFillRect(Renderer, NULL);
-    if (Menu.controls)
-        draw_controls();
-    else
-        draw_main();
+    /* as on the Amiga port's launch screen: 16 px apart, around y = 112 */
+    for (int i = 0; i < rows; i++)
+        draw_row(first + i, 15 - rows + 2 * i, i == Menu.at[Menu.page]);
     if (Menu.binding)
-        text(0, 26, GREY, "Esc or Guide leaves it as it was");
-    else {
-        SDL_snprintf(help, sizeof help, "Pick: %s or %s", key_label(SDL_SCANCODE_Z),
-                     button_label(0, SDL_GAMEPAD_BUTTON_SOUTH));
-        text(0, 25, GREY, help);
-        SDL_snprintf(help, sizeof help, "Back: Esc or %s",
-                     button_label(0, SDL_GAMEPAD_BUTTON_EAST));
-        text(0, 26, GREY, help);
-    }
+        text(0, 24, GREY, "Esc or Guide leaves it as it was");
     SDL_RenderPresent(Renderer);
 }
 
@@ -496,8 +538,7 @@ static void menu(void)
         while (open && SDL_PollEvent(&e)) /* all that's there, for one redraw */
             open = menu_event(&e);
     }
-    for (int p = 0; p < 2; p++)
-        Stale[p] = held(p) & ~0xFu;
+    hold_back();
     Due = SDL_GetTicksNS();
 }
 

@@ -212,13 +212,30 @@ static void push(bool pad, press p)
     assert(SDL_PushEvent(pad ? &b : &e));
 }
 
-/* Opens the menu and picks the item that's so many rows down. */
-static void push_pick(bool pad, int row)
+/* Goes so many lines down from where the menu is, and picks that one. */
+static void push_pick(bool pad, int down)
 {
-    push(pad, Open);
-    while (row--)
+    while (down--)
         push(pad, Down);
     push(pad, Pick);
+}
+
+/* Opens the menu and goes to one of its pages. It takes as many Backs to close it. */
+enum { MAIN = 1, OPTIONS, CONTROLS_PAGE };
+
+static void push_page(bool pad, int page)
+{
+    push(pad, Open);
+    if (page >= OPTIONS)
+        push_pick(pad, 1);
+    if (page >= CONTROLS_PAGE)
+        push_pick(pad, 2);
+}
+
+static void push_close(bool pad, int page)
+{
+    while (page--)
+        push(pad, Back);
 }
 
 /* Which way line 240 leaves the game: 0 if it returns to it. */
@@ -282,43 +299,47 @@ static void test_the_menu_pauses_the_game(void)
     }
 }
 
-/* Resume, Controls, Fullscreen, Volume, Reset, Quit. */
-static void test_the_menu_works_from_either_device(void)
+/* Resume, Options, Reset, Quit. The other pages' lines have their own tests below. */
+static void test_the_main_list_works_from_either_device(void)
 {
     for (int pad = 0; pad < 2; pad++) {
+        push_page(pad, MAIN);
         push_pick(pad, 0);
         assert(leaves() == 0);
-        push(pad, Open);
-        push(pad, Back);
+        push_page(pad, MAIN);
+        push_close(pad, MAIN);
         assert(leaves() == 0);
-        push_pick(pad, 4);
+        push_page(pad, MAIN);
+        push_pick(pad, 2);
         assert(leaves() == SHELL_RESET);
-        push_pick(pad, 5);
+        push_page(pad, MAIN);
+        push_pick(pad, 3);
         assert(leaves() == SHELL_QUIT);
-        push(pad, Open); /* round the top to Quit */
+        push_page(pad, MAIN); /* round the top to Quit */
         push(pad, Up);
-        push(pad, Pick);
+        push_pick(pad, 0);
         assert(leaves() == SHELL_QUIT);
-        push_pick(pad, 6); /* round the bottom to Resume */
+        push_page(pad, MAIN); /* round the bottom to Resume */
+        push_pick(pad, 4);
         assert(leaves() == 0);
     }
 }
 
-/* The Z that picks Resume isn't also a press in the game. */
-static void test_a_button_held_from_the_menu_waits_for_its_release(void)
+/* Return and Space pick too, and a gamepad's Start. */
+static void test_the_other_keys_that_pick(void)
 {
-    push_pick(false, 0);
-    key(SDL_SCANCODE_Z, true);
-    key(SDL_SCANCODE_RIGHT, true);
-    expect(0xFFFF, 0xFE, 0xFF); /* directions carry on */
-    expect(0xFFFF, 0xFE, 0xFF);
-    key(SDL_SCANCODE_Z, false);
-    expect(0xFFFF, 0xFE, 0xFF);
-    key(SDL_SCANCODE_Z, true);
-    expect(0xFFFF, 0xEE, 0xFF);
-    key(SDL_SCANCODE_Z, false);
-    key(SDL_SCANCODE_RIGHT, false);
-    expect(0xFFFF, 0xFF, 0xFF);
+    static const struct {
+        bool pad;
+        press pick;
+    } Picks[] = {{false, {.key = SDL_SCANCODE_RETURN}},
+                 {false, {.key = SDL_SCANCODE_SPACE}},
+                 {true, {.button = SDL_GAMEPAD_BUTTON_START}}};
+    for (int i = 0; i < (int)SDL_arraysize(Picks); i++) {
+        push_page(Picks[i].pad, MAIN);
+        push(Picks[i].pad, Up);
+        push(Picks[i].pad, Picks[i].pick);
+        assert(leaves() == SHELL_QUIT);
+    }
 }
 
 /* What the window shows, as text: 32 columns and 28 lines, with each character's colour. One
@@ -356,22 +377,23 @@ static void look(void)
 }
 
 /* Opens the menu, looks at it after these presses, and closes it with so many Backs. */
-static void look_after(const press *presses, int n, int backs)
+static void look_after(bool pad, const press *presses, int n, int backs)
 {
     SDL_Event drawn = {.type = SDL_EVENT_POLL_SENTINEL}; /* the menu draws what's before it */
-    push(false, Open);
+    push(pad, Open);
     for (int i = 0; i < n; i++)
-        push(false, presses[i]);
+        push(pad, presses[i]);
     assert(SDL_PushEvent(&drawn));
     while (backs--)
-        push(false, Back);
+        push(pad, Back);
     assert(leaves() == 0);
     look();
 }
 
-#define LOOK_AFTER(backs, ...)                                                                     \
-    look_after((const press[]){__VA_ARGS__}, (int)SDL_arraysize(((const press[]){__VA_ARGS__})),   \
-               backs)
+#define LOOK_AFTER_ON(pad, backs, ...)                                                             \
+    look_after(pad, (const press[]){__VA_ARGS__},                                                  \
+               (int)SDL_arraysize(((const press[]){__VA_ARGS__})), backs)
+#define LOOK_AFTER(backs, ...) LOOK_AFTER_ON(false, backs, __VA_ARGS__)
 
 /* The colour of the line that says this and no more, or 0 if there's none in one colour. */
 static uint32_t colour_of(const char *want)
@@ -392,48 +414,122 @@ static uint32_t colour_of(const char *want)
     return 0;
 }
 
+/* The whole picture: these lines, every other one from the first, and nothing else. */
+static void expect_page(int first, int n, const char *const *lines)
+{
+    for (int line = 0; line < 28; line++) {
+        int i = line - first;
+        const char *want = i >= 0 && i < 2 * n && i % 2 == 0 ? lines[i / 2] : "";
+        char *seen = Seen.text[line];
+        for (int end = 32; end && seen[end - 1] == ' ';)
+            seen[--end] = 0;
+        if (strcmp(seen, want) != 0)
+            SDL_Log("line %d is \"%s\", not \"%s\"", line, seen, want);
+        assert(strcmp(seen, want) == 0);
+    }
+}
+
+#define EXPECT_PAGE(first, ...)                                                                    \
+    expect_page(first, (int)SDL_arraysize(((const char *const[]){__VA_ARGS__})),                   \
+                (const char *const[]){__VA_ARGS__})
+
+/* As on the Amiga port's launch screen: lines 16 px apart, around y = 112, the main list's each
+   in the middle and the others' from one column. */
+static void test_the_pages_are_laid_out(void)
+{
+    LOOK_AFTER(MAIN, Up);
+    EXPECT_PAGE(11, "             RESUME", "             OPTIONS", "              RESET",
+                "              QUIT");
+    LOOK_AFTER(OPTIONS, Down, Pick);
+    EXPECT_PAGE(12, "        FULLSCREEN <OFF>", "        VOLUME     <100>", "        CONTROLS");
+    LOOK_AFTER(CONTROLS_PAGE, Down, Pick, Down, Down, Pick);
+    EXPECT_PAGE(6, "PLAYER <1>", "UP    UP           DPUP", "DOWN  DOWN         DPDOWN",
+                "LEFT  LEFT         DPLEFT", "RIGHT RIGHT        DPRIGHT", "BTN 1 Z            A",
+                "BTN 2 X            B", "START 1            START", "DEFAULTS");
+    LOOK_AFTER(CONTROLS_PAGE, Down, Pick, Down, Down, Pick, Pick);
+    EXPECT_PAGE(6, "PLAYER <2>", "UP    -            DPUP", "DOWN  -            DPDOWN",
+                "LEFT  -            DPLEFT", "RIGHT -            DPRIGHT", "BTN 1 -            A",
+                "BTN 2 -            B", "START 2            START", "DEFAULTS");
+    /* a Back leaves the control as it was */
+    LOOK_AFTER(CONTROLS_PAGE + 1, Down, Pick, Down, Down, Pick, Down, Pick);
+    EXPECT_PAGE(6, "PLAYER <1>", "UP    PRESS A KEY OR BUTTON", "DOWN  DOWN         DPDOWN",
+                "LEFT  LEFT         DPLEFT", "RIGHT RIGHT        DPRIGHT", "BTN 1 Z            A",
+                "BTN 2 X            B", "START 1            START", "DEFAULTS",
+                "ESC OR GUIDE LEAVES IT AS IT WAS");
+}
+
 /* In the start screen's font: green where the menu is, pink where it can go, and the third
    colour where it can't. */
 static void test_the_menu_is_in_the_games_font(void)
 {
-    LOOK_AFTER(1, Down);
-    assert(colour_of("CONTROLS") == GREEN);
+    LOOK_AFTER(MAIN, Down);
+    assert(colour_of("OPTIONS") == GREEN);
     assert(colour_of("RESUME") == PINK);
     assert(colour_of("RESET") == PINK);
     assert(colour_of("QUIT") == PINK);
-    assert(colour_of("PICK: Z OR A") == BLUE);
-    assert(colour_of("BACK: ESC OR B") == BLUE);
 
-    LOOK_AFTER(2, Down, Pick, Down);
+    LOOK_AFTER(CONTROLS_PAGE, Down, Pick, Down, Down, Pick, Down, Down);
     assert(colour_of("DOWN  DOWN         DPDOWN") == GREEN);
     assert(colour_of("UP    UP           DPUP") == PINK);
-    assert(colour_of("UP    -            DPUP") == PINK);
+    assert(colour_of("PLAYER <1>") == PINK);
     assert(colour_of("DEFAULTS") == PINK);
-    assert(colour_of("BACK") == PINK);
-    assert(colour_of("PLAYER 1") == BLUE);
-    assert(colour_of("PLAYER 2") == BLUE);
 
-    LOOK_AFTER(3, Down, Pick, Pick); /* the first Back leaves the control as it was */
+    LOOK_AFTER(CONTROLS_PAGE + 1, Down, Pick, Down, Down, Pick, Down, Pick);
     assert(colour_of("UP    PRESS A KEY OR BUTTON") == GREEN);
     assert(colour_of("ESC OR GUIDE LEAVES IT AS IT WAS") == BLUE);
 }
 
-/* The brackets stay where they are. */
+static void test_back_goes_to_the_line_you_left(void)
+{
+    LOOK_AFTER(OPTIONS, Down, Pick, Down, Down, Pick, Down, Back);
+    assert(colour_of("CONTROLS") == GREEN);
+    LOOK_AFTER(MAIN, Down, Pick, Down, Down, Pick, Down, Back, Back);
+    assert(colour_of("OPTIONS") == GREEN);
+}
+
+/* Left, right and picking change them, from either device, and the brackets stay where they are. */
 static void test_values_are_in_brackets(void)
 {
-    LOOK_AFTER(1, Down, Down);
-    assert(colour_of("FULLSCREEN <OFF>") == GREEN);
-    assert(colour_of("VOLUME     <100>") == PINK);
-    LOOK_AFTER(1, Down, Down, Pick);
-    assert(colour_of("FULLSCREEN <ON >") == GREEN);
-    LOOK_AFTER(1, Down, Down, Pick, Down, Left);
-    assert(colour_of("FULLSCREEN <OFF>") == PINK);
-    assert(colour_of("VOLUME     < 90>") == GREEN);
-    LOOK_AFTER(1, Down, Down, Down, Left, Left, Left, Left, Left, Left, Left, Left, Left);
-    assert(colour_of("VOLUME     <  0>") == GREEN);
-    LOOK_AFTER(1, Down, Down, Down, Right, Right, Right, Right, Right, Right, Right, Right, Right,
-               Right);
-    assert(colour_of("VOLUME     <100>") == GREEN);
+    for (int pad = 0; pad < 2; pad++) {
+        LOOK_AFTER_ON(pad, OPTIONS, Down, Pick);
+        assert(colour_of("FULLSCREEN <OFF>") == GREEN);
+        assert(colour_of("VOLUME     <100>") == PINK);
+        LOOK_AFTER_ON(pad, OPTIONS, Down, Pick, Pick);
+        assert(colour_of("FULLSCREEN <ON >") == GREEN);
+        LOOK_AFTER_ON(pad, OPTIONS, Down, Pick, Left);
+        assert(colour_of("FULLSCREEN <OFF>") == GREEN);
+        LOOK_AFTER_ON(pad, OPTIONS, Down, Pick, Right);
+        assert(colour_of("FULLSCREEN <ON >") == GREEN);
+        LOOK_AFTER_ON(pad, OPTIONS, Down, Pick, Pick, Down, Left, Left);
+        assert(colour_of("FULLSCREEN <OFF>") == PINK);
+        assert(colour_of("VOLUME     < 80>") == GREEN);
+        LOOK_AFTER_ON(pad, OPTIONS, Down, Pick, Down, Pick);
+        assert(colour_of("VOLUME     < 90>") == GREEN);
+        LOOK_AFTER_ON(pad, OPTIONS, Down, Pick, Down, Pick, Pick); /* it stops there */
+        assert(colour_of("VOLUME     <100>") == GREEN);
+        LOOK_AFTER_ON(pad, OPTIONS, Down, Pick, Down, Left, Left, Left, Left, Left, Left, Left,
+                      Left, Left, Left, Left);
+        assert(colour_of("VOLUME     <  0>") == GREEN);
+        LOOK_AFTER_ON(pad, OPTIONS, Down, Pick, Down, Right, Right, Right, Right, Right, Right,
+                      Right, Right, Right, Right, Right);
+        assert(colour_of("VOLUME     <100>") == GREEN);
+
+        LOOK_AFTER_ON(pad, CONTROLS_PAGE, Down, Pick, Down, Down, Pick, Pick);
+        assert(colour_of("PLAYER <2>") == GREEN);
+        const press Ways[] = {Left, Right};
+        for (int i = 0; i < 2; i++) {
+            LOOK_AFTER_ON(pad, CONTROLS_PAGE, Down, Pick, Down, Down, Pick, Ways[i]);
+            assert(colour_of("PLAYER <2>") == GREEN);
+            /* on the lines with no value they do nothing */
+            LOOK_AFTER_ON(pad, MAIN, Down, Ways[i]);
+            assert(colour_of("OPTIONS") == GREEN);
+            LOOK_AFTER_ON(pad, OPTIONS, Down, Pick, Down, Down, Ways[i]);
+            assert(colour_of("CONTROLS") == GREEN);
+            LOOK_AFTER_ON(pad, CONTROLS_PAGE, Down, Pick, Down, Down, Pick, Down, Ways[i]);
+            assert(colour_of("PLAYER <1>") == PINK);
+            assert(colour_of("UP    UP           DPUP") == GREEN);
+        }
+    }
 }
 
 static bool same(const config *a, const config *b)
@@ -444,32 +540,82 @@ static bool same(const config *a, const config *b)
            memcmp(a->button, b->button, sizeof a->button) == 0;
 }
 
-/* The Controls page's rows: up, down, left, right, button 1, button 2 and
-   start for player 1, the same for player 2, then Defaults and Back. */
-enum { ROW_UP, ROW_BUTTON1 = 4, ROW_BUTTON2, ROW_START, ROW_PLAYER2, ROW_DEFAULTS = 14 };
+/* The Controls page's rows below the player's. */
+enum {
+    ROW_UP = 1,
+    ROW_DOWN,
+    ROW_LEFT,
+    ROW_RIGHT,
+    ROW_BUTTON1,
+    ROW_BUTTON2,
+    ROW_START,
+    ROW_DEFAULTS
+};
 
-/* Picks a row on the Controls page, presses what, and closes the menu. */
-static void set_control(bool pad, int row, press what)
+/* Picks a player's row on the Controls page, presses what, and closes the menu. */
+static void set_control(bool pad, int player, int row, press what)
 {
-    push_pick(pad, 1);
-    while (row--)
-        push(pad, Down);
-    push(pad, Pick);
+    push_page(pad, CONTROLS_PAGE);
+    if (player == 2)
+        push(pad, Right);
+    push_pick(pad, row);
     push(pad, what);
-    push(pad, Back);
-    push(pad, Back);
+    push_close(pad, CONTROLS_PAGE);
     assert(leaves() == 0);
 }
 
 static void defaults(bool pad)
 {
-    push_pick(pad, 1);
-    for (int i = 0; i < ROW_DEFAULTS; i++)
-        push(pad, Down);
-    push(pad, Pick);
-    push(pad, Back);
-    push(pad, Back);
+    push_page(pad, CONTROLS_PAGE);
+    push_pick(pad, ROW_DEFAULTS);
+    push_close(pad, CONTROLS_PAGE);
     assert(leaves() == 0);
+}
+
+/* The key that picks Resume isn't also a press in the game. */
+static void test_a_button_held_from_the_menu_waits_for_its_release(void)
+{
+    static const SDL_Scancode Picks[] = {SDL_SCANCODE_Z, SDL_SCANCODE_RETURN, SDL_SCANCODE_SPACE};
+    for (int i = 0; i < (int)SDL_arraysize(Picks); i++) {
+        set_control(false, 1, ROW_BUTTON1, (press){.key = Picks[i]});
+        push_page(false, MAIN);
+        push(false, (press){.key = Picks[i]});
+        key(Picks[i], true);
+        key(SDL_SCANCODE_RIGHT, true);
+        expect(0xFFFF, 0xFE, 0xFF); /* directions carry on */
+        expect(0xFFFF, 0xFE, 0xFF);
+        key(Picks[i], false);
+        expect(0xFFFF, 0xFE, 0xFF);
+        key(Picks[i], true);
+        expect(0xFFFF, 0xEE, 0xFF);
+        key(Picks[i], false);
+        key(SDL_SCANCODE_RIGHT, false);
+        expect(0xFFFF, 0xFF, 0xFF);
+    }
+    defaults(false);
+
+    SDL_Joystick *a = plug_in();
+    expect(0xFFFF, 0xFF, 0xFF);
+    push_page(true, MAIN);
+    button(a, SDL_GAMEPAD_BUTTON_START, true);
+    expect(0xFFFF, 0xFF, 0xFF);
+    expect(0xFFFF, 0xFF, 0xFF);
+    button(a, SDL_GAMEPAD_BUTTON_START, false);
+    expect(0xFFFF, 0xFF, 0xFF);
+    button(a, SDL_GAMEPAD_BUTTON_START, true);
+    expect(0xFFFE, 0xFF, 0xFF);
+    button(a, SDL_GAMEPAD_BUTTON_START, false);
+    expect(0xFFFF, 0xFF, 0xFF);
+
+    push_page(true, MAIN); /* the same if it picks Reset */
+    push(true, Down);
+    push(true, Down);
+    button(a, SDL_GAMEPAD_BUTTON_START, true);
+    assert(leaves() == SHELL_RESET);
+    expect(0xFFFF, 0xFF, 0xFF);
+    button(a, SDL_GAMEPAD_BUTTON_START, false);
+    unplug(a);
+    expect(0xFFFF, 0xFF, 0xFF);
 }
 
 static void expect_key(SDL_Scancode k, unsigned system, unsigned p1, unsigned p2)
@@ -489,20 +635,20 @@ static config saved(void)
 
 static void test_remapping_keys(void)
 {
-    set_control(false, ROW_BUTTON1, (press){.key = SDL_SCANCODE_K});
+    set_control(false, 1, ROW_BUTTON1, (press){.key = SDL_SCANCODE_K});
     expect_key(SDL_SCANCODE_K, 0xFFFF, 0xEF, 0xFF);
     expect_key(SDL_SCANCODE_Z, 0xFFFF, 0xFF, 0xFF);
     assert(saved().key[0][BUTTON1] == SDL_SCANCODE_K);
 
-    set_control(false, ROW_BUTTON2, (press){.key = SDL_SCANCODE_K}); /* they swap */
+    set_control(false, 1, ROW_BUTTON2, (press){.key = SDL_SCANCODE_K}); /* they swap */
     expect_key(SDL_SCANCODE_K, 0xFFFF, 0xDF, 0xFF);
     expect_key(SDL_SCANCODE_X, 0xFFFF, 0xEF, 0xFF);
 
-    set_control(false, ROW_PLAYER2 + ROW_UP, (press){.key = SDL_SCANCODE_K}); /* across players */
+    set_control(false, 2, ROW_UP, (press){.key = SDL_SCANCODE_K}); /* across players */
     expect_key(SDL_SCANCODE_K, 0xFFFF, 0xFF, 0xF7);
     assert(saved().key[0][BUTTON2] == SDL_SCANCODE_UNKNOWN);
 
-    set_control(false, ROW_UP, (press){.key = SDL_SCANCODE_ESCAPE}); /* leaves it */
+    set_control(false, 1, ROW_UP, (press){.key = SDL_SCANCODE_ESCAPE}); /* leaves it */
     expect_key(SDL_SCANCODE_UP, 0xFFFF, 0xF7, 0xFF);
 
     defaults(false);
@@ -524,28 +670,25 @@ static void test_remapping_buttons(void)
 {
     SDL_Joystick *a = plug_in();
     expect(0xFFFF, 0xFF, 0xFF);
-    set_control(true, ROW_BUTTON1, (press){.button = SDL_GAMEPAD_BUTTON_WEST});
+    set_control(true, 1, ROW_BUTTON1, (press){.button = SDL_GAMEPAD_BUTTON_WEST});
     expect_button(a, SDL_GAMEPAD_BUTTON_WEST, 0xFFFF, 0xEF);
     expect_button(a, SDL_GAMEPAD_BUTTON_SOUTH, 0xFFFF, 0xFF);
     assert(saved().button[0][BUTTON1] == SDL_GAMEPAD_BUTTON_WEST);
     assert(saved().button[1][BUTTON1] == SDL_GAMEPAD_BUTTON_SOUTH);
 
-    set_control(true, ROW_UP, (press){.button = SDL_GAMEPAD_BUTTON_NORTH});
+    set_control(true, 1, ROW_UP, (press){.button = SDL_GAMEPAD_BUTTON_NORTH});
     expect_button(a, SDL_GAMEPAD_BUTTON_NORTH, 0xFFFF, 0xF7);
     expect_button(a, SDL_GAMEPAD_BUTTON_DPAD_UP, 0xFFFF, 0xF7); /* always moves */
 
-    set_control(true, ROW_START, (press){.button = SDL_GAMEPAD_BUTTON_GUIDE}); /* leaves it */
+    set_control(true, 1, ROW_START, (press){.button = SDL_GAMEPAD_BUTTON_GUIDE}); /* leaves it */
     expect_button(a, SDL_GAMEPAD_BUTTON_START, 0xFFFE, 0xFF);
 
     /* the D-pad can't be a button: it waits for the next press */
-    push_pick(true, 1);
-    for (int i = 0; i < ROW_BUTTON2; i++)
-        push(true, Down);
-    push(true, Pick);
+    push_page(true, CONTROLS_PAGE);
+    push_pick(true, ROW_BUTTON2);
     push(true, Down);
     push(true, (press){.button = SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER});
-    push(true, Back);
-    push(true, Back);
+    push_close(true, CONTROLS_PAGE);
     assert(leaves() == 0);
     expect_button(a, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, 0xFFFF, 0xDF);
     expect_button(a, SDL_GAMEPAD_BUTTON_DPAD_DOWN, 0xFFFF, 0xFB);
@@ -553,6 +696,27 @@ static void test_remapping_buttons(void)
     defaults(true);
     config c = saved();
     assert(same(&c, &ConfigDefaults));
+}
+
+/* Each of both players' controls, from the keyboard alone and from a gamepad alone. */
+static void test_every_control_can_be_set(void)
+{
+    static const int Control[] = {
+        [ROW_UP] = UP,           [ROW_DOWN] = DOWN,       [ROW_LEFT] = LEFT,  [ROW_RIGHT] = RIGHT,
+        [ROW_BUTTON1] = BUTTON1, [ROW_BUTTON2] = BUTTON2, [ROW_START] = START};
+    static const press What = {SDL_SCANCODE_K, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER};
+    for (int pad = 0; pad < 2; pad++) {
+        for (int player = 1; player <= 2; player++)
+            for (int row = ROW_UP; row <= ROW_START; row++) {
+                set_control(pad, player, row, What);
+                config c = saved();
+                assert(pad ? c.button[player - 1][Control[row]] == What.button
+                           : c.key[player - 1][Control[row]] == What.key);
+            }
+        defaults(pad); /* both players' */
+        config c = saved();
+        assert(same(&c, &ConfigDefaults));
+    }
 }
 
 /* A key's label is whole, whatever is on the key: SDL's font has what the game's lacks. */
@@ -572,7 +736,8 @@ static void test_a_label_the_font_lacks_characters_for(void)
                                                 "1"
                                                 "\xC3\x84"));
     for (int i = 0; i < (int)SDL_arraysize(Keys); i++) {
-        LOOK_AFTER(2, Down, Pick, Pick, (press){.key = Keys[i].key}, Down);
+        LOOK_AFTER(CONTROLS_PAGE, Down, Pick, Down, Down, Pick, Down, Pick,
+                   (press){.key = Keys[i].key}, Down);
         int line = 0;
         while (strncmp(Seen.text[line], Keys[i].text, strlen(Keys[i].text)) != 0)
             assert(++line < 28);
@@ -585,11 +750,22 @@ static void test_a_label_the_font_lacks_characters_for(void)
     defaults(false);
 }
 
+/* The longest ones fill the line to the last column, a space between them. */
+static void test_the_longest_labels_fit(void)
+{
+    set_control(false, 1, ROW_START, (press){.key = SDL_SCANCODE_KP_ENTER});
+    set_control(true, 1, ROW_START, (press){.button = SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER});
+    LOOK_AFTER(CONTROLS_PAGE, Down, Pick, Down, Down, Pick);
+    assert(colour_of("START KEYPAD ENTER RIGHTSHOULDER") == PINK);
+    defaults(false);
+}
+
 static void test_fullscreen_is_saved(void)
 {
     for (int pad = 0; pad < 2; pad++) {
-        push_pick(pad, 2);
-        push(pad, Back);
+        push_page(pad, OPTIONS);
+        push_pick(pad, 0);
+        push_close(pad, OPTIONS);
         assert(leaves() == 0);
         shell_line240();                    /* the window says so an event later */
         assert(saved().fullscreen == !pad); /* on, then off */
@@ -681,12 +857,11 @@ static void test_the_chips_are_mixed_as_on_the_board(void)
 /* Moves the menu's volume so many steps. */
 static void turn(bool pad, press way, int steps)
 {
-    push(pad, Open);
-    for (int i = 0; i < 3; i++)
-        push(pad, Down);
+    push_page(pad, OPTIONS);
+    push(pad, Down);
     while (steps--)
         push(pad, way);
-    push(pad, Back);
+    push_close(pad, OPTIONS);
     assert(leaves() == 0);
 }
 
@@ -880,13 +1055,18 @@ int main(int argc, char **argv)
     test_opposite_directions_are_neither();
     test_f3_resets_and_closing_quits();
     test_the_menu_pauses_the_game();
-    test_the_menu_works_from_either_device();
+    test_the_main_list_works_from_either_device();
+    test_the_other_keys_that_pick();
     test_a_button_held_from_the_menu_waits_for_its_release();
+    test_the_pages_are_laid_out();
     test_the_menu_is_in_the_games_font();
+    test_back_goes_to_the_line_you_left();
     test_values_are_in_brackets();
     test_remapping_keys();
     test_remapping_buttons();
+    test_every_control_can_be_set();
     test_a_label_the_font_lacks_characters_for();
+    test_the_longest_labels_fit();
     test_fullscreen_is_saved();
     test_a_frame_takes_its_time();
     test_the_config_round_trips();

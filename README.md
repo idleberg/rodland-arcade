@@ -63,10 +63,10 @@ The game is on free play, so it needs no coins.
 
 ## Menu
 
-Escape or the gamepad's Guide button opens the menu, and so does leaving the window. The game waits while it's open. Pick with the arrow keys or the D-pad, then press Z or the south button (A). Escape or the east button (B) goes back.
+Escape or the gamepad's Guide button opens the menu, and so does leaving the window. The game waits while it's open. Move with the arrow keys or the D-pad, and pick with Return, Space or Z, or on the gamepad with Start or the south button (A). Escape, Guide or the east button (B) goes back, and closes the menu from its first page. Left and right change a value in `< >`, and so does picking it.
 
-- **Controls** changes the keys and buttons of both players. The D-pad and left stick always move.
-- **Fullscreen** and **Volume** are remembered for the next run, like the controls. Left and right change the volume.
+- **Options** has **Fullscreen**, **Volume** and **Controls**. They're all remembered for the next run.
+- **Controls**, under Options, changes the keys and buttons of one player at a time. **Player** switches to the other one, and **Defaults** puts back both players'. The D-pad and left stick always move.
 - **Reset** restarts the game, and **Quit** ends it.
 
 The settings are kept in `config.txt`, in the game's settings folder:

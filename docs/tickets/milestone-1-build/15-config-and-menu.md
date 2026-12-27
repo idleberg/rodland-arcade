@@ -29,3 +29,5 @@ There are no DIP switches in the menu. `DSW` is fixed at `$B8FF`: free play, 3 l
 - **Labels** follow the keyboard's layout and the gamepad's own print. The config has SDL's names, which are by position.
 - **Checked here:** headless, every entry from pushed key events and from pushed gamepad events. In the real window on macOS, the menu worked in fullscreen from both, and toggling fullscreen didn't lose focus, which would have opened it.
 - **Still to check by hand:** every entry in fullscreen with a real keyboard, then with a real gamepad alone, its Guide button included. Not run here: CI on Linux and Windows.
+
+**2026-12-27, the entries have changed:** the list of entries above is out of date. The main list is now Resume, Options, Reset, Quit. Options has Fullscreen, Volume and Controls, and Controls shows one player at a time. See [menu-look 02](../menu-look/02-the-menu-laid-out-like-the-amiga-ports.md). The open box, every entry by hand in fullscreen, is for these entries.

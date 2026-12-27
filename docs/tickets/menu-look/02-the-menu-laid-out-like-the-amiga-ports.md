@@ -1,6 +1,6 @@
 # 02: The menu laid out like the Amiga port's
 
-Status: ready-for-agent
+Status: done
 
 **What to build:** The menu gets the pages, spacing and keys of the Amiga port's launch screen (`../rodland-port`): a short main list, an OPTIONS page with the `<VALUE>` lines, and a Controls page that shows one player at a time.
 
@@ -23,10 +23,21 @@ Left out: pointing and clicking with the mouse, which the Amiga port's launch sc
 
 **Blocked by:** 01 (The menu in the game's own font).
 
-- [ ] Every entry on the three pages works from the keyboard alone and from a gamepad alone, headless in `test_shell`.
-- [ ] Return, Space and Start pick. One that's still held when the menu closes isn't also a press in the game.
-- [ ] Both players' controls can be changed, and DEFAULTS puts back both players'.
-- [ ] Nothing overlaps or runs off the picture, seen with the longest labels (KEYPAD ENTER, RIGHTSHOULDER) and while binding.
-- [ ] The README has the pick keys, and says Controls is under Options.
-- [ ] Ticket 15 of milestone 1's build has a dated comment pointing here, as its list of entries is out of date.
-- [ ] `mise run test` passes.
+- [x] Every entry on the three pages works from the keyboard alone and from a gamepad alone, headless in `test_shell`.
+- [x] Return, Space and Start pick. One that's still held when the menu closes isn't also a press in the game.
+- [x] Both players' controls can be changed, and DEFAULTS puts back both players'.
+- [x] Nothing overlaps or runs off the picture, seen with the longest labels (KEYPAD ENTER, RIGHTSHOULDER) and while binding.
+- [x] The README has the pick keys, and says Controls is under Options.
+- [x] Ticket 15 of milestone 1's build has a dated comment pointing here, as its list of entries is out of date.
+- [x] `mise run test` passes.
+
+## Comments
+
+**2026-12-27, implementation:** the pages are in `src/shell.c`, and `test_shell` reads each one back whole from the window.
+
+- **Picking a value** is the same as right: volume goes up by 10 and stays at 100.
+- **Each page keeps its line** while the menu is open, going in as well as back, as on the Amiga port's launch screen. So does `PLAYER`. Opening the menu starts again at RESUME.
+- **Reset holds the button back too.** Before, Start still held after picking RESET was a press in the game as it booted.
+- **The Controls page starts at the picture's left edge**, because `START KEYPAD ENTER RIGHTSHOULDER` takes all 32 columns.
+- **Checked with the ROM:** pictures of all three pages over the paused game, with both players' controls, the longest labels, and while binding.
+- **Not checked:** a real gamepad by hand, and CI on Linux and Windows.
