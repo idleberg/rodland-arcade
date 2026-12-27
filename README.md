@@ -1,49 +1,82 @@
-# Rod-Land arcade port
+# Rod-Land
 
-A native port of the arcade Rod-Land (Jaleco, 1990, Mega System 1 type A), translated routine by routine from the original 68000 code.
+A native port of the arcade game *Rod-Land* (Jaleco, 1990) to macOS, Windows and Linux. The game code is translated to C, routine by routine, from the original 68000 program, and it runs on SDL3.
 
-No game data is included. The port needs the game's ROM.
+It plays episode 1 through to its ending. Episode 2 isn't translated yet.
 
-Work in progress: see `docs/tickets/`.
+> [!NOTE]
+> This is an unofficial fan project. It isn't affiliated with or endorsed by Jaleco or any other rights holder of *Rod-Land*, and it doesn't include any game data.
 
-## Licence
+## Game data
 
-CC0 1.0 (`LICENSE.md`). The licence covers this repo's own work. Rod-Land and its program are Jaleco's. Code ported from MAME stays BSD-3-Clause and says so in its file; `THIRD-PARTY-NOTICES.txt` lists it with the other third-party code that release builds include.
+The port needs the game's ROM, and reads all graphics, sound and levels from it. The files are only ever read, never changed. They're recognised by their contents, so their names don't matter, and they can be in subfolders or zips.
+
+The port finds the ROM's folder in this order:
+
+1. the path given on the command line
+2. the path in the environment variable `RODLAND_ROMSET`
+3. the path it remembered from the last time you picked one
+4. a folder dialog that asks you for it
 
 ## Building
 
-With [mise](https://mise.jdx.dev): `mise install`, then `mise run test` to build and test, and `mise run play` to play. `hk install --mise` sets up the git hooks.
+You need [mise](https://mise.jdx.dev) and a C and C++ compiler. mise provides CMake and Ninja, and SDL3 and the other libraries are downloaded during the build. On Linux, SDL3 also needs the development packages that [ci.yml](.github/workflows/ci.yml) installs.
 
-`play` is the release build, which is all translated code. It has episode 1. Episode 2 isn't translated yet, so the code for it on the start screen does nothing, and the ending doesn't show it. `mise run play-dev` plays the dev build, which has both: it runs what isn't translated on a 68000 emulator.
+```sh
+mise run build      # builds build/Rod-Land.app on macOS, build/rodland elsewhere
+mise run play       # builds and starts the game
+mise run play-dev   # builds and starts the dev build, which has episode 2
+```
 
-Both look for the ROM's folder on their command line (`mise run play <folder>`), in `RODLAND_ROMSET`, and in the config, then ask for it.
+The dev build runs what isn't translated yet on a 68000 emulator. The release build is all translated code, so the code for episode 2 on the start screen does nothing there, and the ending doesn't show it.
 
-| | Player 1 | Player 2 |
-| --- | --- | --- |
-| Move | arrows | |
-| Buttons 1 and 2 | Z and X | |
-| Start | 1 | 2 |
+The release archives aren't signed. macOS blocks the app the first time: allow it in System Settings → Privacy & Security → Open Anyway. On Windows it's More info → Run anyway.
 
-The first gamepad is player 1 too and the second player 2: D-pad or left stick, South, East and Start. F3 resets, and F11 or Alt+Enter toggles fullscreen.
+## Development
 
-Esc or the Guide button opens the menu, as does leaving the window, and the game waits while it's open. The arrows or D-pad move, Z or South picks, and Esc or East goes back. Controls changes the keys and buttons above; the D-pad and left stick always move. The settings are in `config.txt`, in `~/Library/Application Support/rodland-arcade/`, `%APPDATA%\rodland-arcade\` or `~/.local/share/rodland-arcade/`. The menu rewrites the whole file, so comments added to it are lost.
+`mise run test` builds and runs the tests. Tests that need the ROM read it from `$RODLAND_ROMSET` and skip without it. `mise run parity` replays the input logs in `tests/fixtures/` and compares the port with MAME's [reference runs](docs/development.md#reference-runs), frame for frame. `hk install --mise` sets up the git hooks.
 
-## Releases
+Reverse engineering needs a few more tools. Set their paths in a `mise.local.toml` (gitignored):
 
-A `v*` tag builds an archive each for macOS (Intel and Apple Silicon), Windows and Linux, and attaches them to a GitHub release (`.github/workflows/release.yml`). Run the workflow by hand to get the archives without a release.
+```toml
+[env]
+RODLAND_ROMSET = "/path/to/rom"
+MAME_BIN = "/path/to/mame"        # reference runs: mise run mame, record, capture
+GHIDRA_HOME = "/path/to/ghidra"   # mise run ghidra, import, symbols-export
+JAVA_HOME = "/path/to/jdk"        # for Ghidra
+```
 
-They aren't signed. macOS blocks the app the first time: allow it in System Settings → Privacy & Security → Open Anyway. On Windows it's More info → Run anyway.
+- [docs/development.md](docs/development.md): reference runs, parity, Ghidra and releases
+- [GLOSSARY.md](GLOSSARY.md): the project's terms
+- [docs/adr/](docs/adr/): the decisions that are hard to reverse
+- [docs/tickets/](docs/tickets/): what's done and what's next
+- [re/](re/): symbol names (`symbols.txt` and `symbols-sound.txt`, the single source of truth)
+- [AGENTS.md](AGENTS.md): conventions, for people and coding agents
 
-## Reference runs
+## Controls
 
-These need MAME (`brew install mame`; set `MAME_BIN` if it's somewhere other than `mame` on the `PATH`). `mise run mame` plays the set. `mise run record <run>` plays it and records the inputs. `mise run capture <run> [last frame]` replays them headless, to the last frame or to the recording's end. With no recording, it runs with no input to the last frame, which it then needs. It writes the run's packed reference to `work/ref/<run>/` and its input log to `tests/fixtures/<run>.log`, which is committed. It refuses to run on a MAME version other than the one the committed log names. `tools/capture.lua` documents both. Add a `SHOT <frame>` line to the log for a screenshot at that frame in the next capture.
+- **Player 1:** the arrow keys, with Z and X for buttons 1 and 2, and 1 to start. Or the first gamepad: D-pad or left stick, south button (A) and east button (B), and Start.
+- **Player 2:** the second gamepad. On the keyboard, only start has a key, 2, until you set the others in the [menu](#menu).
+- **F3** resets the game. **F11** or **Alt+Enter** toggles fullscreen.
 
-`mise run parity <run>` replays the input log on the hybrid dev build, from reset, and compares it with the reference (`tools/parity.c`). At each `SHOT` frame it also draws the picture and compares it with MAME's screenshot, pixel for pixel. `mise run test` runs it on `attract` when that reference is there. It also plays the input logs of episode 1, and a whole game to the ending, on the release build and the hybrid, and checks that they're the same at every frame, but for episode 2's code, which only the hybrid's ending shows (`tests/test_release.c`). `mise run charges <start> <end>` prints the cycle charges for the basic blocks of a routine in `out/main.bin`, for its translation.
+The game is on free play, so it needs no coins.
 
-`mise run coverage` replays every run, runs the differential tests, and lists what the port still lacks (`tools/coverage.c`): calls into the emulator, blocks of the original that nothing has run, and those that no input can reach. The reasons for the last are in `re/dead.txt`.
+## Menu
 
-## Ghidra and ReVa
+Escape or the gamepad's Guide button opens the menu, and so does leaving the window. The game waits while it's open. Pick with the arrow keys or the D-pad, then press Z or the south button (A). Escape or the east button (B) goes back.
 
-These need Ghidra 12.2 and Java 25 (`brew install ghidra openjdk@25`). Set `GHIDRA_HOME` (the folder with `ghidraRun`) and `JAVA_HOME` in `mise.local.toml`. `mise run import` rebuilds the Ghidra project in `work/ghidra/` from `out/main.bin` and `out/sound.bin` and applies the names in `re/symbols.txt` and `re/symbols-sound.txt`. It throws away any name that hasn't been exported. `mise run ghidra` opens the project, and `mise run symbols-export` writes its names back.
+- **Controls** changes the keys and buttons of both players. The D-pad and left stick always move.
+- **Fullscreen** and **Volume** are remembered for the next run, like the controls. Left and right change the volume.
+- **Reset** restarts the game, and **Quit** ends it.
 
-Agents work in the open project through [ReVa](https://github.com/cyberkaida/reverse-engineering-assistant), registered in `.mcp.json`. `mise run reva` installs the pinned extension. The first time you open Ghidra, turn on the plugins: in the project window, File → Configure, the plug icon, check "ReVa Application Plugin". In the CodeBrowser, do the same for "ReVa Plugin", then File → Save Tool. With `main.bin` open in the CodeBrowser, ReVa serves the project on `localhost:8080`. Save the project (File → Save) and close Ghidra before `mise run symbols-export`.
+The settings are kept in `config.txt`, in the game's settings folder:
+
+- macOS: `~/Library/Application Support/rodland-arcade/`
+- Windows: `%APPDATA%\rodland-arcade\`
+- Linux: `~/.local/share/rodland-arcade/`
+
+The menu rewrites the whole file, so comments added to it are lost.
+
+## Licence
+
+[CC0 1.0](LICENSE.md), for this repo's own work. Rod-Land and its program are Jaleco's. Code ported from MAME stays BSD-3-Clause and says so in its file. [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) lists it with the other third-party code that release builds include.
