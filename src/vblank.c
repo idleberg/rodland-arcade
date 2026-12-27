@@ -262,9 +262,12 @@ void rng_step(void)
 #define GAME_BEST 0x0F22DAu
 #define GAME_WORST 0x0F22E4u
 #define GAME_LONGEST 0x0F22EEu /* minutes */
+#define ITEMS_1 0x0F22F2u      /* these two and GAMES_TWO are shown, but nothing counts them */
+#define ITEMS_2 0x0F22F4u
 #define EXTRAS_WON 0x0F22F6u
-#define COINS_USED 0x0F22FCu
 #define GAMES_CONTINUED 0x0F22F8u
+#define GAMES_TWO 0x0F22FAu
+#define COINS_USED 0x0F22FCu
 #define GAME_LIST 0x0F22FEu /* best first, each in 8 bytes: the minutes in a word */
 #define GAME_LIST_COUNT 0x0F2F7Eu
 #define GAME_LIST_MAX 400
@@ -425,8 +428,370 @@ static void bookkeeping_timer(uint32_t p, unsigned what)
         wr32(PLAY_TIME + 4 * p, 0);
 }
 
-/* $130A: runs bookkeeping service n (0-16) through the table at $132A. Those the
-   port doesn't call yet go to the original, without the caller's registers. */
+/* The bookkeeping's screen, on scroll 3. Its texts and figures run along the map's columns,
+   and the original can have them run along its rows, for a service that nothing calls. Its
+   colour, at $F22CC, is always 0. Both are left out. */
+#define LIST_TOP 0x0F2F80u  /* the first game shown of the list, from 0 */
+#define LIST_HELD 0x0F2F82u /* the inputs as of the last look */
+#define TEXT_ALONG_ROWS 0x0F2F84u
+#define LIST_PAGE 25
+#define NEXT_CHAR 0x40u
+enum { HELD_DOWN = 4, HELD_UP = 8, HELD_1 = 0x10, HELD_2 = 0x20 };
+
+/* $1B82: player 1's inputs, active high, once 7 readings in a row agree, or 0 if they don't. */
+static uint16_t bookkeeping_inputs(void)
+{
+    charge(0x001B82, 36);
+    uint16_t last = rd16(IO_P1) | 0xF000, held = 0;
+    unsigned same = 0;
+    int tries = 11;
+    for (; tries; tries--) {
+        charge(0x001B92, 30);
+        uint16_t now = rd16(IO_P1) | 0xF000;
+        if (now == last) {
+            charge(0x001B9E, 2 + 22);
+            if (++same >= 6)
+                break;
+            charge(0x001BA8, 2 + 10);
+        } else {
+            charge(0x001BAC, 4);
+            same = 0;
+        }
+        charge(0x001BAE, 14);
+        last = now;
+    }
+    if (tries) {
+        charge(0x001BBE, 20);
+        held = (uint16_t)~last;
+    } else
+        charge(0x001BB4, 4 + 30);
+    charge(0x001BC4, 16);
+    return held;
+}
+
+/* $1C8E: the palette's first bank to black, one layer on, and spaces all over it. */
+static void text_screen_init(void)
+{
+    charge(0x001C8E, 24);
+    for (uint32_t a = PALETTE_RAM; a < PALETTE_RAM + 0x200; a += 4) {
+        charge(0x001C9A, 22);
+        wr32(a, 0);
+    }
+    charge(0x001CA0, 4 + 52);
+    wr16(VREG_ACTIVE_LAYERS, 4);
+    for (uint32_t a = SCROLL3_RAM; a < SCROLL3_RAM + 0x800; a += 4) {
+        charge(0x001CB8, 22);
+        wr32(a, 0x00200020);
+    }
+    charge(0x001CBE, 4 + 36);
+    wr16(VREG_SCROLL3 + 4, 0x10);
+}
+
+/* $1CE4: the text at src, up to its 0. Returns where the next one is. */
+static uint32_t bookkeeping_text(uint32_t src, uint32_t x, uint32_t y)
+{
+    charge(0x001CE4, 64);
+    for (uint32_t at = SCROLL3_RAM + NEXT_CHAR * x + 2 * y;; at += NEXT_CHAR) {
+        uint8_t c = mem[src++];
+        charge(0x001CF4, 18);
+        if (!c)
+            break;
+        charge(0x001CFA, 2 + 58);
+        wr16(at, c);
+        charge(0x001D0E, -2 + 22);
+    }
+    charge(0x001D14, 16);
+    return src;
+}
+
+/* $1CC8: the texts at src, each after its place, up to an $FF. */
+static void bookkeeping_texts(uint32_t src)
+{
+    for (;;) {
+        charge(0x001CC8, 26);
+        if (mem[src] == 0xFF)
+            break;
+        charge(0x001CD2, 2 + 42);
+        src = bookkeeping_text(src + 2, mem[src], mem[src + 1]);
+        charge(0x001CE0, 10);
+    }
+    charge(0x001CE2, 16);
+}
+
+/* $1C64: v's last four digits. */
+static uint16_t bcd4(uint16_t v)
+{
+    uint16_t bcd = 0;
+    charge(0x001C64, 48);
+    for (int i = 0; i < 16; i += 4, v /= 10) {
+        charge(0x001C6C, 164);
+        for (int bit = 0; bit < 4; bit++)
+            charge(0x001C78, 26);
+        charge(0x001C80, 4 + 14);
+        bcd |= (uint16_t)(v % 10 << i);
+    }
+    charge(0x001C86, 4 + 64);
+    return bcd;
+}
+
+/* $1BDC: the last n digits at `at`, with blanks for the zeros before them. */
+static void bookkeeping_digits(uint32_t at, uint32_t bcd, unsigned n)
+{
+    charge(0x001BDC, 42);
+    for (unsigned i = 0; i < n; i++)
+        charge(0x001BEA, 54);
+    charge(0x001BFA, 4 + 8);
+    bool begun = false;
+    for (; n--; at += NEXT_CHAR) {
+        unsigned digit = bcd >> 4 * n & 0xF;
+        charge(0x001BFE, 34);
+        if (n) {
+            charge(0x001C08, 2 + 14);
+            begun |= digit != 0;
+        }
+        if (!n || begun) {
+            charge(0x001C0E, (n ? 2 : 0) + 20);
+            wr16(at, (uint16_t)(0x30 | digit));
+        }
+        charge(0x001C16, 38);
+        charge(0x001C24, 2 + 12);
+        charge(0x001C28, 10);
+    }
+    charge(0x001C2C, 4 + 16);
+}
+
+/* $1BC6: a score. */
+static void bookkeeping_score(uint32_t at, uint32_t score)
+{
+    charge(0x001BC6, 14);
+    bookkeeping_digits(at, score, 8);
+}
+
+/* $1BCC: a round. */
+static void bookkeeping_round(uint32_t at, uint16_t v)
+{
+    charge(0x001BCC, 18);
+    uint16_t bcd = bcd4(v);
+    charge(0x001BD0, 14);
+    bookkeeping_digits(at, bcd, 2);
+}
+
+/* $1BD6: a count. */
+static void bookkeeping_number(uint32_t at, uint16_t v)
+{
+    charge(0x001BD6, 18);
+    uint16_t bcd = bcd4(v);
+    charge(0x001BDA, 4);
+    bookkeeping_digits(at, bcd, 3);
+}
+
+/* $1862: one of the list's words. */
+static void list_number(uint32_t at, uint16_t v)
+{
+    charge(0x001862, 18);
+    uint16_t bcd = bcd4(v);
+    charge(0x001866, 14);
+    charge(0x00186E, 18);
+    bookkeeping_digits(at, bcd, 4);
+    charge(0x001872, 16);
+}
+
+/* $186C: one of its scores. */
+static void list_score(uint32_t at, uint32_t score)
+{
+    charge(0x00186C, 4);
+    charge(0x00186E, 18);
+    bookkeeping_digits(at, score, 8);
+    charge(0x001872, 16);
+}
+
+/* The page of totals: the best and the worst game, the longest one, what's been counted, and
+   the games by score, time and round. */
+static void bookkeeping_totals(void)
+{
+    charge(0x001608, 18);
+    text_screen_init();
+    charge(0x00160C, 66);
+    wr16(TEXT_ALONG_ROWS, 0);
+    bookkeeping_texts(0x001D16);
+
+    charge(0x001622, 54);
+    bookkeeping_score(0x0982C8, rd32(GAME_BEST));
+    charge(0x001634, 50);
+    bookkeeping_number(0x0985C8, rd16(GAME_BEST + 6));
+    charge(0x001644, 46);
+    bookkeeping_round(0x098708, rd16(GAME_BEST + 8));
+    charge(0x001654, 50);
+    bookkeeping_score(0x0982CA, rd32(GAME_WORST));
+    charge(0x001664, 50);
+    bookkeeping_number(0x0985CA, rd16(GAME_WORST + 6));
+    charge(0x001674, 46);
+    bookkeeping_round(0x09870A, rd16(GAME_WORST + 8));
+    charge(0x001684, 50);
+    bookkeeping_number(0x0982CE, rd16(GAME_LONGEST + 2));
+    static const struct {
+        uint32_t at, count;
+    } Counts[6] = {{0x0986CE, ITEMS_1},         {0x0982D0, EXTRAS_WON}, {0x0986D0, ITEMS_2},
+                   {0x0982D2, GAMES_CONTINUED}, {0x0986D2, COINS_USED}, {0x0982D4, GAMES_TWO}};
+    for (uint32_t i = 0; i < 6; i++) {
+        charge(0x001694 + 16 * i, 46);
+        bookkeeping_number(Counts[i].at, rd16(Counts[i].count));
+    }
+    static const struct {
+        uint32_t blk, at, counts;
+    } Tables[3] = {{0x0016F4, 0x09825A, SCORE_COUNTS},
+                   {0x001710, 0x0984DA, TIME_COUNTS},
+                   {0x00172C, 0x09871A, ROUND_COUNTS + 2}};
+    for (uint32_t t = 0; t < 3; t++) {
+        charge(Tables[t].blk, (t ? 4 : 0) + 28);
+        for (uint32_t i = 0; i < 16; i++) {
+            charge(Tables[t].blk + 14, 26);
+            bookkeeping_number(Tables[t].at + 2 * i, rd16(Tables[t].counts + 2 * i));
+            charge(Tables[t].blk + 20, 22);
+        }
+    }
+}
+
+/* $177E: a page of the list, each game with its rank. */
+static void bookkeeping_list(void)
+{
+    charge(0x00177E, 18);
+    text_screen_init();
+    charge(0x001782, 46);
+    bookkeeping_texts(0x00223B);
+    charge(0x001792, 68);
+    uint16_t top = rd16(LIST_TOP);
+    unsigned extra = 0;
+    for (uint32_t i = 0;; i++) {
+        if (i == LIST_PAGE) {
+            extra = -2;
+            break;
+        }
+        charge(0x0017AC, 54);
+        uint16_t rank = (uint16_t)(top + i + 1);
+        if (rank > rd16(GAME_LIST_COUNT))
+            break;
+        charge(0x0017C0, 2 + 34);
+        uint32_t game = GAME_LIST + 8 * (top + i), at = SCROLL3_RAM + 0x88 + 2 * i;
+        list_number(at, rank);
+        charge(0x0017C8, 58);
+        bookkeeping_text(0x002293, 0x10, 4 + i);
+        charge(0x0017DE, 82);
+        list_score(at + 6 * NEXT_CHAR, rd32(game));
+        charge(0x0017F2, 38);
+        list_number(at + 18 * NEXT_CHAR, rd16(game + 4));
+        charge(0x0017FC, 38);
+        list_number(at + 24 * NEXT_CHAR, rd16(game + 6));
+        charge(0x001806, 46);
+    }
+    charge(0x001814, extra + 18);
+}
+
+/* $1AE0: down is the next page, and the first one after the last. */
+static void list_down(void)
+{
+    charge(0x001AE0, 66);
+    add16(LIST_TOP, LIST_PAGE);
+    if (rd16(GAME_LIST_COUNT) <= rd16(LIST_TOP)) {
+        charge(0x001AF8, 2 + 20);
+        wr16(LIST_TOP, 0);
+    }
+    charge(0x001AFE, 16);
+}
+
+/* $1B00: up is the one before, and the last one before the first. */
+static void list_up(void)
+{
+    uint16_t top = rd16(LIST_TOP), count = rd16(GAME_LIST_COUNT);
+    charge(0x001B00, 34);
+    wr16(LIST_TOP, (uint16_t)(top - LIST_PAGE));
+    if (top < LIST_PAGE) {
+        charge(0x001B0C, 2 + 30);
+        if (count) {
+            charge(0x001B18, 2 + 4);
+            count--;
+        }
+        charge(0x001B1A, 206 + 2 * 3);
+        wr16(LIST_TOP, count / LIST_PAGE * LIST_PAGE);
+    }
+    charge(0x001B2A, 16);
+}
+
+/* $176A: the list, till button 1, or button 2 for the totals again, which this returns. */
+static bool bookkeeping_browse(void)
+{
+    charge(0x00176A, 38);
+    wr16(LIST_TOP, 0);
+    uint16_t held = bookkeeping_inputs() & (HELD_DOWN | HELD_UP | HELD_1 | HELD_2);
+    charge(0x001774, 24);
+    wr16(LIST_HELD, held);
+    bookkeeping_list();
+    for (;;) {
+        held = bookkeeping_inputs() & (HELD_DOWN | HELD_UP | HELD_1 | HELD_2);
+        charge(0x001818, 58);
+        uint16_t pressed = held & ~rd16(LIST_HELD);
+        wr16(LIST_HELD, held);
+        if (!pressed) {
+            charge(0x001814, 18);
+            continue;
+        }
+        /* a quirk: with one pressed, it goes by all that are held */
+        charge(0x00182E, -2 + 20);
+        if (held & HELD_DOWN) {
+            charge(0x001836, 2 + 18);
+            list_down();
+            charge(0x00183A, 10);
+            bookkeeping_list();
+            continue;
+        }
+        charge(0x00183E, 20);
+        if (held & HELD_UP) {
+            charge(0x001846, 2 + 18);
+            list_up();
+            charge(0x00184A, 10);
+            bookkeeping_list();
+            continue;
+        }
+        charge(0x00184E, 20);
+        if (held & HELD_1) {
+            charge(0x001860, 16);
+            return false;
+        }
+        charge(0x001856, 2 + 20);
+        return true;
+    }
+}
+
+/* $1608, service 8: shows it all till button 1. */
+static void bookkeeping_show(void)
+{
+    do {
+        bookkeeping_totals();
+        uint16_t held;
+        unsigned extra = 4;
+        do { /* what's held already doesn't count */
+            charge(0x001748, extra + 18);
+            extra = 0;
+            held = bookkeeping_inputs();
+            charge(0x00174C, 18);
+        } while (held & (HELD_1 | HELD_2));
+        for (charge(0x001752, -2 + 18);; charge(0x001752, 18)) {
+            held = bookkeeping_inputs();
+            charge(0x001756, 20);
+            if (held & HELD_1) {
+                charge(0x001768, 16);
+                return;
+            }
+            charge(0x00175E, 2 + 20);
+            if (held & HELD_2)
+                break;
+            charge(0x001766, 2 + 10);
+        }
+    } while (bookkeeping_browse());
+}
+
+/* $130A: runs bookkeeping service n (0-16) through the table at $132A. The game never asks
+   for 2, 5, 6 or 9. */
 void bookkeeping_call(unsigned service)
 {
     charge(0x00130A, 154);
@@ -448,6 +813,9 @@ void bookkeeping_call(unsigned service)
     case 7:
         bookkeeping_count(0x0015FE, EXTRAS_WON);
         break;
+    case 8:
+        bookkeeping_show();
+        break;
     case 10:
         bookkeeping_tick();
         break;
@@ -461,8 +829,6 @@ void bookkeeping_call(unsigned service)
     case 16:
         bookkeeping_timer(1, service - 14);
         break;
-    default:
-        call_original(rd32(0x00132A + 4 * service), 0x001324);
     }
     charge(0x001324, 156);
 }

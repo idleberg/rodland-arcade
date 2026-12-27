@@ -10,6 +10,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "cover.h"
 #include "m68k.h"
 #include "romset.h"
 #include "soundprog.h"
@@ -119,6 +120,7 @@ void snd_charge(uint32_t block, unsigned cycles)
         longjmp(Out, 1);
     if (!Ran[block / 2])
         Stray = block;
+    cover(COVER_SOUND, block);
     Sides[1].clock += cycles;
 }
 uint16_t snd_read(uint32_t a, unsigned after)
@@ -437,7 +439,7 @@ static bool test_every_sequence_opcode_does_what_the_original_does(void)
             snd_wr32(A1 + 0x00, 0);
             snd_wr32(A1 + 0x08, SEQ);
             snd_wr32(A1 + 0x100, 0);
-            snd_wr16(A1 + 0x120, i & 1 ? any(9) : 0);
+            snd_wr16(A1 + 0x120, i & 1 ? 1 + i / 3 : 0); /* each FM connection, or none */
             snd_wr16(HEADER + 0x0C, i & 1);
             if (op == 0xF5) { /* on a note of one timer-A tick */
                 snd_wr32(HEADER + 0x04, 0);

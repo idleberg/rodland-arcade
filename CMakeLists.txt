@@ -97,6 +97,8 @@ target_include_directories(timing PUBLIC src)
 target_link_libraries(timing PUBLIC musashi)
 add_executable(charges tools/charges.c)
 target_link_libraries(charges PRIVATE timing)
+add_executable(coverage tools/coverage.c)
+target_link_libraries(coverage PRIVATE timing)
 
 # ymfm, MAME's YM2151, behind our C interface: the only C++ here. Upstream has no
 # tags or build files, so it's pinned to a commit and only its OPM is built.
@@ -118,8 +120,10 @@ target_link_libraries(ym PRIVATE ymfm)
 add_library(chips STATIC src/chips.c src/oki.c)
 target_include_directories(chips PUBLIC src)
 target_link_libraries(chips PRIVATE ym)
+add_library(cover STATIC src/cover.c)
+target_include_directories(cover PUBLIC src)
 add_library(hybrid STATIC src/hybrid.c src/soundcpu.c)
-target_link_libraries(hybrid PUBLIC game timing romset chips PRIVATE ym)
+target_link_libraries(hybrid PUBLIC game timing romset chips PRIVATE ym cover)
 
 # Dev play: the game in a window, on the hybrid. The release build, rodland,
 # comes back once nothing calls Musashi (milestone 1 build, ticket 28).
@@ -181,9 +185,9 @@ add_executable(test_ref tests/test_ref.c)
 target_link_libraries(test_ref PRIVATE ref miniz)
 add_test(NAME ref COMMAND test_ref $<TARGET_FILE:pack>)
 add_executable(test_diff tests/test_diff.c)
-target_link_libraries(test_diff PRIVATE game romset timing)
+target_link_libraries(test_diff PRIVATE game romset timing cover)
 add_executable(test_sound tests/test_sound.c)
-target_link_libraries(test_sound PRIVATE game romset timing ym)
+target_link_libraries(test_sound PRIVATE game romset timing ym cover)
 add_test(NAME sound_data COMMAND test_sound)
 set_tests_properties(sound_data PROPERTIES SKIP_RETURN_CODE 77)
 foreach(group boot attract session round players collisions objects boss1 boss2 boss3 boss4 boss5 boss6 boss7 enemies)

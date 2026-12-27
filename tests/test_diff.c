@@ -11,6 +11,7 @@
 #include <SDL3/SDL.h>
 
 #include "actors.h"
+#include "cover.h"
 #include "game.h"
 #include "m68k.h"
 #include "mem.h"
@@ -61,6 +62,8 @@ static uint32_t Stop; /* the original stops here, where the port goes on in it *
 static uint32_t In[15];
 static jmp_buf Out;
 static bool Jumped, UserMode;
+static bool Ran[MEM_SIZE / 2]; /* where the original has been in this run, */
+static uint32_t Stray;         /* and a block the port charged where it hasn't */
 static uint32_t JumpTo, JumpRegs[15], Usp;
 
 static uint8_t *side(bool port) { return port ? mem : Orig; }
@@ -68,8 +71,13 @@ static uint8_t *side(bool port) { return port ? mem : Orig; }
 /* The port's host. */
 void at_block(uint32_t block)
 {
+    bool ran = Ran[block / 2];
+    if (ran)
+        cover(COVER_MAIN, block);
     if (Board && Board(true, block))
         longjmp(Out, 1);
+    if (!ran)
+        Stray = block;
 }
 
 uint16_t sound_echo(int after)
@@ -187,6 +195,7 @@ static int64_t orig_call(uint32_t entry, bool rte)
             fprintf(stderr, "diff: $%06X doesn't return, pc $%06X\n", entry, pc);
             exit(1);
         }
+        Ran[pc / 2] = true;
         cycles += timing_step();
     }
 }
@@ -201,6 +210,8 @@ static bool run(const char *name, uint32_t entry, void (*fn)(void), uint16_t clo
 {
     memcpy(Orig, mem, MEM_SIZE);
     Visits[0] = Visits[1] = 0;
+    memset(Ran, 0, sizeof Ran);
+    Stray = 0;
     uint32_t ssp = orig_read(0, 4);
     int64_t orig = orig_call(entry, rte);
     Clock = 0;
@@ -228,6 +239,8 @@ static bool run(const char *name, uint32_t entry, void (*fn)(void), uint16_t clo
         if (mem[a] != Orig[a] && !dead(a, ssp) && !dead(a, USER_STACK))
             snprintf(buf, sizeof buf, "$%06X: original $%02X, port $%02X", a, Orig[a], mem[a]),
                 why = buf;
+    if (!why && Stray)
+        snprintf(buf, sizeof buf, "the original never runs $%06X", Stray), why = buf;
     if (!why && Clock != orig)
         snprintf(buf, sizeof buf, "original %lld cycles, port %lld", (long long)orig,
                  (long long)Clock),
@@ -308,10 +321,25 @@ static bool test_leaves(void)
     return ok;
 }
 
+/* A switch that bounces under the loop that waits for 7 reads to agree: once, or each time. */
+static bool Bounces;
+static bool board_bounce(bool port, uint32_t at)
+{
+    if (at == 0x00074C && (Visits[port]++ == 3 || Bounces))
+        side(port)[IO_SYSTEM + 1] ^= 1;
+    return false;
+}
+
 /* The inputs, coins and credits, read once a frame in vblank. */
 static bool test_inputs(void)
 {
     bool ok = true;
+    for (int i = 0; i < 2; i++) {
+        setup();
+        Bounces = i;
+        Board = board_bounce;
+        ok &= run("read_system_inputs, a bounce", 0x000738, read_system_inputs, 0, false);
+    }
     static const uint16_t System[] = {0xFFFF, 0xFFDF, 0x0000, 0x1234};
     for (int i = 0; i < 4; i++) {
         setup();
@@ -391,6 +419,35 @@ static bool board_hang(bool port, uint32_t at)
 
 static unsigned RamTest, RamPos, RamStride;
 static void port_ram_error(void) { ram_error(RamTest, In[9], RamPos, RamStride); }
+
+/* A bit of the fifth word of a RAM goes bad as the power-on test comes to it. */
+static uint32_t BadAt, BadWord;
+static int Words[2];
+static bool board_bad_ram(bool port, uint32_t at)
+{
+    if (at == BadAt && ++Words[port] == 5)
+        side(port)[BadWord + 1] ^= 0x80;
+    return board_hang(port, at);
+}
+
+/* In each of the four RAMs, as it's found clear and as it's read back. */
+static bool test_bad_ram(void)
+{
+    static const uint32_t Bad[4][2] = {{0x021628, PALETTE_RAM},
+                                       {0x02168C, SCROLL1_RAM},
+                                       {0x0216D2, OBJ_RAM},
+                                       {0x021738, WORK_RAM}};
+    bool ok = true;
+    for (int i = 0; i < 8; i++) {
+        setup();
+        Board = board_bad_ram;
+        BadAt = Bad[i / 2][0] + (i & 1 ? 0x16 : 0), BadWord = Bad[i / 2][1] + 8;
+        Words[0] = Words[1] = 0;
+        ok &= run("power_on_test, bad RAM", 0x0215E2, power_on_test, ALL_REGS, false);
+        ok &= Words[0] == 5 && Words[1] == 5;
+    }
+    return ok;
+}
 
 /* wait_vblank, the service switch's freeze in it, and ram_error, which no
    run reaches. */
@@ -657,11 +714,31 @@ static bool test_story(void)
     return ok;
 }
 
+/* Player 1 at the bookkeeping's screen, which reads the inputs over and over: what's held at
+   each of its readings, and then button 1, let go in between, till it's gone. Some of them
+   have the inputs bounce. */
+static uint8_t Held[64];
+static bool Bouncing;
+static bool board_bookkeeping(bool port, uint32_t at)
+{
+    static int look[2];
+    if (at == 0x001B82) {
+        unsigned n = (unsigned)Visits[port]++;
+        side(port)[IO_P1 + 1] = (uint8_t)~(n < sizeof Held ? Held[n] : n & 1 ? 0x10 : 0);
+        look[port] = 0;
+    }
+    if (at == 0x001B92 && Bouncing && look[port]++ % (3 + Visits[port] % 7) == 1)
+        side(port)[IO_P1 + 1] ^= 0x20;
+    return false;
+}
+
 /* A code's inputs, right and wrong, for each player, at each step; the tenth
-   on the title brings up the bookkeeping, a bare rts here. */
+   on the title brings up the bookkeeping. */
 static bool test_title_code(void)
 {
     bool ok = true;
+    memset(Held, 0, sizeof Held);
+    Bouncing = false;
     for (uint16_t step = 0; step < 10; step++)
         for (int k = 0; k < 9; k++) {
             for (int title = 0; title < 2; title++) {
@@ -672,7 +749,8 @@ static bool test_title_code(void)
                 wr16(0x0F3018, step);
                 wr16(0x0F0002, in[k % 3]);
                 wr16(0x0F0008, in[k / 3]);
-                wr16(0x001608, 0x4E75);
+                wr16(0x0F22CC, 0);
+                Board = board_bookkeeping;
                 In[8] = code;
                 ok &= title ? run("title_code", 0x002990, title_code, 1 | 1 << 8, false)
                             : run("match_input_code", 0x002B00, port_match_input_code, 0, false);
@@ -1131,6 +1209,33 @@ static bool test_bookkeeping(void)
     return ok;
 }
 
+/* Ten inputs on the title bring it up: a page of totals, and pages of the list. */
+static bool test_bookkeeping_screen(void)
+{
+    static const uint16_t Count[] = {0, 1, 24, 25, 26, 50, 60, 400};
+    static const uint8_t Input[] = {0,    0,    4,    4,    8,    8,    0x20, 0x20,
+                                    0x10, 0x0C, 0x24, 0x43, 0x18, 0x28, 0x30};
+    bool ok = true;
+    for (uint32_t seed = 0; seed < 200 && ok; seed++) {
+        setup();
+        Dice = 0x9E3779B9u * (seed + 1);
+        wr16(0x0F22CC, 0); /* always, since boot */
+        wr16(0x0F2F7E, Count[seed % 8]);
+        if (dice(2)) /* small figures, with blanks before them */
+            for (uint32_t a = 0x0F22DA; a < 0x0F2F7E; a += 2)
+                wr16(a, dice(3) ? 0 : dice(0x100));
+        for (uint32_t i = 0; i < sizeof Held; i++)
+            Held[i] = i & 1 || !dice(4) ? Input[dice(sizeof Input)] : 0;
+        Held[0] = dice(2) ? 0x10 : 0; /* held on from the title */
+        Held[1] = 0, Held[2] = 0x20;
+        Bouncing = !dice(3);
+        Board = board_bookkeeping;
+        In[0] = 8;
+        ok &= run("bookkeeping_call, the screen", 0x00130A, port_bookkeeping_call, 0, false);
+    }
+    return ok;
+}
+
 /* A round under way with everything that can touch anything, anywhere. */
 static void setup_touching(uint32_t seed)
 {
@@ -1446,6 +1551,8 @@ static uint32_t some_place(void)
 /* Something in BCD, with no more to add than it takes to carry. */
 static uint32_t some_score(void)
 {
+    if (!dice(4))
+        return 0x99999950; /* any points carry all the way up */
     uint32_t v = 0;
     for (int i = 0; i < 8; i++)
         v = v << 4 | (dice(2) ? 9 - dice(2) : dice(10));
@@ -2093,6 +2200,8 @@ static void setup_boss7(uint32_t seed)
     wr16(0x0F5D4A, stage);
     wr16(0x0F5CD4, falls && dice(4) ? 1 : throws && dice(4) ? 4 : Doing[dice(5)]);
     wr16(0x0F5D28, Form[dice(9)]);
+    if (rd16(0x0F5CD4) == 1 && rd16(0x0F5D28) >= 0xA0)
+        wr16(0x0F5D28, 0x9F); /* the rocks fall long before it takes off */
     wr16(0x0F5D3C, dice(3));
     wr16(0x0F5D3E, Shakes[dice(9)]);
     wr16(0x0F5C78, dice(8) ? Rested[dice(13)] : 0x50);
@@ -2711,7 +2820,7 @@ static bool test_session_special(void)
 {
     static const uint16_t Special[2][5] = {{1, 2, 3, 7, 0x14}, {0x10, 0x11, 0x12, 0x13, 0x14}};
     static const uint16_t Time[] = {0xFFFF, 0, 1, 5};
-    static const uint32_t Points[] = {0, 0x99999, 0x890000, 0x987654};
+    static const uint32_t Points[] = {0, 0x99999, 0x890000, 0x987654, 0x99990000};
     static const struct {
         uint16_t was, other; /* the round, and whether the episode isn't the default one */
         uint32_t exit[2];
@@ -2729,7 +2838,7 @@ static bool test_session_special(void)
         if (two)
             player2_init();
         for (uint32_t p = 0; p < 2; p++) {
-            wr32(P1_SCORE + 4 * p, Points[dice(4)]);
+            wr32(P1_SCORE + 4 * p, Points[dice(5)]);
             if (how == 1 || (!how && !p && two)) /* or player 2 goes on alone */
                 wr16(player(p) + P_LIVES, 0), wr16(player(p) + P_IN, 0);
         }
@@ -3073,10 +3182,12 @@ static const struct {
 } Tests[] = {
     {"boot", test_boot},
     {"boot", test_waits},
+    {"boot", test_bad_ram},
     {"boot", test_inputs},
     {"attract", test_leaves},
     {"attract", test_fades},
     {"attract", test_bookkeeping},
+    {"attract", test_bookkeeping_screen},
     {"attract", test_attract_leaves},
     {"attract", test_sound},
     {"attract", test_story},

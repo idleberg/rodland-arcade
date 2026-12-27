@@ -32,6 +32,8 @@ These need MAME (`brew install mame`; set `MAME_BIN` if it's somewhere other tha
 
 `mise run parity <run>` replays the input log on the hybrid dev build, from reset, and compares it with the reference (`tools/parity.c`). At each `SHOT` frame it also draws the picture and compares it with MAME's screenshot, pixel for pixel. `mise run test` runs it on `attract` when that reference is there. `mise run charges <start> <end>` prints the cycle charges for the basic blocks of a routine in `out/main.bin`, for its translation.
 
+`mise run coverage` replays every run, runs the differential tests, and lists what the port still lacks (`tools/coverage.c`): calls into the emulator, blocks of the original that nothing has run, and those that no input can reach. The reasons for the last are in `re/dead.txt`.
+
 ## Ghidra and ReVa
 
 These need Ghidra 12.2 and Java 25 (`brew install ghidra openjdk@25`). Set `GHIDRA_HOME` (the folder with `ghidraRun`) and `JAVA_HOME` in `mise.local.toml`. `mise run import` rebuilds the Ghidra project in `work/ghidra/` from `out/main.bin` and `out/sound.bin` and applies the names in `re/symbols.txt` and `re/symbols-sound.txt`. It throws away any name that hasn't been exported. `mise run ghidra` opens the project, and `mise run symbols-export` writes its names back.

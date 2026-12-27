@@ -165,3 +165,25 @@ exit $status
 description = "Cycle charges per basic block of [start, end) in out/main.bin, all hex, e.g. 16ED2 16EFA (ADR 0008)"
 depends = ["build"]
 run = "build/charges out/main.bin"
+
+[tasks.coverage]
+description = "What the port still lacks: replays every master run and runs the differential tests, then lists what's untranslated, unverified and dead (tools/coverage.c, re/dead.txt)"
+depends = ["extract"]
+run = '''
+rm -rf work/coverage && mkdir -p work/coverage
+{
+  for log in tests/fixtures/*.log; do
+    run="$(basename "$log" .log)"
+    echo "run_$run parity $log work/ref/$run"
+  done
+  ctest --test-dir build -N | sed -n 's/.*: diff_\(.*\)/diff_\1 test_diff \1/p'
+  echo "diff_sound test_sound"
+} | xargs -P 8 -L 1 sh -c '
+  name="$1" bin="$2"; shift 2
+  RODLAND_COVERAGE="work/coverage/$name" "build/$bin" "$@" && exit
+  echo "coverage: $name failed, or was skipped for want of the romset or a reference" >&2
+  exit 1
+' sh || exit
+# hybrid.c only has the ways into Musashi, not a call the game makes
+build/coverage re/dead.txt $(ls src/*.c | grep -vx src/hybrid.c) work/coverage/*
+'''

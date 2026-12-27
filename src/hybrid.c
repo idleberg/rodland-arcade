@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "actors.h"
+#include "cover.h"
 #include "game.h"
 #include "m68k.h"
 #include "mem.h"
@@ -534,6 +535,7 @@ static void step(void)
     } else {
         if (!Ran)
             Ran = true, Frontier = Frame > 0 ? Frame - 1 : 0;
+        cover(COVER_ORIGINAL, pc);
         Clock += timing_step();
         sync_at(pc, false);
     }
@@ -545,6 +547,7 @@ static void step(void)
 /* From charge(): line 240 and interrupts come at C's block boundaries too. */
 void at_block(uint32_t block)
 {
+    cover(COVER_MAIN, block);
     sync_at(block, true);
     raise_irqs();
     if (due(0, 0, block))

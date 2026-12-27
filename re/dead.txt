@@ -1,0 +1,64 @@
+# Blocks of the original that no input reaches, for the coverage tool (tools/coverage.c): the
+# program, the blocks, and why. Only the first block of each way that's never taken is here,
+# whether the C has it or leaves it out. A reason that starts with "untranslated" is for a block
+# that can be reached, but that no master run or test gets to.
+
+main $232C: untranslated: the trap into the test mode, ticket 09
+
+# The flags of the game's other versions, each written once at boot
+main $271A $2C14 $3DD8 $21C5C $25D14: $F0D7A is always 1
+main $2732 $3DF0 $173FA: $F3016 is always 0
+main $2814: $F3014 is always 0
+main $458C $4CCE $4CF4 $4D1A $5446 $548C $54B2 $5C6E $6AE8 $21E30: $F3012 is always 0
+main $1F4BA: the letter $9E is only in the other versions' texts
+main $20698 $206DC $20720 $20760: the story's hand has no spaces to skip in this version's texts
+
+# The score, two digits at a time from the last two
+main $4F02 $4F7A $6594 $7414 $11CD4 $11F02 $13DFC $13E7E: a carry out of the last two digits, but these points end in 00
+main $4D7B0 $4D820 $5034A $503BA $51182 $511FA $514F0 $51568 $51886 $518FE $54494 $5450C: a carry out of the last two digits, but these points end in 00
+
+# Corrections for a quarter of the sine table that the angle never comes to
+main $616C $622C $62EE $63B8 $6480: player 1's letters turn from 0 to $68
+main $6FE2 $70A4 $716C $7232 $72F6: player 2's letters turn from $80 on
+main $1486E $148B0 $1493C $1497E: the angle is masked with $7F
+main $14CB2 $14CFA: the angle stays below $24
+main $14D44 $14D82: the angle stays below $80
+main $14DCE $14DD6: the angle is always $80
+main $1518C $151E6 $151EE $15248 $15250 $1529C $152E8 $15332 $1537A: each of the seventh kind's shots has a fixed angle
+main $15382 $153C6 $153CE $15416 $1541E $15460 $15468 $154C0 $154C8: each of the seventh kind's shots has a fixed angle
+main $4C688: a ball's angle never gets past $81
+main $5131A $54262: the arc ends before its last quarter
+
+# The rest of the main program
+main $F08 $F1A $F2E: numbers have 2 or 8 digits but on the crash screen, which nothing gets to
+main $185E: the four inputs it can come here with have all been tested for
+main $2DEC: the demo's rounds are never negative
+main $42C6 $437C: no normal round comes after 31
+main $10F98: a signed word is never above $7FFF
+main $11820 $118EA $17AFE $17B58: no round has drifters, in either table ($17C02, $17C84)
+main $14EFE: the sixth kind's shot never moves sideways
+main $1588E: the word it tests is a colour, which is never above 15
+main $215F6: D6 is always 0 at power-on
+main $25D84: it's only called with the hold on
+main $4C026 $51BE4: a value masked with $F0 is never 1
+main $4C712 $4C76A: nothing turns into a ball in the second special round
+main $4E2DC: every round of flowers has all 16
+main $4F11A $4F1F4 $4F2C6 $4F366 $4F3E6 $51B1E $580C6 $58360: never called for an object that isn't there
+main $500E0: the clock was just set back to less than $10
+main $50114: BOSS_ACTS is always 0 here in the third special round
+main $5096C: a rock breaks into pieces 1 to 4 only
+main $50D90 $50E1E $50E74 $50EBA $50EFC $50F2A: the checks before leave only the floors that are there
+main $525BA: the boss's move is 0 to 2 only
+main $52B4A: what a part is doing is 0 to 3 only
+main $52CFE: a breaking part's look is 5 to 9 only
+main $545F8 $54F1C $56008: $F6014 is never set in these forms
+main $54CB2: the first form's legs never get past look 8
+main $55D10: the boss dives from three legs of its way only
+main $56A88 $57980 $57AFE $57CA0: BOSS_DOING is never 0 while these parts are drawn
+main $576D4: the last form's look is 0 to 2 only
+main $57DA8: rocks are due at the stages 0, $C, $18 and $24 only
+
+# The sound program (docs/research/sound-program.md, section 7)
+sound $12C8 $155E $163C: an unsigned value is never below 0
+sound $1846: a tie's word is 0, 1 or $101 only
+sound $1B84: an opcode is $81 or more, and this tests for $19

@@ -8,6 +8,7 @@
 #include <SDL3/SDL.h>
 
 #include "chips.h"
+#include "cover.h"
 #include "hybrid.h"
 #include "m68k.h"
 #include "timing.h"
@@ -114,6 +115,7 @@ static void wait_for_main(void)
 
 void snd_charge(uint32_t block, unsigned cycles)
 {
+    cover(COVER_SOUND, block);
     wait_for_main();
     SndPc = block;
     Clock7 += cycles;
