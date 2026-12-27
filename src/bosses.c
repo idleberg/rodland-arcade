@@ -1,10 +1,11 @@
-/* What the special rounds have in place of the flowers, so far the first one's, its boss
-   and what comes out of it, and how the second one's boss arrives. Charges as in game.c. */
+/* What the special rounds have in place of the flowers, so far the first two's: their
+   bosses and what comes out of them. Charges as in game.c. */
 #include "actors.h"
 #include "game.h"
 
 /* What the original has for every special round, or for several. Their branches for the
-   other rounds aren't here yet, only the tests that the first one comes by. */
+   other rounds aren't here yet, only the tests that the first two come by. */
+static bool second(void) { return rd16(SPECIAL_ROUND) == 2; }
 
 #define SPAWN_DUE 0x0F5C92u /* one is to come out */
 #define SPAWN_COUNT 0x0F5C90u
@@ -12,7 +13,7 @@
 #define SPAWN_PROBE 0x0F5C98u /* a sprite of its own, to look for the ground with */
 #define SPAWN_X 0x0F592Au
 #define SPAWN_Y 0x0F592Cu
-#define BALL_ON 0x0F5D24u /* one of those that turn into a ball is out */
+#define BALL_ON 0x0F5D24u /* one of those that turn into a ball, or a ricochet, is out */
 #define WAY_OFF 0x0F5940u /* as TOUCHED for the sides, but out of sight */
 
 #define BLOW 0x0F594Au /* the last one, as in SPECIAL_HIT */
@@ -68,11 +69,11 @@ static void points(uint32_t blk, uint32_t p, uint32_t n)
     score_add(blk, P1_SCORE + 4 * p, n);
 }
 
-/* $5031C: points for whose blow it was. */
-static void blow_points(uint16_t blow, uint32_t n)
+/* $5031C: points for whose blow it was. Or from $50310, which sets the 100. */
+static void blow_points(uint32_t entry, uint16_t blow, uint32_t n)
 {
     uint32_t p = (blow & 0xFF00) == 0x200, blk = p ? 0x050398 : 0x050328;
-    charge(0x05031C, 26);
+    charge(entry, entry == 0x050310 ? 54 : 26);
     charge(blk, (p ? 0 : 2) + 58);
     points(blk + 0x0E, p, n);
     charge(blk + 0x6A, 52);
@@ -150,7 +151,7 @@ static void spawn_look(uint32_t blk, uint32_t s)
     }
 }
 
-/* Whether it's one that turns into a ball, once a player has it. */
+/* Whether it's one that turns into a ball, or a ricochet, once a player has it. */
 static bool is_ball(uint32_t a) { return rd16(a + O_TICKS) == 1; }
 
 /* That one has colours of its own. blk is where the original tests for it. $50FA6 doesn't
@@ -199,11 +200,13 @@ static void spawn_tile(uint32_t test, uint32_t tile, uint32_t a, uint32_t s)
     }
     charge(test + 0x14, 30);
     charge(test + 0x20, 2 + 30);
-    charge(tile, 26);
-    wr16(s + TILE, 0x7FA);
+    if (second())
+        charge(test + 0x2C, 2 + 30);
+    charge(tile + (second() ? 0x0A : 0), 26);
+    wr16(s + TILE, second() ? 0x7FC : 0x7FA);
 }
 
-/* How $50FA6, $51260 and $515DA end: a spawn that's out of sight leaves, and one that a
+/* How $50FA6, $51260, $515DA and $541D0 end: a spawn that's out of sight leaves, and one that a
    player has goes in a puff. */
 static const struct spawn_end {
     uint32_t off;
@@ -215,7 +218,8 @@ static const struct spawn_end {
     uint32_t next, end;
 } Fall = {0x0510EA, 98, 0x05112A, 0x051134, 2 + 102, 0x05115A, 0x05124A, 20, 0x051250, 0x05125A},
   Hop = {0x05144A, 98, 0x05149A, 0x0514A2, -2 + 102, 0x0514C8, 0x0515B8, 30, 0x05148A, 0x051494},
-  Walk = {0x0517D8, 114, 0x051834, 0x05183E, 2 + 86, 0x05185E, 0x05194E, 20, 0x051954, 0x05195E};
+  Walk = {0x0517D8, 114, 0x051834, 0x05183E, 2 + 86, 0x05185E, 0x05194E, 20, 0x051954, 0x05195E},
+  Arc = {0x0543EE, 98, 0x05443E, 0x054446, -2 + 102, 0x05446C, 0x05455C, 30, 0x05442E, 0x054438};
 
 static void spawn_end(const struct spawn_end *e, uint32_t a, uint32_t s)
 {
@@ -335,10 +339,11 @@ static void hop_step(uint32_t a)
     charge(0x051314, 18); /* and the turn's last quarter, which it never comes to */
     charge(0x051322, 100);
     charge(0x05133A, 2 + 30);
-    charge(0x051346, 2 + 26);
-    bool late = rd16(BOSS_LATE);
-    charge(late ? 0x051350 : 0x051356, late ? 2 + 28 : 16);
-    uint32_t up = (0u - rd32(0x002F10 + 4u * i)) << (late ? 5 : 4);
+    bool late = rd16(BOSS_LATE), high = late && !second();
+    if (!second())
+        charge(0x051346, 2 + 26);
+    charge(high ? 0x051350 : 0x051356, high ? 2 + 28 : 16);
+    uint32_t up = (0u - rd32(0x002F10 + 4u * i)) << (high ? 5 : 4);
     charge(0x051358, 82);
     wr16(s + Y, (uint16_t)((up >> 16) + rd16(a + O_Y)) & 0xFF);
     bool down = (int16_t)rd16(a + O_N) >= 0x80;
@@ -411,9 +416,11 @@ static void walk_step(uint32_t a)
         else {
             charge(0x051782, 30);
             charge(0x05178E, 2 + 30);
-            charge(0x0517B0, 32);
+            if (second())
+                charge(0x05179A, 2 + 30);
+            charge(second() ? 0x0517BA : 0x0517B0, 32);
         }
-        wr16(s + TILE, frame_tile(is_ball(a) ? 0x05175A : 0x05176A, a));
+        wr16(s + TILE, frame_tile(is_ball(a) ? 0x05175A : second() ? 0x051772 : 0x05176A, a));
     } else {
         charge(0x0516AA, 66);
         place(a, s);
@@ -424,7 +431,8 @@ static void walk_step(uint32_t a)
     spawn_end(&Walk, a, s);
 }
 
-/* $51964: the puff it goes in, and then the ball, if it's one that turns into it. */
+/* $51964: the puff it goes in, and then the ball or the ricochet, if it's one that turns
+   into it. */
 static void spawn_puff_step(uint32_t a)
 {
     uint32_t s = spawn_start(0x051964, 262);
@@ -446,9 +454,11 @@ static void spawn_puff_step(uint32_t a)
         else {
             charge(0x051AAE, 30);
             charge(0x051ABA, 2 + 30);
-            charge(0x051ADC, 26);
+            if (second())
+                charge(0x051AC6, 2 + 30);
+            charge(second() ? 0x051AE6 : 0x051ADC, 26);
         }
-        wr16(s + TILE, is_ball(a) ? 0x297 : 0x7F9);
+        wr16(s + TILE, is_ball(a) ? 0x297 : second() ? 0x7FD : 0x7F9);
         charge(0x051AFA, 66);
         add32(SPECIAL_NEXT, 16);
         wr16(a, rd16(SPECIAL_DRAWN));
@@ -462,10 +472,18 @@ static void spawn_puff_step(uint32_t a)
             charge(0x0519FC, 62);
             wr16(s + X, 0x180);
             wr16(s + Y, 0x180);
-            charge(0x051A14, 2 + 82);
-            wr32(a + O_STEP, 0x04C5A4);
-            wr32(a + O_DX, 0xFFFF0000);
-            wr32(a + O_DY, 0);
+            if (second()) {
+                charge(0x051A30, 30);
+                charge(0x051A3C, 2 + 74);
+                wr32(a + O_STEP, 0x04CB16);
+                add16(RICOCHET_DROPS, 1);
+                wr16(BALL_ON, 0);
+            } else {
+                charge(0x051A14, 2 + 82);
+                wr32(a + O_STEP, 0x04C5A4);
+                wr32(a + O_DX, 0xFFFF0000);
+                wr32(a + O_DY, 0);
+            }
             charge(0x051A6C, 112);
             wr16(a, 0xFFFF);
             start_over(a);
@@ -576,13 +594,21 @@ static uint32_t end_blast_step(uint32_t a, uint32_t s)
     return s + 16;
 }
 
+static void boss2_leaves(void); /* the second boss's own */
+static void boss2_spawn(uint32_t a);
+
 /* $51F82: what comes once a boss is beaten: blasts, then one last spawn, and the round is
-   over when it's gone. The other rounds start a step earlier, with their boss leaving. */
+   over when it's gone. The other rounds start a step earlier, with their boss leaving, and
+   the second has no last spawn. */
 static void boss_end_step(void)
 {
     uint32_t a = object(0);
     charge(0x051F82, 160);
     switch (rd16(END_STEP)) {
+    case 0:
+        boss2_leaves();
+        charge(0x052086, 116);
+        break;
     case 1:
         charge(0x05208C, 206);
         wr16(BOSS_LATE, 0);
@@ -604,7 +630,11 @@ static void boss_end_step(void)
         if ((int32_t)rd32(END_TICKS) >= 0xC0) {
             charge(0x05210C, 2 + 50);
             add16(END_STEP, 1);
-            charge(0x0520F2, 116);
+            if (second()) {
+                charge(0x05211C, -2 + 40);
+                add16(END_STEP, 2);
+            }
+            charge(second() ? 0x052128 : 0x0520F2, 116);
         } else
             charge(0x052128, 116);
         break;
@@ -657,35 +687,52 @@ static void spawn(void)
     uint32_t a = object(i);
     if (!rd16(a)) {
         charge(0x050678, 30);
-        charge(0x050684, 2 + 18);
-        spawn_place();
-        charge(0x050688, 174);
-        wr16(a, 0xFFFF);
-        wr16(a + O_X, rd16(SPAWN_X));
-        wr16(a + O_Y, rd16(SPAWN_Y));
-        wr32(a + O_STEP, 0x051260);
-        wr32(a + O_DX, 0);
-        wr32(a + O_DY, 0x20000);
-        object_clear(a);
-        charge(0x0506BE, 10);
-        charge(0x05084C, 54);
-        add16(SPAWN_COUNT, 1);
-        bool left = rd16(SPAWN_COUNT) & 1;
-        charge(left ? 0x050890 : 0x050860, (left ? 0 : 2) + 30);
-        charge(left ? 0x0508BE : 0x0508C8, left ? 26 : 16);
-        wr16(a + O_WHO, left ? 4 : 3);
+        if (second())
+            boss2_spawn(a);
+        else {
+            charge(0x050684, 2 + 18);
+            spawn_place();
+            charge(0x050688, 174);
+            wr16(a, 0xFFFF);
+            wr16(a + O_X, rd16(SPAWN_X));
+            wr16(a + O_Y, rd16(SPAWN_Y));
+            wr32(a + O_STEP, 0x051260);
+            wr32(a + O_DX, 0);
+            wr32(a + O_DY, 0x20000);
+            object_clear(a);
+            charge(0x0506BE, 10);
+            charge(0x05084C, 54);
+            add16(SPAWN_COUNT, 1);
+            bool left = rd16(SPAWN_COUNT) & 1;
+            charge(left ? 0x050890 : 0x050860, (left ? 0 : 2) + 30);
+            charge(left ? 0x0508BE : 0x0508C8, left ? 26 : 16);
+            wr16(a + O_WHO, left ? 4 : 3);
+        }
     }
-    /* with every slot taken, the last one's object may still turn into a ball */
+    /* with every slot taken, the last one's object may still turn into a ball or a ricochet */
     charge(0x0508CE, 44);
     wr16(a + O_TICKS, 0);
     uint16_t n = game_random(10);
     charge(0x0508DE, 30);
-    charge(0x050908, 18);
-    if (n)
-        charge(0x050910, 2 + 18);
-    if (n && n != 7)
-        charge(0x050918, 2 + 10);
-    else {
+    bool ball;
+    if (second()) { /* one at a time. The original looks at n, but goes on whatever it is */
+        charge(0x0508EA, 2 + 26);
+        ball = !rd16(BALL_ON);
+        if (ball) {
+            charge(0x0508F4, 2 + 30);
+            ball = (int16_t)rd16(RICOCHET_DROPS) < 1;
+        }
+        if (ball)
+            charge(0x050900, 2 + 18);
+    } else {
+        charge(0x050908, 18);
+        if (n)
+            charge(0x050910, 2 + 18);
+        ball = !n || n == 7;
+        if (!ball)
+            charge(0x050918, 2 + 10);
+    }
+    if (ball) {
         charge(0x05091C, 46);
         wr16(a + O_TICKS, 1);
         wr16(BALL_ON, 1);
@@ -835,7 +882,7 @@ static void parts_hit(void)
                         part_does(b, HURT);
                         wr16(SOUND_REQUEST, 0x221);
                         charge(0x0532AA, 38);
-                        blow_points(blow, 0x100);
+                        blow_points(0x05031C, blow, 0x100);
                         charge(0x0532B6, 16);
                         charge(0x0531B0, 10);
                     } else {
@@ -1281,36 +1328,92 @@ void boss1_step(void)
     add16(BOSS_TICKS, 1);
 }
 
-/* The second boss, on layer 2 too. So far here: its way in, and its face. */
-#define BOSS2_LEG 0x0F5C66u /* which of its ways it's on, of $F */
-#define BOSS2_X 0x0F5C68u   /* where the last one ended */
+/* The second boss, on layer 2 too: a whale, which comes up from below in five places and goes
+   down again. Its spawns come out of its spout. */
+#define BOSS_STAYS 0x0F5C54u  /* 1 while it's up */
+#define BOSS_STAYED 0x0F5C72u /* for how long */
+#define BOSS_SINKS 0x0F5C74u  /* 1 once it's beaten and on its way down */
+#define BOSS_ACTS 0x0F5C7Eu   /* 1 while what it's doing goes on */
+#define BOSS2_LEG 0x0F5C66u   /* which of its ways it's on, of $F: up, staying, down */
+#define BOSS2_X 0x0F5C68u     /* where the last one ended */
 #define BOSS2_Y 0x0F5C6Au
 #define BOSS2_CLOCK 0x0F5C7Cu /* a third one, with BOSS_RESTED and BOSS_MOVED */
-#define BOSS2_FACE 0x0F5D1Eu  /* of three */
-#define BOSS2_DOING 0x0F5CD4u /* what else there is to draw, 0 for nothing */
+#define BOSS2_FACE 0x0F5D1Eu  /* of three: to the left, to the right, ahead */
+#define BOSS2_FACE_WAS 0x0F5D20u
+#define BOSS2_DOING 0x0F5CD4u
+#define BOSS2_DAMAGE (PART_DAMAGE + 4)
+#define BOSS2_SPAWN_N 0x0F5D1Cu /* how many times to spawn there have been in this shape */
 
-/* $53F70: the time is up, or else a blow, which is still on the original. */
+/* What there is to draw besides its spout. */
+enum boss2_doing { AT_REST, SPOUTS, STRUCK, DAZED, BEATEN, RECOVERS };
+
+/* $1AC34: how many blows it takes, by the difficulty. The last special round's and the
+   other episode's tests aren't here yet. */
+static uint16_t boss_limit(void)
+{
+    charge(0x01AC34, 66);
+    charge(0x01AC4E, 42);
+    charge(0x01AC68, 106);
+    return rd16(0x01AC7E + 8u * rd16(SPECIAL_ROUND) + 2u * rd16(DIFFICULTY));
+}
+
+/* $53F70: a blow, or the time is up. */
 static void boss2_hit(void)
 {
-    bool late = !rd16(SPECIAL_TIME);
-    if (!late && rd16(SPECIAL_HIT)) {
-        call_original_cleared(0x053F70, 0x053322);
-        return;
-    }
+    uint16_t hit = rd16(SPECIAL_HIT), doing = rd16(BOSS2_DOING);
+    bool beaten = !rd16(SPECIAL_TIME), clear = true;
     charge(0x053F70, 122);
-    if (late) {
-        charge(0x054006, 50);
-        wr16(BOSS2_DOING, 4);
-        wr16(SPECIAL_HIT, 0xFFFF);
-    } else {
+    if (!beaten)
         charge(0x053F7E, 2 + 26);
+    if (!beaten && hit) {
+        charge(0x053F88, 2 + 82);
+        wr16(BLOW, hit);
+        wr16(BLOW_LANDED, 1);
+        if (doing != BEATEN)
+            charge(0x053FA8, 2 + 30);
+        if (doing != BEATEN && doing != STRUCK)
+            charge(0x053FB4, 2 + 30);
+        if (doing != BEATEN && doing != STRUCK && doing != DAZED) {
+            charge(0x053FC0, 2 + 64);
+            add16(BOSS2_DAMAGE, hit & 0xFF);
+            uint16_t limit = boss_limit();
+            charge(0x053FD6, 26);
+            beaten = (int16_t)limit <= (int16_t)rd16(BOSS2_DAMAGE);
+            if (!beaten) {
+                charge(0x053FE0, 2 + 34);
+                clear = hit & 0xFF00; /* an object's stays, for its own step to find */
+                if (clear) {
+                    charge(0x053FEE, 2 + 58);
+                    wr16(BOSS2_DOING, STRUCK);
+                    wr16(SOUND_REQUEST, 0x222);
+                    blow_points(0x050310, hit, 0x100);
+                    charge(0x054002, 10);
+                }
+            }
+        }
+    }
+    if (beaten) {
+        charge(0x054006, 50);
+        wr16(BOSS2_DOING, BEATEN);
+        wr16(SPECIAL_HIT, 0xFFFF);
+    } else if (clear) {
         charge(0x05401A, 20);
         wr16(SPECIAL_HIT, 0);
     }
     charge(0x054020, 116);
 }
 
-/* $54068: when to spawn, as in shape_step. */
+/* $4CD46, past the points, which ricochet_step sees to: twice the blow. */
+void ricochet_strikes_boss(void)
+{
+    charge(0x04CD52, 122);
+    add16(BOSS2_DAMAGE, (uint16_t)(2 * (rd16(BLOW) & 0xFF)));
+    wr16(SPECIAL_HIT, 0);
+    wr16(BLOW_LANDED, 0);
+    wr16(BOSS2_DOING, STRUCK);
+}
+
+/* $54068: when to spawn, as in shape_step, but only from high enough up, while it stays. */
 static void boss2_shape(void)
 {
     charge(0x054068, 26);
@@ -1320,43 +1423,367 @@ static void boss2_shape(void)
         wr16(SHAPE_CLOCK, 0);
         add16(SHAPE_ON, 1);
     }
-    uint32_t shape = rd16(SHAPE), next = rd32(0x054026 + 4 * shape);
+    uint32_t shape = rd16(SHAPE);
     charge(0x054084, 118);
     wr16(SHAPE_LEN, rd16(0x054052 + 2 * shape));
-    if (next == 0x0540AA) {
+    if (rd32(0x054026 + 4 * shape) == 0x0540AA) {
         charge(0x0540AA, 76);
         if (rd16(0x0541B2 + 2u * rd16(SHAPE_NEXT)) != rd16(SHAPE_CLOCK)) {
             charge(0x0540C6, 2 + 16);
             return;
         }
-        next = 0x0540C8;
+        charge(0x0540C8, 50);
+        wr16(SPAWNED, 1);
+        uint16_t doing = rd16(BOSS2_DOING);
+        if (doing != STRUCK)
+            charge(0x0540DC, 2 + 30);
+        if (doing != STRUCK && doing != BEATEN)
+            charge(0x0540E8, 2 + 30);
+        if (doing != STRUCK && doing != BEATEN && doing != DAZED) {
+            charge(0x0540F4, 2 + 20);
+            wr16(BOSS2_DOING, SPOUTS);
+        }
+        charge(0x0540FC, 70);
+        add16(BOSS2_SPAWN_N, 1);
+        add16(SHAPE_NEXT, 1);
+        if ((int16_t)rd16(BOSS_Y) >= 0xF50) {
+            uint32_t leg = rd16(BOSS2_LEG), i = 0;
+            for (; i < 5; i++) {
+                charge(0x054114 + 12 * i, 2 + 30);
+                if (leg == 3 * i + 1)
+                    break;
+            }
+            charge(i < 5 ? 0x054154 : 0x054150, i < 5 ? 20 : 2 + 10);
+            if (i < 5)
+                wr16(SPAWN_DUE, 1);
+        }
+    } else {
+        charge(0x0541AA, 30);
+        wr16(BOSS2_SPAWN_N, 0);
     }
-    call_original_cleared(next, 0x053326);
-}
-
-/* $533DC: the way it's on. The first is up from below. */
-static void boss2_move(void)
-{
-    uint32_t way = rd32(0x0533F0 + 4u * rd16(BOSS2_LEG));
-    charge(0x0533DC, 64);
-    if (way != 0x05351E) {
-        call_original_cleared(way, 0x05332A);
+    charge(0x05415C, 42);
+    if ((int16_t)rd16(SHAPE_CLOCK) < (int16_t)rd16(SHAPE_LEN)) {
+        charge(0x05416C, 2 + 16);
         return;
     }
-    charge(0x05351E, 90);
-    add32(BOSS_Y, 0x20000);
-    wr16(BOSS_Y, rd16(BOSS_Y) & 0xFFF);
-    if (rd16(BOSS_Y) >= 0xFB0) {
-        charge(0x05353C, 2 + 76);
-        add16(BOSS2_LEG, 1);
-        wr16(BOSS2_X, rd16(BOSS_X));
-        wr16(BOSS2_Y, rd16(BOSS_Y));
+    charge(0x0505D4, 50);
+    add16(SHAPE, 1);
+    if (rd16(SHAPE) == 6) {
+        charge(0x0505E6, 2 + 20);
+        wr16(SHAPE, 0);
     }
-    charge(0x053556, 16);
+    charge(0x0505EC, 56);
+    wr16(SHAPE_CLOCK, 0xFFFF);
+    wr16(SHAPE_NEXT, 0);
 }
 
-/* $537F6: one of three pictures of its face, every eight ticks, and round again. */
-static void boss2_face(void)
+/* $5342C: which way it's to face next: by where the player is, or each in turn with two. */
+static void boss2_turn(void)
+{
+    bool on = rd16(PLAYER_SPRITES + TILE), on2 = rd16(PLAYER_SPRITES + 0x10 + TILE);
+    uint16_t face;
+    charge(0x05342C, 34);
+    if (on)
+        charge(0x05343A, 2 + 34);
+    if (on && on2) {
+        charge(0x053448, 2 + 50);
+        face = rd16(BOSS2_FACE) + 1;
+        if (face == 3) {
+            charge(0x05345A, 2 + 30);
+            face = 0;
+        }
+    } else {
+        int16_t x = (int16_t)rd16(PLAYER_SPRITES + (on ? 0 : 0x10) + X);
+        charge(0x053466, 34);
+        if (!on)
+            charge(0x053474, 2 + 12);
+        charge(0x05347A, 26);
+        if (x < 0xAA)
+            charge(0x053484, 2 + 26);
+        face = x >= 0xAA ? 2 : x >= 0x55 ? 1 : 0;
+        charge(face == 2 ? 0x05349A : face ? 0x0534A6 : 0x05348E, (face ? 0 : 2) + 30);
+    }
+    wr16(BOSS2_FACE, face);
+    charge(0x0534B2, 70);
+    if (!face)
+        charge(0x0534CA, 2 + 30);
+    else {
+        charge(0x0534D4, 30);
+        if (face == 1)
+            charge(0x0534E0, 2 + 30);
+        else {
+            charge(0x0534EA, 30);
+            charge(0x0534F6, 2 + 20);
+        }
+    }
+    charge(0x0534FC, 20);
+    draw_map16_2(0x01B0E6 + 0x200u * face, SCROLL2_RAM, 0xC00);
+    charge(0x053502, 72);
+    wr16(BOSS2_FACE_WAS, face);
+    wr16(BOSS_FRAME, face);
+    charge(0x05351C, 16);
+}
+
+static void boss2_keep_place(void)
+{
+    wr16(BOSS2_X, rd16(BOSS_X));
+    wr16(BOSS2_Y, rd16(BOSS_Y));
+}
+
+/* $5351E, and $535E2 and the three like it: up from below, in the n'th place. */
+static void boss2_rises(uint32_t n)
+{
+    static const uint16_t At[5] = {0, 0xFF0, 0, 0xFC0, 0xFE0};
+    uint32_t blk = n ? 0x0535E2 + 0x80 * (n - 1) : 0x05351E, done = blk + (n ? 0x26 : 0x1E);
+    charge(blk, n ? 110 : 90);
+    if (n)
+        wr16(BOSS_X, At[n]);
+    add32(BOSS_Y, 0x20000);
+    wr16(BOSS_Y, rd16(BOSS_Y) & 0xFFF);
+    if (rd16(BOSS_Y) >= 0xFB0 + 0x10 * n) {
+        charge(done, 2 + 76);
+        add16(BOSS2_LEG, 1);
+        boss2_keep_place();
+    }
+    charge(done + 0x1A, 16);
+}
+
+/* $53558, and $53624 and the three like it: it stays there. */
+static void boss2_stays(uint32_t n)
+{
+    static const uint8_t Ticks[5] = {0xF0, 0xD2, 0xD4, 0x96, 0x78};
+    uint32_t blk = n ? 0x053624 + 0x80 * (n - 1) : 0x053558;
+    charge(blk, 26);
+    if (!rd16(BOSS_STAYS)) {
+        charge(blk + 0x0A, 2 + 40);
+        wr16(BOSS_STAYED, 0);
+        wr16(BOSS_STAYS, 1);
+    }
+    charge(blk + 0x18, 50);
+    add16(BOSS_STAYED, 1);
+    if ((int16_t)rd16(BOSS_STAYED) >= Ticks[n]) {
+        charge(blk + 0x2A, 2 + 40);
+        add16(BOSS2_LEG, 1);
+        wr16(BOSS_STAYS, 0);
+    }
+    charge(blk + 0x36, 16);
+}
+
+/* $53590, which the other four call: down again, and the next face. */
+static void boss2_goes_down(uint32_t n)
+{
+    uint32_t call = 0x05365C + 0x80 * (n - 1);
+    if (n)
+        charge(call, 18);
+    charge(0x053590, 90);
+    add32(BOSS_Y, (uint32_t)-0x20000);
+    wr16(BOSS_Y, rd16(BOSS_Y) & 0xFFF);
+    bool over = false;
+    if (rd16(BOSS_Y) <= 0xF40) {
+        charge(0x0535AE, 2 + 18);
+        boss2_turn();
+        charge(0x0535B2, 50);
+        add16(BOSS2_LEG, 1);
+        over = rd16(BOSS2_LEG) == 0xF;
+        if (over) {
+            charge(0x0535C4, 2 + 36);
+            wr16(BOSS2_LEG, 0);
+        } else {
+            charge(0x0535CC, 56);
+            boss2_keep_place();
+        }
+    }
+    if (!over)
+        charge(0x0535E0, 16);
+    if (n)
+        charge(call + 4, 16);
+}
+
+/* $533DC: the way it's on. */
+static void boss2_move(void)
+{
+    static void (*const Way[3])(uint32_t) = {boss2_rises, boss2_stays, boss2_goes_down};
+    uint32_t leg = rd16(BOSS2_LEG);
+    charge(0x0533DC, 64);
+    Way[leg % 3](leg / 3);
+}
+
+/* $51FB2, but for its end: once beaten it goes up a little, shaking, and then down and out. */
+static void boss2_leaves(void)
+{
+    charge(0x051FB2, 30);
+    charge(0x051FEE, 26);
+    if (!rd16(BOSS_SINKS)) {
+        uint16_t clock = rd16(BOSS2_CLOCK);
+        charge(0x051FF8, 2 + 94);
+        add32(BOSS_Y, 0x4000);
+        wr16(BOSS_Y, rd16(BOSS_Y) & 0xFFF);
+        if (clock == 4) {
+            charge(0x052018, 2 + 46);
+            add32(BOSS_X, (uint32_t)-0x80000);
+        } else {
+            charge(0x052026, 18);
+            if (clock == 8) {
+                charge(0x05202E, 2 + 56);
+                add32(BOSS_X, 0x80000);
+                wr16(BOSS2_CLOCK, 0);
+            }
+        }
+        charge(0x05203E, 30);
+        if (rd16(BOSS_Y) >= 0xFF0) {
+            charge(0x05204A, 2 + 30);
+            wr16(BOSS_SINKS, 1);
+        }
+        return;
+    }
+    charge(0x052056, 90);
+    add32(BOSS_Y, (uint32_t)-0x40000);
+    wr16(BOSS_Y, rd16(BOSS_Y) & 0xFFF);
+    if (rd16(BOSS_Y) == 0xF00) {
+        charge(0x052074, 2 + 18);
+        objects_hide_2();
+        charge(0x052078, 18);
+        objects_hide_1();
+        charge(0x05207C, 30);
+        add16(END_STEP, 1);
+    }
+}
+
+/* Which of six paces a spawn has, by n. test is where the original first tests for it, the
+   next tests are size on from each other, and what sets the last one's is reached by a bra. */
+static uint32_t spawn_pace(uint32_t test, uint32_t size, uint16_t n)
+{
+    uint32_t k = 0;
+    while (k < 5 && (int16_t)n > (int16_t)(2 * k + 2)) {
+        k++;
+        charge(test + size * k, 2 + (k == 5 ? 10 : size == 12 ? 30 : 26));
+    }
+    return k;
+}
+
+/* $506C2: a spawn, out of its spout. The more there have been, the faster they are. */
+static void boss2_spawn(uint32_t a)
+{
+    static const struct {
+        uint16_t x;
+        uint32_t blk;
+        unsigned c;
+    } From[3] = {{0x60, 0x050C42, 2 + 26}, {0x90, 0x050C5A, 2 + 26}, {0x78, 0x050C66, 26}};
+    uint32_t face = rd16(BOSS2_FACE);
+    charge(0x0506C2, 30);
+    charge(0x0506CE, 2 + 18);
+    charge(0x050C36, 30); /* $50C36: where that is */
+    if (face)
+        charge(0x050C4E, 30);
+    charge(From[face].blk, From[face].c);
+    charge(0x050C72, 96);
+    wr16(SPAWN_X, (uint16_t)(From[face].x - rd16(BOSS_X)) & 0xFF);
+    wr16(SPAWN_Y, (uint16_t)(0x30 - rd16(BOSS_Y)) & 0xFF);
+
+    charge(0x0506D2, 162);
+    wr16(a, 0xFFFF);
+    wr16(a + O_X, rd16(SPAWN_X));
+    wr16(a + O_Y, rd16(SPAWN_Y));
+    wr32(a + O_STEP, 0x0541D0);
+    uint32_t pace = spawn_pace(0x0506FC, 12, rd16(BOSS2_SPAWN_N));
+    charge(0x05073C + 12 * pace, 34);
+    wr32(a + O_DX, 0x6000 + 0x2000 * pace);
+    charge(0x050784, 18);
+    object_clear(a);
+    charge(0x050788, 54);
+    wr16(a + O_CLOCK, rd16(BOSS2_SPAWN_N));
+    bool left = rd16(BOSS2_SPAWN_N) & 1;
+    charge(left ? 0x0507A6 : 0x05079C, (left ? 0 : 2) + 26);
+    wr16(a + O_WHO, left ? 4 : 3);
+}
+
+/* $541D0: out of its spout, along half a turn of the cosine table, and on down from there to
+   the ground, where it hops. O_CLOCK is its pace. */
+static void arc_step(uint32_t a)
+{
+    static const uint32_t Drop[6] = {0x13000, 0x15000, 0x17000, 0x1C000, 0x30000, 0x38000};
+    uint32_t s = spawn_start(0x0541D0, 154), d = rd32(a + O_DX);
+    uint16_t n = rd16(a + O_CLOCK);
+    touch_spawn(a);
+    charge(0x0541E4, 90);
+    wr16(s + TYPE, 0x8061);
+    wr32(s + BOXES, 0x020834);
+    if ((rd16(a + O_WHO) & 0xF) == 3) {
+        charge(0x054204, 2 + 6);
+        d = (uint32_t)-(int32_t)d;
+    }
+    charge(0x054206, 42);
+    bool turned = (rd16(BOSS_RESTED) & 7) > 4;
+    charge(turned ? 0x054222 : 0x054218, turned ? 16 : 2 + 26);
+    wr16(s + FLAGS, turned ? 0x44 : 4);
+
+    charge(0x054228, 230);
+    add32(a + O_X, d);
+    wr16(s + X, rd16(a + O_X));
+    uint16_t angle = rd16(a + O_N) & 0xFF, i = (uint16_t)(angle - 0x40);
+    if (angle < 0x40) {
+        charge(0x05425A, -2 + 4);
+        i = 0x40 - angle;
+    }
+    charge(0x05425C, 18); /* and the turn's last quarter, which it never comes to */
+    charge(0x05426A, 96);
+    uint32_t pace = spawn_pace(0x054276, 10, n);
+    charge(0x0542AC + 6 * pace, pace < 4 ? 28 : pace == 4 ? 30 : 32);
+    uint32_t up = (0u - rd32(0x002F10 + 4u * i)) << (pace < 4 ? 5 : pace + 2);
+    charge(0x0542D0, 74);
+    wr16(s + Y, (uint16_t)((up >> 16) + rd16(a + O_Y)));
+
+    bool down = (int16_t)rd16(a + O_N) >= 0x80;
+    if (!down) {
+        charge(0x0542E8, 2 + 26);
+        charge(0x05431E + 10 * spawn_pace(0x0542E8, 10, n), 30);
+        add16(a + O_N, 1);
+        charge(0x05435A, 26);
+        down = (int16_t)rd16(a + O_N) >= 0x80;
+        if (down) {
+            charge(0x054364, 2 + 16);
+            wr16(a + O_N, 0x80);
+        }
+    }
+    if (down) {
+        charge(0x05436A, 48);
+        bool ground = ground_find(s, true) & 1;
+        charge(0x05437A, 40);
+        if (ground) { /* O_Y stays where it came out, so it hops from there */
+            charge(0x054386, 2 + 82);
+            wr16(a + O_N, 0);
+            wr16(s + Y, (uint16_t)((rd16(s + Y) & 0xF0) + 1));
+            charge(0x0543A6, 2 + 34);
+            wr32(a + O_STEP, 0x051260);
+        } else {
+            charge(0x0543B2, 26);
+            if ((int16_t)rd16(a + O_N) >= 0x81) {
+                charge(0x054566, 26);
+                pace = spawn_pace(0x054566, 10, n);
+                charge(0x05459C + 12 * pace, 42);
+                add32(a + O_Y, Drop[pace]);
+                charge(0x0545E4, 30);
+                wr16(s + Y, rd16(a + O_Y));
+            } else {
+                charge(0x0543BC, 2 + 16);
+                add16(a + O_N, 1);
+            }
+        }
+    }
+    charge(0x0543C0, 26);
+    if (is_ball(a)) {
+        charge(0x0543CA, 2 + 46);
+        wr16(s + FLAGS, rd16(s + FLAGS) | 0xF);
+    } else
+        charge(0x0543DA, 16);
+    wr16(s + TILE, is_ball(a) ? 0x296 : 0x7FC);
+    charge(0x0543E0, 114);
+    wr16(a, rd16(SPECIAL_DRAWN));
+    spawn_end(&Arc, a, s);
+}
+
+/* $537F6: one of three pictures of its spout, every eight ticks, and round again. */
+static void boss2_spout(void)
 {
     uint32_t face = rd16(BOSS2_FACE), to = rd32(0x05380C + 4 * face);
     uint16_t clock = rd16(BOSS_RESTED);
@@ -1390,20 +1817,176 @@ static void boss2_face(void)
     charge(0x0538CC, -2 + 16);
 }
 
+/* $53A3C: 2 by 2 tiles. The fourth boss's colours aren't here yet. */
+static void boss2_tiles(uint32_t dst, uint32_t tiles)
+{
+    charge(0x053A3C, 4);
+    for (uint32_t i = 0; i < 4; i++) {
+        charge(0x053A3E, 38);
+        charge(0x053A66, 8);
+        charge(0x053A6A, 30);
+        wr16(dst + 0x20 * (i / 2) + 2 * (i & 1), rd16(tiles + 2 * i) | 0x6000);
+        if (i == 1)
+            charge(0x053A76, 2 + 16);
+        charge(0x053A7C, 18);
+    }
+    charge(0x053A82, -2 + 16);
+}
+
+/* Its eyes, from the four lots of tiles at tiles: one from each side, and two from ahead.
+   The original has this code eight times. blk is where it tests for the face, which the
+   caller charges the first test of, size is how long its code for a face is, and c what the
+   last of that charges. Returns where the original goes on. */
+static uint32_t boss2_eyes(uint32_t blk, uint32_t size, uint32_t tiles, unsigned c)
+{
+    uint32_t face = rd16(BOSS2_FACE), at = blk + 0x24 + size * face;
+    for (uint32_t i = 1; i <= face; i++)
+        charge(blk + 12 * i, 2 + 30);
+    if (face == 2) {
+        charge(at, 42);
+        boss2_tiles(SCROLL2_RAM + 0xB0, tiles + 0x10);
+        at += 0x10;
+    }
+    charge(at, c);
+    if (blk == 0x053944 && face < 2)
+        charge(0x0539AC, 18);
+    boss2_tiles(SCROLL2_RAM + (face == 2 ? 0x130
+                               : face    ? 0x150
+                                         : 0x90),
+                tiles + (face == 2 ? 0x18 : 8 * face));
+    return at + 0x10;
+}
+
+/* $53E84: all of it in its own colours, or in the blow's. */
+static void boss2_colour(void)
+{
+    bool lit = rd16(PART_LIT);
+    uint32_t at = SCROLL2_RAM + 0x48;
+    charge(0x053E84, 20);
+    for (uint32_t i = 0; i < 12 * 9; i++, at += 2) {
+        charge(0x053E8E, 42);
+        charge(lit ? 0x053E9E : 0x053EA6, lit ? 2 + 18 : 8);
+        charge(0x053EAA, 34);
+        wr16(at, (rd16(at) & 0xFFF) | (lit ? 0x9000 : 0x6000));
+        if (i % 9 == 8) {
+            charge(0x053EB8, 2 + 20);
+            at += 14;
+        }
+        charge(0x053EC0, 18);
+    }
+    charge(0x053EC6, -2 + 16);
+}
+
+/* $53CE8: struck, it flashes twice. */
+static void boss2_struck(void)
+{
+    charge(0x053CE8, 26);
+    if (!rd16(BOSS_ACTS)) {
+        charge(0x053CF2, 2 + 40);
+        wr16(BOSS_MOVED, 0);
+        wr16(BOSS_ACTS, 1);
+    }
+    charge(0x053D00, 54);
+    wr16(PART_LIT, 1);
+    uint16_t clock = rd16(BOSS_MOVED);
+    static const uint8_t At[5] = {1, 8, 0x10, 0x18, 0x20};
+    uint32_t i = 0;
+    for (; i < 5 && clock != At[i]; i++)
+        if (i < 4)
+            charge(0x053D16 + 8 * i, 2 + 18);
+    if (i < 4) {
+        bool lit = !(i & 1);
+        charge(lit ? 0x053D52 : 0x053DE8, lit ? 30 : 50);
+        wr16(PART_LIT, lit);
+        uint32_t on = boss2_eyes(lit ? 0x053D52 : 0x053DEE, 0x16, lit ? 0x053DC8 : 0x053E64, 42);
+        charge(on, 18);
+        boss2_colour();
+        charge(on + 4, 16);
+        return;
+    }
+    if (i == 4) {
+        charge(0x053D36, 2 + 80);
+        wr16(PART_LIT, 0);
+        wr16(BOSS_ACTS, 0);
+        wr16(BOSS_MOVED, 0);
+        wr16(BOSS2_DOING, DAZED);
+    }
+    charge(0x053D50, 16);
+}
+
+/* $53AA4: and then it blinks, in three pictures. */
+static void boss2_dazed(void)
+{
+    static const uint8_t Picture[9] = {0, 1, 2, 1, 0, 1, 2, 1, 0};
+    charge(0x053AA4, 26);
+    if (!rd16(BOSS_ACTS)) {
+        charge(0x053AAE, 2 + 40);
+        wr16(BOSS2_CLOCK, 0);
+        wr16(BOSS_ACTS, 1);
+    }
+    uint16_t clock = rd16(BOSS2_CLOCK);
+    uint32_t i = 0;
+    for (; i < 10; i++) {
+        charge(0x053ABC + 12 * i, (i ? 2 : 0) + 30);
+        if (clock == 2 * i + 2)
+            break;
+    }
+    if (i < 9) {
+        uint32_t blk = 0x053B4A + 0x8A * Picture[i];
+        charge(blk, 30);
+        charge(boss2_eyes(blk, 0x12, blk + 0x6A, 42), 16);
+        return;
+    }
+    if (i == 9) {
+        charge(0x053B34, 2 + 60);
+        wr16(BOSS2_CLOCK, 0);
+        wr16(BOSS_ACTS, 0);
+        wr16(BOSS2_DOING, RECOVERS);
+    }
+    charge(0x053B48, 16);
+}
+
 /* $537E2 */
 static void boss2_draw(void)
 {
     charge(0x0537E2, 18);
-    boss2_face();
+    boss2_spout();
     charge(0x0537E6, 26);
     if (!rd16(BOSS_BEATEN)) {
-        uint32_t draw = rd32(0x05392A + 4u * rd16(BOSS2_DOING));
         charge(0x0537F0, 2 + 18);
         charge(0x053916, 64);
-        if (draw == 0x053942)
+        switch ((enum boss2_doing)rd16(BOSS2_DOING)) {
+        case AT_REST:
             charge(0x053942, 16);
-        else
-            call_original_cleared(draw, 0x0537F4);
+            break;
+        case SPOUTS:
+            charge(0x0539D8, 30);
+            boss2_eyes(0x0539D8, 0x10, 0x053A84, 34);
+            break;
+        case STRUCK:
+            boss2_struck();
+            break;
+        case DAZED:
+            boss2_dazed();
+            break;
+        case BEATEN:
+            charge(0x053EC8, 30);
+            charge(boss2_eyes(0x053EC8, 0x14, 0x053F50, 42), 10);
+            charge(0x053F38, 76);
+            wr16(BOSS_BEATEN, 1);
+            wr16(BOSS_BEATEN_TOO, 1);
+            wr16(BOSS2_CLOCK, 0);
+            break;
+        case RECOVERS: {
+            bool two = rd16(BOSS2_FACE) == 2;
+            charge(0x053944, 30);
+            boss2_eyes(0x053944, 0x10, 0x0539B8, two ? 42 : 34);
+            if (two)
+                charge(0x0539A8, 10);
+            charge(0x0539B0, 36);
+            wr16(BOSS2_DOING, AT_REST);
+        }
+        }
     }
     charge(0x0537F4, 16);
 }
@@ -1414,7 +1997,7 @@ void boss2_step(void)
     charge(0x0532B8, 26);
     if (rd16(BOSS_BEATEN)) {
         charge(0x0532C2, 2 + 18);
-        call_original_cleared(0x051F82, 0x0532C6);
+        boss_end_step();
         charge(0x0532C6, 106);
     } else {
         charge(0x0532CE, 122);
@@ -1440,7 +2023,7 @@ void boss2_step(void)
         charge(0x05332A, 26);
         if (rd16(SPAWN_DUE)) {
             charge(0x053334, 2 + 18);
-            call_original_cleared(0x05061A, 0x053338);
+            spawn();
         }
     }
     charge(0x053338, 18);
@@ -1452,9 +2035,9 @@ void boss2_step(void)
     add16(SHAPE_CLOCK, 1);
 }
 
-/* An object of the first special round's, if what it's doing is one of these. *s is where
-   its sprite goes, and then the next one's. */
-bool boss1_object_step(uint32_t step, uint32_t a, uint32_t *s)
+/* An object of the first two special rounds', if what it's doing is one of these. *s is
+   where its sprite goes, and then the next one's. */
+bool boss_object_step(uint32_t step, uint32_t a, uint32_t *s)
 {
     switch (step) {
     case 0x050FA6:
@@ -1471,6 +2054,9 @@ bool boss1_object_step(uint32_t step, uint32_t a, uint32_t *s)
         return true;
     case 0x05218E:
         *s = end_blast_step(a, *s);
+        return true;
+    case 0x0541D0:
+        arc_step(a);
         return true;
     default:
         return false;

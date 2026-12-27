@@ -124,17 +124,19 @@
    Six words, one each for a boss's parts. */
 #define SPECIAL_HIT 0x0F3056u
 #define BLOW_LANDED 0x0F5938u /* 1 with one of them */
+#define BOSS_FRAME 0x0F5C52u  /* in rounds 2 and 4 to 7: which of its lists of boxes */
 #define BOSS_X 0x0F0020u      /* layer 2's scroll, where that enemy is */
 #define BOSS_Y 0x0F0024u
 #define SPECIAL_TIME 0x0F3068u /* ticks left for its bonus, or -1 for no limit */
 /* The words from here to OBJECTS_GONE are 0 at the start of a tick. The first are counts
    of each kind of object, which the original only keeps. */
 #define OBJECT_COUNTS 0x0F58D2u
-#define OBJECTS_DRAWN 0x0F590Cu /* sprites so far this tick */
-#define SPECIAL_DRAWN 0x0F590Eu /* the same for a special round's own */
-#define OBJECTS_GONE 0x0F5912u  /* sprites to hide after the last one */
-#define SPECIAL_GONE 0x0F5C94u  /* the same for a special round's own */
-#define SPECIAL_NEXT 0x0F5CB8u  /* where the next of those goes */
+#define OBJECTS_DRAWN 0x0F590Cu  /* sprites so far this tick */
+#define SPECIAL_DRAWN 0x0F590Eu  /* the same for a special round's own */
+#define OBJECTS_GONE 0x0F5912u   /* sprites to hide after the last one */
+#define SPECIAL_GONE 0x0F5C94u   /* the same for a special round's own */
+#define SPECIAL_NEXT 0x0F5CB8u   /* where the next of those goes */
+#define RICOCHET_DROPS 0x0F5D22u /* ricochets still to split */
 #define PLAYER_SPRITES 0x0F8440u
 #define ROD_SPRITES 0x0F8010u    /* 4 a player */
 #define SHOT_SPRITES 0x0F8210u   /* the enemies' shots', 5 */

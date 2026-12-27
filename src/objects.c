@@ -12,8 +12,7 @@
 #define STRUCK 0x0F593Cu /* an enemy, at */
 #define STRUCK_X 0x0F5944u
 #define STRUCK_Y 0x0F5946u
-#define FRUIT 0x0F5948u          /* the last one's, 1-5 */
-#define RICOCHET_DROPS 0x0F5D22u /* ricochets still to split */
+#define FRUIT 0x0F5948u /* the last one's, 1-5 */
 
 /* The flowers' state: a word each in the four lists, as in FLOWERS_PICKED. */
 #define FLOWERS_ON 0x0F6016u
@@ -663,8 +662,8 @@ static uint32_t star_step(uint32_t a, uint32_t s)
 }
 
 /* $4C608: bounces along, on half a turn of the cosine table each time, and falls
-   where there's no ground at the end of it. The second special round's branches aren't here
-   yet. */
+   where there's no ground at the end of it. The original's branches for the second special
+   round are left out: nothing there turns into a ball. */
 static uint32_t ball_step(uint32_t a, uint32_t s)
 {
     charge(0x04C608, 38);
@@ -794,8 +793,16 @@ static uint32_t ricochet_step(uint32_t a, uint32_t s)
         charge(0x04CD0A, 26);
         if (rd16(STRUCK)) {
             charge(0x04CD12, -2 + 26);
-            charge(0x04CD1C, 2 + 118);
-            struck(a);
+            if (rd16(SPECIAL_ROUND)) {
+                charge(0x04CD46, 38);
+                wr16(SOUND_REQUEST, 0x222);
+                charge(0x04D882, 22);
+                object_points(a, 0x100);
+                ricochet_strikes_boss();
+            } else {
+                charge(0x04CD1C, 2 + 118);
+                struck(a);
+            }
             charge(0x04CCA8, 108);
             puff(a, 0x04CD7C);
         }
@@ -1096,17 +1103,18 @@ static uint32_t split_step(enum split k, uint32_t a, uint32_t s)
 }
 
 /* $4BDB2's call through O_STEP, for the i'th object: what it's doing. Returns where
-   the next sprite goes. The first boss's own are in bosses.c, and of the others that
-   round has only the ball. The rest of a special round's go to the original, whose branches
-   for them aren't here. */
+   the next sprite goes. The first two bosses' own are in bosses.c, and of the others the
+   first's round has only the ball, and the second's the ricochet. The rest of a special
+   round's go to the original, whose branches for them aren't here. */
 static uint32_t object_step(uint32_t i, uint32_t a, uint32_t s)
 {
     uint32_t step = rd32(a + O_STEP);
     uint16_t special = rd16(SPECIAL_ROUND);
-    if (special == 1 && boss1_object_step(step, a, &s))
+    if ((special == 1 || special == 2) && boss_object_step(step, a, &s))
         return s;
     bool ball = step == 0x04C5A4 || step == 0x04C608 || step == 0x04CA54;
-    switch (!special || (special == 1 && ball) ? step : 0) {
+    bool ricochet = step == 0x04CB16 || step == 0x04CC18 || step == 0x04CD7C;
+    switch (!special || (special == 1 && ball) || (special == 2 && ricochet) ? step : 0) {
     case 0x04BDC4:
         return letter_step(a, s);
     case 0x04BFB4:
@@ -1452,7 +1460,7 @@ static void copy_longs(uint32_t entry, uint32_t from, uint32_t to, uint32_t n)
 #define SPECIAL_SHARE 0x0F5ECAu /* round $13's: how many fives of the slots aren't in use */
 
 /* What a special round has in place of the flowers: the first two's bosses. The others' are
-   on the original, as is most of the second one's. */
+   on the original. */
 static void special_step(uint16_t special)
 {
     charge(0x04B972, 2 + 54);

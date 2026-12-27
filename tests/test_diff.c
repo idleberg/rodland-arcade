@@ -1173,8 +1173,8 @@ static void setup_touching(uint32_t seed)
     wr16(0x0F3050, 0);
 }
 
-/* What only some of the special rounds have, but the first one's boss and how the second
-   one's arrives, is still on the original: bare rts's here. */
+/* What only some of the special rounds have, but the first two's bosses, is still on the
+   original: bare rts's here. */
 static void stub_special(void)
 {
     static const uint32_t Stub[] = {0x012ADA, 0x012B58, 0x012BE6, 0x012CA0, 0x012D22, 0x058D8C};
@@ -1182,12 +1182,6 @@ static void stub_special(void)
         wr16(Stub[i], 0x4E75);
     for (uint32_t i = 2; i < 12; i++) /* the steps, 7 for episode 1 and 5 for 2, but two */
         wr16(rd32(0x04B9D2 + 4 * i), 0x4E75);
-    wr16(0x0540C8, 0x4E75); /* the second boss's times to spawn */
-    wr16(0x0541AA, 0x4E75);
-    for (uint32_t i = 1; i < 15; i++) /* its ways but the first, and what else it draws */
-        wr16(rd32(0x0533F0 + 4 * i), 0x4E75);
-    for (uint32_t i = 1; i < 6; i++)
-        wr16(rd32(0x05392A + 4 * i), 0x4E75);
 }
 
 /* The same in a special round, with its enemy on layer 2, and with its own objects' sprites
@@ -1699,35 +1693,83 @@ static bool test_boss1(void)
     return ok;
 }
 
-/* The second special round's step in any state, as far as it's in C. */
+/* What the second special round's objects can be doing: coming out in an arc, hopping, walking,
+   going in a puff, the blasts at its end, and the ricochet: waiting, flying and going in a
+   puff. */
+static const uint32_t Spawn2[8] = {0x0541D0, 0x051260, 0x0515DA, 0x051964,
+                                   0x05218E, 0x04CB16, 0x04CC18, 0x04CD7C};
+
+/* The second special round, likewise. */
+static void setup_boss2(uint32_t seed)
+{
+    static const uint16_t Faced[] = {0, 8, 0x10, 0x18, 0xFFFF, 1, 4, 7, 0x17};
+    static const uint16_t Height[] = {0xF10, 0xF40, 0xF42, 0xF43, 0xF4F, 0xF50, 0xFAE,
+                                      0xFBE, 0xFCE, 0xFDE, 0xFEE, 0xFFE, 0};
+    static const uint16_t Sunk[] = {0xF04, 0xF00, 0xF08, 0xFEE, 0xFEF, 0xFF0, 2};
+    static const uint16_t Stay[] = {0, 0x76, 0x77, 0x94, 0x95, 0xD0, 0xD1, 0xD2, 0xD3, 0xEE, 0xEF};
+    static const uint16_t Struck[] = {0, 1, 7, 8, 0xF, 0x10, 0x17, 0x18, 0x1F, 0x20};
+    static const uint16_t Blow[] = {0, 0, 0x0101, 0x0108, 0x0201, 0x0003, 0x0300, 0xFFFF};
+    static const uint16_t Angle[] = {0, 0x3F, 0x40, 0x7D, 0x7E, 0x7F, 0x80, 0x81};
+    static const uint16_t EndStep[] = {0, 0, 0, 1, 2, 5};
+    setup_boss1(seed);
+    wr16(SPECIAL_ROUND, 2);
+    wr16(0x0F844A, dice(0x100)); /* where the players are, for the boss to come up by */
+    wr16(0x0F845A, dice(0x100));
+    bool beaten = rd16(0x0F6014);
+    wr16(0x0F6012, beaten ? EndStep[dice(6)] : 0);
+    wr32(BOSS_Y, (uint32_t)(beaten ? Sunk[dice(7)] : Height[dice(13)]) << 16 | dice(4) << 14);
+    wr32(BOSS_X, 0xFD00000 + (dice(4) << 14));
+    wr16(0x0F5C54, dice(2)); /* its way, and how long it's been on it */
+    wr16(0x0F5C66, dice(15));
+    wr16(0x0F5C72, Stay[dice(11)]);
+    wr16(0x0F5C74, dice(2));
+    wr16(0x0F5C78, Faced[dice(9)]);
+    wr16(0x0F5C7A, Struck[dice(10)]);
+    wr16(0x0F5C7C, dice(0x16));
+    wr16(0x0F5C7E, dice(2));
+    wr16(0x0F5C86, dice(6));
+    wr16(0x0F5C8C, dice(15));
+    wr16(0x0F5C8E, 0x10 * dice(14));
+    wr16(0x0F5CC2, dice(0x24)); /* the blows it's had, and the next one */
+    wr16(0x0F3056, Blow[dice(8)]);
+    wr16(0x0F5CD4, dice(6));
+    wr16(0x0F5D14, !dice(4));
+    wr16(0x0F5D1C, dice(13));
+    wr16(0x0F5D1E, dice(3));
+    wr16(0x0F5D22, dice(3));
+    for (uint32_t i = 0; i < 20; i++) {
+        uint32_t a = 0x0F5652 + 0x20 * i, k = dice(8);
+        wr32(a + 2, Spawn2[k]);
+        if (!k) { /* faster the more there have been */
+            wr32(a + 14, 0x6000 + 0x2000 * dice(6));
+            wr16(a + 22, dice(2) ? Angle[dice(8)] : dice(0x82));
+            wr16(a + 24, dice(13));
+        } else if (k >= 5) {
+            wr32(a + 14, dice(2) ? 0x30000 : 0xFFFD0000);
+            wr32(a + 18, dice(2) ? 0x30000 : 0xFFFD0000);
+            wr16(a + 22, dice(6));
+            wr16(a + 28, 0);
+            wr16(a + 30, k == 5 ? dice(3) : (uint16_t)(0x13 + dice(2) + 0x10 * dice(2)));
+        }
+    }
+}
+
+/* The second special round over a few ticks, likewise. */
 static bool test_boss2(void)
 {
-    static const uint16_t Faced[] = {0, 8, 0x10, 0x18, 0xFFFF, 1, 7, 0x17};
-    static const uint16_t Up[] = {0xF10, 0xFAC, 0xFAD, 0xFAE, 0xFB0, 0xFFE};
     bool ok = true;
     char name[64];
-    for (uint32_t seed = 0; seed < 2000 && ok; seed++) {
-        setup_boss1(seed);
-        stub_special();
-        wr16(0x051F82, 0x4E75); /* the first one's too, but the others' branches aren't in C */
-        wr16(0x05061A, 0x4E75);
-        for (uint32_t i = 0; i < 20; i++) /* its objects are the first one's too */
-            wr16(0x0F5652 + 0x20 * i, 0);
-        wr16(SPECIAL_ROUND, 2);
-        wr16(BOSS_Y, dice(2) ? Up[dice(6)] : dice(0x1000));
-        wr16(BOSS_X, 0xFD0);
-        wr16(0x0F5C66, dice(3) ? 0 : dice(15));
-        wr16(0x0F5C78, Faced[dice(8)]);
-        wr16(0x0F5C86, dice(11));
-        wr16(0x0F5C8C, dice(15));
-        wr16(0x0F5C8E, 0x10 * dice(16));
-        wr16(0x0F5CD4, dice(2) ? 0 : dice(6));
-        wr16(0x0F5D1E, dice(3));
-        wr16(0x0F3056, dice(4) ? 0 : 0x101);
-        if (rd16(0x0F3056) && rd16(SPECIAL_TIME)) /* a blow */
-            wr16(0x053F70, 0x4E75);
-        snprintf(name, sizeof name, "objects_step, second boss, layout %d", (int)seed);
-        ok &= run(name, 0x04B968, objects_step, OBJECTS_CLOBBER, false);
+    for (uint32_t seed = 0; seed < 4000 && ok; seed++) {
+        setup_boss2(seed);
+        for (int t = 0; t < 3 && ok; t++) {
+            if (!rd16(LAST_OBJECT)) { /* taken, as in test_objects */
+                wr16(LAST_OBJECT, 1);
+                wr32(LAST_OBJECT + 2, 0x051964);
+            }
+            snprintf(name, sizeof name, "objects_step, second boss, layout %d, tick %d", (int)seed,
+                     t);
+            ok &= run(name, 0x04B968, objects_step, OBJECTS_CLOBBER, false);
+        }
     }
     return ok;
 }

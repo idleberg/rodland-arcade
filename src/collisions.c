@@ -555,7 +555,6 @@ static void special_rod(void)
 
 /* A special round's enemy is on layer 2, so this record stands in for a sprite of it. */
 #define BOSS_RECORD 0x0F425Au
-#define BOSS_FRAME 0x0F5C52u /* in rounds 2 and 4 to 7: which of its lists of boxes */
 
 /* What touches it. The original has the same code for each, but for what a hit does. */
 enum toucher { PLAYERS, RODS, OBJECT_BLOWS };

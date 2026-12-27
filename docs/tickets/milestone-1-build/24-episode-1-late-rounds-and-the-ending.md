@@ -6,7 +6,7 @@ Status: needs-triage
 
 A slice too big for one session is split at triage: the new parts take the next free numbers, and `Blocked by:` carries the order (milestone 1's ticket 12).
 
-**Blocked by:** 23 (Episode 1, middle rounds).
+**Blocked by:** 37 (Episode 1, the third special round).
 
 - [ ] `episode1`'s C frontier is at or past its last frame.
 - [ ] `mise run parity` passes on every captured run, with model misses under 1 in 10,000 in each.
