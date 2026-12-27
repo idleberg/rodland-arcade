@@ -1775,14 +1775,13 @@ static bool test_boss2(void)
 }
 
 /* What's still on the original below the enemies: the kinds' own routines for a frame
-   of their animation and for their shots, but those of the kinds up to round 11. Here they only
+   of their animation and for their shots, but those of the kinds in C. Here they only
    store what they're handed: movem.w and movem.l to ENEMY_REGS, then rts. */
 static void stub_shooters(void)
 {
-    static const uint32_t Frame[] = {0x014FAC, 0x0154F8, 0x015AEA, 0x015CA4, 0x015EC4,
-                                     0x016128, 0x016486, 0x0165D2, 0x01671E};
-    static const uint32_t Shot[] = {0x014EAE, 0x015056, 0x0158B4, 0x015D4E,
-                                    0x015FC4, 0x015BA0, 0x016220};
+    static const uint32_t Frame[] = {0x015AEA, 0x015CA4, 0x015EC4, 0x016128,
+                                     0x016486, 0x0165D2, 0x01671E};
+    static const uint32_t Shot[] = {0x0158B4, 0x015D4E, 0x015FC4, 0x015BA0, 0x016220};
     size_t frames = sizeof Frame / sizeof *Frame, shots = sizeof Shot / sizeof *Shot;
     for (size_t i = 0; i < frames + shots; i++) {
         bool shot = i >= frames;
@@ -1824,11 +1823,11 @@ static void setup_enemies(uint32_t seed)
     static const uint32_t Hits[] = {0x80210000, 0x80410000};
     Dice = 0x9E3779B9u * (seed + 1);
     /* rounds of the kinds that shoot each their own way, and with doors: 0 for either episode */
-    static const uint8_t Round[][2] = {{1, 4},  {1, 7},  {1, 12}, {1, 24},
+    static const uint8_t Round[][2] = {{1, 4},  {1, 7},  {1, 12}, {1, 14}, {1, 24},
                                        {2, 31}, {0, 15}, {0, 17}, {0, 20}};
-    uint32_t pick = dice(2) ? dice(8) : 8;
-    uint16_t round = pick < 8 ? Round[pick][1] : 1 + dice(31);
-    uint16_t episode = pick < 8 && Round[pick][0] ? Round[pick][0] : 1 + dice(2);
+    uint32_t pick = dice(2) ? dice(9) : 9;
+    uint16_t round = pick < 9 ? Round[pick][1] : 1 + dice(31);
+    uint16_t episode = pick < 9 && Round[pick][0] ? Round[pick][0] : 1 + dice(2);
     setup_round(episode, round);
     setup_ground();
     stub_shooters();
@@ -1862,6 +1861,7 @@ static void setup_enemies(uint32_t seed)
         wr16(a + 10, dice(0x100));
         wr16(a + 12, dice(0x100));
         wr16(a + 0x14, dice(4) ? 1 : 0);
+        wr16(a + 8, dice(2) ? 0x40 : 0);
         wr16(a + 0x16, dice(4));
         wr16(a + 0x26, dice(16));
         wr16(a + 0x28, RodDoing[dice(6)]);
@@ -1875,17 +1875,20 @@ static void setup_enemies(uint32_t seed)
     }
     for (uint32_t i = 0; i < 5; i++) { /* the shots */
         uint32_t shot = 0x0F48C2 + 34 * i, s = 0x0F8210 + 16 * i;
-        static const uint16_t Kind[] = {1, 1, 1, 0, 0x8001, 6, 0x17};
-        static const uint16_t Angle[] = {0, 0x23, 0x24, 0x40, 0x7C, 0x7F, 0x80, 0x84};
+        static const uint16_t Kind[] = {1, 1, 0x8001, 6, 7, 7, 0x8007, 0x8007, 0x10, 0x17, 0, 0};
+        static const uint16_t Angle[] = {0,    0x23, 0x24, 0x33, 0x34, 0x3F, 0x40,
+                                         0x57, 0x58, 0x7C, 0x7F, 0x80, 0x84, 0xC0};
+        static const uint16_t Over[] = {0, 0x1D, 0x1E, 0x1E, 0xFFFF};
         static const uint16_t Edge[] = {0xFFF0, 0xFFF1, 0xFF, 0x100};
         for (uint32_t w = 0; w < 34; w += 2)
             wr16(shot + w, 0);
-        wr16(shot, Kind[dice(7)]);
-        wr16(shot + 2, dice(4) ? dice(3) : 1);
+        wr16(shot, Kind[dice(12)]);
+        wr16(shot + 2, dice(5)); /* the longest list has four */
         wr32(shot + 4, (dice(2) ? 0xC000u : 0) + dice(0x1000));
         wr32(shot + 8, dice(2) ? 0 : dice(0x10000));
         wr32(shot + 12, dice(2) ? 0 : dice(0x10000));
-        wr16(shot + 16, Angle[dice(8)]);
+        wr16(shot + 16, Angle[dice(14)]);
+        wr16(shot + 20, Over[dice(5)]);
         wr32(shot + 22, s);
         wr16(s, dice(8) ? 0x8061 : 0);
         wr32(s + 4, 0x02082A);
@@ -1955,19 +1958,22 @@ static void setup_enemies(uint32_t seed)
         wr16(a + 0x94, Thrown[dice(9)]);
         wr32(a + 0x96, dice(3) ? 0 : 0x0F48C2 + 34u * dice(5));
         uint32_t does = rd32(rec + 8) + 4; /* what each thing it can be doing has for a frame */
-        bool parts = rd32(does + 8) == 0x016852, flies = rd32(does + 8 * 5) == 0x015820;
+        uint32_t shoots = rd32(does + 8 * 5);
+        bool parts = rd32(does + 8) == 0x016852, flies = shoots == 0x015820;
+        bool throws = shoots == 0x014DF8 || shoots == 0x014FAC || shoots == 0x0154F8;
         if (parts)
             wr32(a + E_SHOT, dice(4) ? PART_SPRITES + 0x40 * e : 0);
         wr16(a + E_PARTS, 1 + dice(4));
         wr16(a + 0x9C, dice(3) ? 0 : 1);
         if (doing == 5 && dice(2)) { /* shooting: at the frame it throws at, or waits at */
+            bool now = dice(2);
             wr16(a + 0x54, 5);
             wr32(a + 0x3C, 0x10000);
-            wr16(a + 0x5A, dice(2) ? 8 : frames);
+            wr16(a + 0x5A, now ? (shoots == 0x014FAC ? 9 : 8) : frames);
             wr32(a + 0x5C, 0x10000);
             if (!parts)
                 wr32(a + E_SHOT,
-                     rd16(rec + 20) == 0x104 || (flies && dice(4)) ? 0 : 0x0F48C2 + 34u * dice(5));
+                     (throws && now) || (flies && dice(4)) ? 0 : 0x0F48C2 + 34u * dice(5));
             wr32(a + 0x6C, 0);
             wr32(a + 0x78, 0);
             wr16(a + 0x80, 0x8011); /* on a riser, so that it goes on */

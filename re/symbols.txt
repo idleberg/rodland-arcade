@@ -300,6 +300,11 @@
 00014DF0 SHOT1_TILES data
 00014DF8 shot1_throw code
 00014EAE shot6_step code
+00014FA4 SHOT6_TILES data
+00014FAC shot6_throw code
+00015056 shot7_step code
+000154EC SHOT7_TILES data
+000154F8 shot7_throw code
 000155DC enemy_parts_left code
 00015658 ENEMY_PARTS_LEFT data
 0001570C enemy_parts_right code
