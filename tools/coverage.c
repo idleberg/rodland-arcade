@@ -9,7 +9,7 @@
       one that did, so each is a side of a branch, or a call, that nothing has tried. Also any
       that a charge() in the sources names in full.
    3. dead: those the allowlist has as ones no input can reach, each with the reason.
-   4. left out: what would be in list 1, but milestone 1 does without (tickets 09, 43 and 44).
+   4. left out: what would be in list 1, but milestone 1 does without (tickets 09 and 44).
       It's a block whose reason starts with "left out:", or a call with a comment that does,
       on its line or the one before.
 

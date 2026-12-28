@@ -1156,8 +1156,9 @@ static uint32_t split_step(enum split k, uint32_t a, uint32_t s)
 /* $4BDB2's call through O_STEP, for the i'th object: what it's doing. Returns where
    the next sprite goes. Those of the bosses in episode 1 are in bosses.c, and of the others the
    first's round has only the ball, the second's the ricochet, and the third's and the sixth's the
-   rocket. Of the other episode's, those in bosses2.c are the second round's. The first and the
-   third have none, and the rest go to the original, whose branches for them aren't here. */
+   rocket. Of the other episode's, those in bosses2.c are the second round's and the fourth's. The
+   first and the third have none, and the last one's go to the original, whose branches for them
+   aren't here. */
 static uint32_t object_step(uint32_t i, uint32_t a, uint32_t s)
 {
     uint32_t step = rd32(a + O_STEP);
@@ -1166,6 +1167,10 @@ static uint32_t object_step(uint32_t i, uint32_t a, uint32_t s)
         return s;
     if (special == 0x11 && alarm_object_step(step, a, &s))
         return s;
+    if (special == 0x13) {
+        bead_step(step, a);
+        return s;
+    }
     bool ball = step == 0x04C5A4 || step == 0x04C608 || step == 0x04CA54;
     bool ricochet = step == 0x04CB16 || step == 0x04CC18 || step == 0x04CD7C;
     bool rocket = step == 0x051B78 || step == 0x051BEA || step == 0x04C1B4;
@@ -1518,10 +1523,8 @@ static void copy_longs(uint32_t entry, uint32_t from, uint32_t to, uint32_t n)
     charge(entry + 0x18, -2 + 16);
 }
 
-#define SPECIAL_SHARE 0x0F5ECAu /* round $13's: how many fives of the slots aren't in use */
-
 /* What a special round has in place of the flowers: episode 1's bosses, and episode 2's tank,
-   alarms and robots. The others' are on the original. */
+   alarms, robots and brain. The last one's is on the original. */
 static void special_step(uint16_t special)
 {
     charge(0x04B972, 2 + 54);
@@ -1533,6 +1536,8 @@ static void special_step(uint16_t special)
             alarms_step();
         else if (special == 0x12)
             robots_step();
+        else if (special == 0x13)
+            brain_step();
         else
             /* left out: episode 2 */
             call_original_cleared(rd32(0x04B9EE + 4u * (special & 15)), 0x04B9CE);
@@ -1601,20 +1606,17 @@ void objects_step(void)
         }
         charge(0x04BC54, (on ? 0 : 2) + 34);
         i++;
-        uint16_t share = rd16(SPECIAL_SHARE);
         if (special == 0x13) {
-            for (uint32_t n = 0; n < 4 && n <= share; n++)
+            uint32_t share = rd16(SPECIAL_SHARE); /* 0 to 3 */
+            for (uint32_t n = 0; n <= share; n++)
                 charge(0x04BC62 + 12 * n, 2 + 30);
-            if (share < 4) {
-                charge(0x04BC96 + 10u * share, 18);
-                more = i != 20 - 5u * share;
-                if (!more) {
-                    charge(0x04BC9C + 10u * share, -2 + 10);
-                    extra = 0;
-                }
-                continue;
+            charge(0x04BC96 + 10 * share, 18);
+            more = i != 20 - 5 * share;
+            if (!more) {
+                charge(0x04BC9C + 10 * share, -2 + 10);
+                extra = 0;
             }
-            charge(0x04BC92, 2 + 10);
+            continue;
         }
         charge(0x04BCBE, 18);
         more = i < OBJECT_COUNT;

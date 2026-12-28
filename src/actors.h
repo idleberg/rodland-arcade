@@ -155,6 +155,34 @@
 #define PLANE_NEXT 0x0F6000u
 #define PLANES_GONE 0x0F6004u
 
+/* What most of the special rounds' enemies on layer 2 have. */
+#define BLOW 0x0F594Au /* the last one, as in SPECIAL_HIT */
+#define BOSS_ON 0x0F5CBCu
+#define BOSS_BEATEN 0x0F6014u
+#define SPAWN_DUE 0x0F5C92u /* one is to come out */
+#define BOSS_ACTS 0x0F5C7Eu /* 1 while what it's doing goes on */
+#define BOSS_TICKS 0x0F5D16u
+#define BOSS_RESTED 0x0F5C78u /* this and the next four count ticks */
+#define BOSS_MOVED 0x0F5C7Au
+#define BOSS_CLOCK 0x0F5C7Cu
+#define SHAPE_CLOCK 0x0F5C8Eu
+#define FORM_CLOCK 0x0F5D28u
+#define PART_LIT 0x0F5D10u   /* 1: in the blow's colours. For the last two forms: boss6_flashes */
+#define BOSS_LEG 0x0F5C66u   /* which of its ways it's on */
+#define BOSS_LEG_X 0x0F5C68u /* where the last one ended */
+#define BOSS_LEG_Y 0x0F5C6Au
+#define BOSS_STAYS 0x0F5C54u /* 1 while the second boss is up, or once a leg is under way */
+/* A leg that's a swing goes along a circle. */
+#define SWING_AT 0x0F5C56u /* a long, 16.16: the angle, 256 to the circle */
+#define SWING_TO 0x0F5C5Au
+#define SWING_BACKWARD 0x0F5C5Eu /* 1: the angle goes down */
+#define SWING_X 0x0F5C60u        /* the middle of the circle */
+#define SWING_Y 0x0F5C62u
+#define SWING_DONE 0x0F5C64u
+#define SWING_SPEED 0x0F5C6Eu /* 16.16 a tick */
+/* Round $13's: which of its four fives of objects has its turn this tick, the last ones first. */
+#define SPECIAL_SHARE 0x0F5ECAu
+
 static inline uint32_t player(uint32_t p) { return P1_STATE + 0x80 * p; }
 static inline uint32_t enemy(uint32_t e) { return ENEMIES + 0xA0 * e; }
 static inline uint32_t object(uint32_t i) { return OBJECTS + 0x20 * i; }

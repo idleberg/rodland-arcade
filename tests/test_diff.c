@@ -1262,14 +1262,8 @@ static void setup_touching(uint32_t seed)
     wr16(0x0F3050, 0);
 }
 
-/* What only some of the special rounds have, but episode 1's and episode 2's first three, is still
-   on the original: bare rts's here. */
-static void stub_special(void)
-{
-    wr16(0x058D8C, 0x4E75);
-    for (uint32_t i = 3; i < 5; i++) /* the steps of episode 2's five, but the first three */
-        wr16(rd32(0x04B9EE + 4 * i), 0x4E75);
-}
+/* The last special round's step is still on the original: a bare rts here. */
+static void stub_special(void) { wr16(0x058D8C, 0x4E75); }
 
 /* The same in a special round, with its enemy on layer 2, and with its own objects' sprites
    and the others' as the last tick left them. */
@@ -1630,8 +1624,8 @@ static bool board_special(bool port, uint32_t at)
     return false;
 }
 
-/* The round's objects over a few ticks, in many layouts; then in each special round but those
-   that have their own test below. What only those have is a bare rts, and so is every object. */
+/* The round's objects over a few ticks, in many layouts; then in the last special round, which
+   has no test of its own yet. What only that one has is a bare rts, and so is every object. */
 static bool test_objects(void)
 {
     bool ok = true;
@@ -1648,23 +1642,20 @@ static bool test_objects(void)
             ok &= run(name, 0x04B968, objects_step, OBJECTS_CLOBBER, false);
         }
     }
-    for (uint32_t special = 0x13; special <= 0x14 && ok; special++)
-        for (uint32_t seed = 0; seed < 20 && ok; seed++) {
-            setup_objects(seed);
-            uint32_t step = special == 0x14 ? 0x058D8C : rd32(0x04B9EE + 4 * (special & 15));
-            wr16(step, 0x4E75);
-            wr16(0x04CD7C, 0x4E75);
-            for (uint32_t i = 0; i < 20; i++)
-                wr32(0x0F5654 + 0x20 * i, 0x04CD7C);
-            wr16(EPISODE, special != 0x14 || seed & 1 ? 2 : 1);
-            wr16(0x0F3050, (uint16_t)special);
-            wr16(0x0F5ECA, dice(5));
-            wr16(0x0F591E, 0); /* what a drop would be isn't stubbed */
-            Board = board_special;
-            snprintf(name, sizeof name, "objects_step, special round %d, layout %d", (int)special,
-                     (int)seed);
-            ok &= run(name, 0x04B968, objects_step, OBJECTS_CLOBBER, false);
-        }
+    for (uint32_t seed = 0; seed < 20 && ok; seed++) {
+        setup_objects(seed);
+        wr16(0x058D8C, 0x4E75);
+        wr16(0x04CD7C, 0x4E75);
+        for (uint32_t i = 0; i < 20; i++)
+            wr32(0x0F5654 + 0x20 * i, 0x04CD7C);
+        wr16(EPISODE, seed & 1 ? 2 : 1);
+        wr16(SPECIAL_ROUND, 0x14);
+        wr16(0x0F5ECA, dice(5));
+        wr16(0x0F591E, 0); /* what a drop would be isn't stubbed */
+        Board = board_special;
+        snprintf(name, sizeof name, "objects_step, special round $14, layout %d", (int)seed);
+        ok &= run(name, 0x04B968, objects_step, OBJECTS_CLOBBER, false);
+    }
     return ok;
 }
 
@@ -2547,6 +2538,152 @@ static void setup_robots(uint32_t seed)
 }
 
 static bool test_robots(void) { return test_last_boss("robots", setup_robots); }
+
+/* Its fourth one in any state: the brain on any of its ways and in any stage of its end, with its
+   arms coming out, swinging, drawing in, flying or blowing up. */
+static void setup_brain(uint32_t seed)
+{
+    static const uint16_t Time[] = {0, 0xFFFF, 0xFFFF, 0xFFFF, 0x100, 0x100, 0x100, 0x100};
+    static const uint16_t Blow[] = {0, 0, 0, 0, 0xFFFF, 0xFFFF, 0x0101, 0x0103, 0x0201, 0x0001};
+    static const uint16_t Hit[] = {0, 0, 0, 0, 0x8021, 0x8021, 0x8041, 0x8041, 0x8061};
+    static const uint16_t Ticks[] = {0, 0, 0x100, 0x3840 - 2, 0x3840 - 1, 0x3840, 0x3841};
+    static const uint16_t Clock[] = {0,    3,    5,    7,    9,    0xB,  0xF,
+                                     0x17, 0x1F, 0x27, 0x2F, 0x37, 0x57, 0x7F};
+    static const uint16_t Lit[] = {0, 0, 1, 2, 7, 0x4E, 0x4F, 0x50};
+    static const uint16_t Wait[] = {0, 0x100, 0x1FF, 0x3FF, 0x4FF, 0x5FF, 0x6FF, 0x7FF, 0x9FF};
+    static const uint16_t Corner[] = {0, 1, 0x3F, 0x40, 0x7F, 0x80, 0x81, 0xBF, 0xC0, 0xFE, 0xFF};
+    static const uint32_t Right[] = {0x5E0000, 0x600000, 0x620000, 0x9E0000, 0xA00000,
+                                     0xA20000, 0xBE0000, 0xC00000, 0xC00000};
+    static const uint32_t Left[] = {0x1220000, 0x1200000, 0x11E0000, 0xE20000, 0xE00000,
+                                    0xDE0000,  0xC20000,  0xC00000,  0xC00000};
+    static const uint32_t Near[] = {0, 0x2000, 0x8000, 0xE000, 0x10000, 0xFFFFE000, 0xFFFF0000};
+    static const uint32_t Way[] = {0x05AD68, 0x05AD68, 0x05D692, 0x05E02A};
+    setup_objects(seed);
+    for (int r = 0; r < 8; r++) /* special_step clears them */
+        In[r] = 0;
+    memset(mem + OBJECTS, 0, 20 * 0x20);
+    wr16(EPISODE, 2);
+    wr16(SPECIAL_ROUND, 0x13);
+    wr16(DROP_BY, 0);
+    wr16(PLAYERS_ON, dice(4));
+    wr16(FADE_ON, dice(2));
+    wr16(0x0F301C, dice(0x10000)); /* the next random number */
+    wr16(SPECIAL_TIME, Time[dice(8)]);
+    wr16(0x0F5CD4, 0);
+    wr16(0x0F5C92, !dice(8));            /* one it looks at, to no end */
+    for (uint32_t i = 0; i < 0x100; i++) /* its tiles keep the colours that are there */
+        wr16(SCROLL2_RAM + 2 * i, dice(0x10000));
+
+    uint32_t way = dice(4); /* what the beads do: twice on the arms, off them, or blowing up */
+    bool ends = !dice(3), flies = way == 2;
+    uint16_t leg = ends ? 0xD : dice(4) ? 2 + dice(11) : dice(14);
+    uint16_t limit = rd16(0x01ACD6 + 2u * rd16(0x0F3010)); /* $1AC34 */
+    wr16(SPECIAL_SHARE, dice(4));
+    wr16(SPECIAL_HIT, ends ? 0xFFFF : Blow[dice(10)]);
+    wr16(BOSS_ON, dice(40) ? 1 : 0);
+    wr16(BOSS_BEATEN, way == 3 ? 2 : dice(ends && !flies ? 3 : 2));
+    wr16(BOSS_ACTS, dice(8) ? 1 : 0);
+    wr16(BOSS_TICKS, Ticks[dice(7)]);
+    wr16(BOSS_CLOCK, Clock[dice(14)]);
+    wr16(BOSS_MOVED, dice(0x12));
+    wr16(PART_LIT, dice(3));
+    wr16(0x0F5CCE, dice(2) ? limit - 3 + dice(4) : dice(limit));
+    wr16(0x0F5F48, !dice(3)); /* struck */
+    wr32(BOSS_X, dice(0x1000000));
+    wr32(BOSS_Y, dice(2) ? 0xF00000 + dice(0x100000) : dice(0x1000000));
+
+    wr16(BOSS_LEG, leg);
+    wr16(BOSS_LEG_X, dice(0x100));
+    wr16(BOSS_LEG_Y, dice(0x100));
+    wr16(BOSS_STAYS, leg == 1 ? dice(2) * (0x4D + dice(4)) : dice(8) ? 1 : 0);
+    wr32(SWING_AT, (uint32_t)Corner[dice(11)] << 16);
+    if (dice(2))
+        wr16(SWING_AT, dice(0x100));
+    wr16(SWING_TO, dice(2) ? Corner[dice(11)] : (uint16_t)(rd16(SWING_AT) + dice(3) - 1) & 0xFF);
+    wr16(SWING_BACKWARD, dice(2));
+    wr32(SWING_SPEED, 0x10000);
+    wr16(SWING_X, dice(0x100));
+    wr16(SWING_Y, dice(0x100));
+    wr16(0x0F5E6C, dice(4) ? 0xFFFF : 0);
+    wr16(0x0F5E6E, 0x18);
+    wr16(0x0F5E70, 0x20);
+
+    bool level = !dice(4), out = dice(3);             /* they're all straight down, or out */
+    wr16(0x0F5D3A, flies ? dice(16) != 0 : !dice(3)); /* they're to come off, and are off */
+    wr16(0x0F5F50, flies ? dice(16) != 0 : !dice(4));
+    wr16(0x0F5CD2, 1 + dice(2));
+    wr16(0x0F5D4C, 1 + dice(2));
+    wr16(0x0F5F4E, Wait[dice(9)]);
+    wr16(0x0F5C72, dice(2) ? 0 : 1 + dice(4));
+    wr16(0x0F5D42, dice(2));
+    wr16(0x0F5EE0, dice(3));
+    wr16(0x0F5EE2, dice(3));
+    if (rd16(0x0F5D42) && dice(2))
+        wr16(0x0F5EE0, 2), wr16(0x0F5EE2, 2);
+    wr16(0x0F5D56, Lit[dice(8)]);
+    wr16(0x0F5F52, dice(8) ? 0 : 1);
+    wr16(0x0F5F4A, dice(2));
+    wr16(0x0F5F4C, dice(2) ? 0xFFFF : 0);
+    wr16(0x0F5EE4, dice(2) ? 8 * dice(12) - dice(2) : dice(2) ? 0x12A + dice(3) : dice(0x200));
+    for (uint32_t n = 0; n < 10; n++) {
+        wr32(0x0F5E7A + 8 * n, level ? 0xC00000 : Right[dice(9)]);
+        wr32(0x0F5E7E + 8 * n, level ? 0xC00000 : Left[dice(9)]);
+        wr16(0x0F5ECC + 2 * n, dice(2) ? 0xFFFF : 0);
+        wr16(0x0F5D66 + 4 * n, dice(2) ? 0xFFFF : 0);
+        wr16(0x0F5D68 + 4 * n, dice(2) ? 0xFFFF : 0);
+        if (!n)
+            continue;
+        wr16(0x0F5EE4 + 2 * n, out || dice(2));
+        for (uint32_t i = 0; i < 2; i++) { /* how far each reaches */
+            uint32_t far = dice(3) ? 8 + 4 * n * dice(2) : dice(2) ? 0 : dice(0x40);
+            wr32(0x0F5EF8 + 8 * n + 4 * i, (far << 16) + Near[dice(7)]);
+        }
+    }
+
+    wr16(0x0F5D3C, dice(4) ? 1 : 0); /* a flight, on its way or about to turn */
+    wr16(0x0F5C90, dice(8));
+    wr16(0x0F5F76, dice(0x100));
+    wr16(0x0F5F78, rd16(0x0F5F76) - 0x10);
+    wr16(0x0F5F7A, 0x40 + dice(0x40));
+    for (uint32_t i = 0; i < 10; i++) {
+        uint16_t y = rd16(0x0F5CD2) == 2 ? rd16(0x0F5F7A) + dice(8) : 0xD8 + dice(8);
+        wr32(0x0F5F7C + 4 * i, (dice(2) ? y : dice(0x100)) << 16 | dice(0x10000));
+        wr32(0x0F5FA4 + 4 * i, dice(0x100) << 16 | dice(0x10000));
+        wr32(0x0F5FCC + 4 * i, dice(0x100) << 16 | dice(0x10000));
+    }
+    uint16_t burst = dice(8) ? dice(0x30) : 0x2E + dice(2);
+    for (uint32_t i = 0; i < 20; i++) {
+        uint32_t a = object(i), was = PART_SPRITES_WERE + 16 * i;
+        wr16(a, dice(40) ? 1 + i : 0xFFFF);
+        wr32(a + O_STEP, Way[way]);
+        wr32(a + O_X, dice(0x100) << 16);
+        wr32(a + O_Y, dice(0x100) << 16);
+        if (way == 3) {
+            wr16(a + O_N, dice(2) ? 0 : dice(0x20));
+            wr16(a + O_CLOCK, dice(3));
+            wr16(a + O_FRAME, dice(5));
+            wr16(a + O_TICKS, burst);
+        }
+        wr16(was + HIT, Hit[dice(9)]);
+        wr16(PART_SPRITES + 16 * i + X, dice(0x100));
+        wr16(PART_SPRITES + 16 * i + Y, dice(0x100));
+    }
+    if (seed % 4 == 0) { /* its end instead: each of the stages at each tick, over the three */
+        memset(mem + OBJECTS, 0, 20 * 0x20);
+        wr16(SPECIAL_HIT, 0xFFFF);
+        wr16(BOSS_ON, 1);
+        wr16(BOSS_ACTS, 1);
+        wr16(BOSS_LEG, 0xD);
+        wr16(BOSS_STAYS, 1);
+        wr16(BOSS_BEATEN, 3 + seed / 4 % 8);
+        wr16(BOSS_CLOCK, 3 * (seed / 32 % 45));
+        wr16(BOSS_TICKS, seed / 128 % 2 ? 0x3840 : 0x100);
+        for (uint32_t p = 0; p < 2; p++)
+            wr16(PLAYER_SPRITES + 16 * p + TILE, dice(2) ? 0x42 : 0);
+    }
+}
+
+static bool test_brain(void) { return test_last_boss("brain", setup_brain); }
 
 /* How many frames are in a list, up to the word that ends or turns it. */
 static uint16_t frame_count(uint32_t frames)
@@ -3498,6 +3635,7 @@ static const struct {
     {"tank", test_tank},
     {"alarms", test_alarms},
     {"robots", test_robots},
+    {"brain", test_brain},
     {"enemies", test_enemies},
     {"round", test_demo},
     {"session", test_hiscore_place},

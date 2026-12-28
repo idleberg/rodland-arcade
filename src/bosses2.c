@@ -1,6 +1,6 @@
-/* What episode 2's special rounds have in place of the flowers, so far the first three: a tank, its
-   shells, and the bugs that drop in; the alarms, and the planes they call; and two robots with
-   their globes. Charges as in game.c. */
+/* What episode 2's special rounds have in place of the flowers, so far the first four: a tank, its
+   shells, and the bugs that drop in; the alarms, and the planes they call; two robots with their
+   globes; and a brain with two arms of beads. Charges as in game.c. */
 #include "actors.h"
 #include "game.h"
 
@@ -2386,4 +2386,1533 @@ void robots_step(void)
     if (!robots_beaten())
         robots_hit();
     charge(0x019A4C, 16);
+}
+
+/* The fourth round's: a brain under a glass dome, on layer 2, which floats along half circles on
+   two arms of ten beads each, the last one a claw. The arms are the round's 20 objects: by twos
+   from the dome out, the left one's first. They swing up and down, and now and then draw in, come
+   off, and fly down and up again a few times. Or they come down once, stay that long for three
+   swings, and only then fly up. A blow to a bead makes its arm draw in for a while. Once the brain
+   is beaten, it comes back to the middle, its beads blow up, and then the dome does. */
+#define BEAD_COUNT 20u /* 10 an arm */
+#define LAST_BEAD (BEAD_COUNT - 1)
+#define BRAIN_BLOWS 0x0F5CCEu
+#define BRAIN_STRUCK 0x0F5F48u /* 1 for $10 ticks, while no other blow counts */
+#define BRAIN_LAST_LEG 0xDu    /* and it stays on this one once it's beaten */
+#define SWING_WIDE 0x0F5E6Eu   /* how big its circles are */
+#define SWING_HIGH 0x0F5E70u
+#define SWING_ON 0x0F5E6Cu   /* 0 for a swing's first tick, then -1 */
+#define SWING_HALF 0x0F5E76u /* only kept */
+
+/* For each n, 0 to 9 from the dome out, a long for each arm: the right one's, and the left's. */
+#define BEAD_ANGLES 0x0F5E7Au /* 16.16: straight down at $C0, the left one's up to $120 */
+#define BEAD_REACH 0x0F5F00u  /* 16.16, for each n from 1: how big a circle it goes on */
+/* And a word for each arm: -1 once it's been down with the brain beaten, and swings less far. */
+#define BEAD_TIRED 0x0F5D66u
+#define BEADS_BACK 0x0F5ECCu /* a word for each n: not 0 while they swing back down */
+#define BEAD_ANGLE 0x0F5E78u /* these three: the bead's that has its turn */
+#define BEAD_WIDE 0x0F5E72u
+#define BEAD_HIGH 0x0F5E74u
+#define BEAD_N 0x0F5F5Cu
+#define BEADS_CLOCK 0x0F5EE4u  /* what the next nine go by */
+#define BEADS_ON 0x0F5EE6u     /* a word for each n from 1: 1 once it's out */
+#define FIRST_SHOWN 0x0F5F4Au  /* 1: the first two are drawn from now on */
+#define OTHERS_SHOWN 0x0F5F4Cu /* and those from the fourth on */
+#define ARM_DOES 0x0F5EE0u     /* the right one, then the left: */
+#define ARMS_LIT 0x0F5D56u     /* a blow's ticks, up to $50 */
+
+enum arm_doing { REACHES, DRAWS_IN, COMES_OFF };
+
+#define ARMS_WAIT 0x0F5F4Eu     /* ticks till they come off the next time */
+#define ARMS_OFF 0x0F5D3Au      /* 1 from when they're to come off till they're back */
+#define ARMS_LEVEL 0x0F5D42u    /* 1 once the first two are down, and all draw in */
+#define ARMS_FLY 0x0F5F50u      /* 1 once they're off */
+#define ARMS_HOME 0x0F5F52u     /* 1 once they've come up for the last time */
+#define ARMS_WAY 0x0F5CD2u      /* 1 down, 2 up */
+#define ARMS_FLIGHTS 0x0F5D4Cu  /* still to go */
+#define ARMS_LONG 0x0F5C72u     /* 1 if they stay down, then counts the swings from 2 */
+#define FLIGHT_ON 0x0F5D3Cu     /* 0 at the start of one */
+#define FLIGHT_SPREAD 0x0F5C90u /* 0 to 7: how far they fly apart */
+#define FLIGHT_X 0x0F5F76u      /* where they started: the claws' X, and their Y */
+#define FLIGHT_X_2 0x0F5F78u
+#define FLIGHT_Y 0x0F5F7Au
+#define FLIGHT_YS 0x0F5F7Cu /* a long for each n, 16.16 */
+#define FLIGHT_XS 0x0F5FA4u /* the same for each arm */
+
+/* What a bead does: its routine in the original. */
+#define BEAD_SWINGS 0x05AD68u
+#define BEAD_FLIES 0x05D692u
+#define BEAD_BLOWS_UP 0x05E02Au
+
+#define BRAIN_FACE (SCROLL2_RAM + 0xC8) /* 3 by 3 tiles */
+#define BRAIN_LIMIT 0x3840              /* ticks, and then its time is up */
+
+static uint32_t arm_does(bool right) { return ARM_DOES + (right ? 0 : 2); }
+
+/* $59B44 and $5D664: that's what all of them do now. */
+static void beads_do(uint32_t entry, uint32_t step)
+{
+    charge(entry, 16);
+    for (uint32_t i = 0; i < BEAD_COUNT; i++) {
+        if (!(i & 1))
+            charge(entry + 0x08, 102);
+        wr32(object(i) + O_STEP, step);
+    }
+    charge(entry + 0x2C, -2 + 16);
+}
+
+/* One of its faces. The original has a routine for each, with its tiles after it. */
+static void brain_looks(uint32_t entry)
+{
+    bool first = entry == 0x05A64C; /* this one shares those at the start */
+    charge(entry, first ? 134 : 138);
+    brain_tiles(first ? 0x059AFC : entry + 0x1A);
+    charge(entry + (first ? 0x12 : 0x14), 116);
+}
+
+static void brain_keeps_place(void)
+{
+    wr16(BOSS_LEG_Y, rd16(BOSS_Y));
+    wr16(BOSS_LEG_X, rd16(BOSS_X));
+}
+
+static void brain_next_leg(void)
+{
+    add16(BOSS_LEG, 1);
+    wr16(BOSS_STAYS, 0);
+}
+
+static void brain_start(void)
+{
+    static const uint32_t Clear[] = {BOSS_STAYS, BOSS_ACTS, SPECIAL_SHARE, BOSS_MOVED,
+                                     0x0F5CD4,   ARMS_OFF,  ARMS_LEVEL,    ARMS_WAY,
+                                     ARMS_WAIT,  FLIGHT_ON, ARMS_LIT};
+    charge(0x0599BA, 2 + 20);
+    objects_hide_1();
+    charge(0x0599C0, 20);
+    objects_hide_2();
+    charge(0x0599C6, 38);
+    wr16(BOSS_FRAME, 2);
+    brain_looks(0x059AE2);
+    charge(0x0599D2, 22);
+    charge(0x059B0E, 16);
+    for (uint32_t i = 0; i < BEAD_COUNT; i++) {
+        if (!(i & 1))
+            charge(0x059B16, 126);
+        wr16(object(i), 0xFFFF);
+        wr32(object(i) + O_STEP, BEAD_SWINGS);
+    }
+    charge(0x059B42, -2 + 16);
+    charge(0x0599D8, 392);
+    wr16(BOSS_Y, 0x100);
+    wr16(BOSS_X, 0);
+    brain_keeps_place();
+    wr32(0x0F5FF4, 0x600000); /* these two are only kept */
+    wr32(0x0F5FF8, 0x1200000);
+    for (uint32_t i = 0; i < sizeof Clear / sizeof *Clear; i++)
+        wr16(Clear[i], 0);
+    add16(BOSS_ON, 1);
+}
+
+static void brain_beaten(void)
+{
+    wr16(SPECIAL_HIT, 0xFFFF);
+    wr16(0x0F5D4A, 0x30); /* only kept */
+}
+
+/* $59B72: a blow to the brain itself. */
+static void brain_hit(void)
+{
+    uint16_t hit = rd16(SPECIAL_HIT);
+    charge(0x059B72, 122);
+    if (hit) {
+        charge(0x059B80, 2 + 30);
+        if (hit == 0xFFFF) {
+            charge(0x059B8C, 2 + 10);
+            charge(0x059C08, 116);
+            return;
+        }
+        charge(0x059B90, 26);
+        if (!rd16(BRAIN_STRUCK)) {
+            charge(0x059B9A, 2 + 116);
+            wr16(BLOW, hit);
+            wr16(BLOW_LANDED, 1);
+            add16(BRAIN_BLOWS, hit & 0xFF);
+            uint16_t limit = boss_limit();
+            charge(0x059BC4, 26);
+            if ((int16_t)limit <= (int16_t)rd16(BRAIN_BLOWS)) {
+                charge(0x059BEE, 50);
+                brain_beaten();
+                charge(0x059C08, 116);
+                return;
+            }
+            charge(0x059BCE, 2 + 80);
+            wr16(BRAIN_STRUCK, 1);
+            wr16(BOSS_MOVED, 0);
+            wr16(SOUND_REQUEST, 0x342);
+            blow_points(0x050310, hit, 0x100);
+            charge(0x059BEA, 10);
+        }
+    }
+    charge(0x059C02, 20);
+    wr16(SPECIAL_HIT, 0);
+    charge(0x059C08, 116);
+}
+
+/* $5D63A: one time in five they stay down. */
+static void arms_draw_lots(void)
+{
+    charge(0x05D63A, 48);
+    wr16(ARMS_LONG, 0);
+    uint16_t lot = game_random(5);
+    charge(0x05D64A, 18);
+    if (lot == 3) {
+        charge(0x05D652, 2 + 40);
+        wr16(ARMS_FLIGHTS, 1);
+        wr16(ARMS_LONG, 1);
+    }
+    charge(0x05D662, 16);
+}
+
+/* $5D528: whether the arms are to come off. It counts only while the brain is high up. */
+static void arms_due(void)
+{
+    static const struct {
+        uint16_t at;
+        uint32_t blk;
+        uint8_t flights;
+    } Due[7] = {{0x200, 0x05D5BA, 3}, {0x400, 0x05D5BA, 3}, {0x500, 0x05D5D8, 4},
+                {0x600, 0x05D5D8, 4}, {0x700, 0x05D5F6, 5}, {0x800, 0x05D5D8, 4},
+                {0xA00, 0x05D614, 6}};
+    charge(0x05D528, 30);
+    if (rd16(SPECIAL_HIT) == 0xFFFF) {
+        charge(0x05D638, 16);
+        return;
+    }
+    charge(0x05D534, 2 + 42);
+    if ((rd16(BOSS_Y) & 0xFF) < 0xF0) {
+        charge(0x05D546, 2 + 16);
+        return;
+    }
+    charge(0x05D548, 30);
+    bool there = (int16_t)rd16(BOSS_LEG) >= 2;
+    if (there)
+        charge(0x05D554, 2 + 26);
+    if (!there || rd16(ARMS_OFF)) {
+        charge(0x05D638, 16);
+        return;
+    }
+    charge(0x05D55E, 2 + 50);
+    add16(ARMS_WAIT, 1);
+    int16_t wait = (int16_t)rd16(ARMS_WAIT);
+    uint32_t i = 0;
+    while (i < 7 && (i < 6 ? wait != Due[i].at : wait < Due[i].at)) {
+        charge(i < 6 ? 0x05D570 + 0x0C * i : 0x05D5B8, 2 + (i < 6 ? 30 : 16));
+        i++;
+    }
+    if (i == 7)
+        return;
+    charge(Due[i].blk, i == 6 ? 98 : 78);
+    wr16(ARMS_OFF, 1);
+    wr16(ARMS_WAY, 1);
+    wr16(ARMS_FLIGHTS, Due[i].flights);
+    if (i == 6)
+        wr16(ARMS_WAIT, 0);
+    arms_draw_lots();
+    charge(Due[i].blk + (i == 6 ? 0x22 : 0x1C), 16);
+}
+
+/* $5A30C: a tick along the circle. It's done on the tick after it gets there. */
+static void brain_swings(void)
+{
+    uint16_t at = rd16(SWING_AT) & 0xFF;
+    charge(0x05A30C, 118);
+    wr16(SWING_DONE, 0);
+    if (at >= 0x80)
+        charge(0x05A334, -2 + 16);
+    for (uint32_t axis = 0; axis < 2; axis++) { /* along, then up and down */
+        uint32_t blk = axis ? 0x05A3BC : 0x05A33C;
+        uint32_t d = axis ? sine(0x05A3AC, at) : cosine(at < 0x80 ? at : 0x100u - at);
+        uint16_t size = rd16(axis ? SWING_HIGH : SWING_WIDE);
+        bool minus = d & 0xF0000000;
+        charge(blk, 94);
+        charge(blk + (minus ? 0x16 : 0x2A), minus ? 2 + 42 : 36);
+        d = swing_times(d, size);
+        if (minus)
+            charge(blk + 0x24, 16);
+        charge(axis ? 0x05A3F2 : 0x05A372, axis ? 96 : 172);
+        wr32(axis ? BOSS_Y : BOSS_X, ((uint32_t)rd16(axis ? SWING_Y : SWING_X) << 16) - d);
+    }
+    if (rd16(SWING_ON)) {
+        charge(0x05A414, 2 + 50);
+        if (at == rd16(SWING_TO)) {
+            charge(0x05A428, 2 + 36);
+            wr16(SWING_DONE, 1);
+            return;
+        }
+    }
+    bool back = rd16(SWING_BACKWARD);
+    uint32_t blk = back ? 0x05A46E : 0x05A44A, speed = rd32(SWING_SPEED);
+    charge(0x05A432, 66);
+    wr16(SWING_ON, 0xFFFF);
+    charge(blk, (back ? 0 : 2) + 70);
+    add32(SWING_AT, back ? 0u - speed : speed);
+    if ((rd16(SWING_AT) & 0xFF) == (back ? 0 : 0xFF)) { /* it skips the last of a circle */
+        charge(blk + 0x18, 2 + 28);
+        wr32(SWING_AT, back ? 0xFF0000 : 0);
+    }
+    charge(blk + 0x22, 16);
+}
+
+/* $59E8E and the six like it: a leg that's a swing, from where the last one ended. */
+static void brain_leg(uint32_t entry)
+{
+    static const struct leg {
+        uint32_t entry;
+        uint8_t from, to;
+        int8_t x, y;
+        uint8_t back;
+        uint8_t half; /* the angle that SWING_HALF goes by, or 0 if it stays */
+        bool past;    /* it's 1 from there on, not up to there */
+    } Leg[] = {{0x059E8E, 0xC0, 0x80, 0, -0x20, 1, 0, false},
+               {0x059F14, 0, 0x80, 0x18, 0, 0, 0x40, true},
+               {0x059FB4, 0, 0x80, 0x18, 0, 1, 0xC0, true},
+               {0x05A054, 0x80, 0xFF, -0x18, 0, 1, 0x40, false},
+               {0x05A0F4, 0x80, 0, -0x18, 0, 0, 0xC0, false},
+               {0x05A194, 0, 0x80, 0x18, 0, 1, 0xC0, true},
+               {0x05A234, 0, 0xC0, 0x18, 0, 1, 0, false}};
+    const struct leg *l = Leg;
+    while (l->entry != entry)
+        l++;
+    charge(entry, 26);
+    if (!rd16(BOSS_STAYS)) {
+        charge(entry + 0x0A, 2 + (l->half ? 304 : 324));
+        brain_keeps_place();
+        if (!l->half)
+            wr16(SWING_HALF, l != Leg);
+        wr16(SWING_AT, l->from);
+        wr16(SWING_TO, l->to);
+        wr16(SWING_X, (uint16_t)(rd16(BOSS_LEG_X) + l->x));
+        wr16(SWING_Y, (uint16_t)(rd16(BOSS_LEG_Y) + l->y));
+        wr16(SWING_WIDE, 0x18);
+        wr16(SWING_HIGH, 0x20);
+        wr16(SWING_BACKWARD, l->back);
+        wr32(SWING_SPEED, 0x10000);
+        wr16(BOSS_STAYS, 1);
+        wr16(SWING_ON, 0);
+    }
+    if (l->half) {
+        bool half = ((rd16(SWING_AT) & 0xFF) >= l->half) == l->past;
+        charge(entry + 0x7A, 62);
+        if (half)
+            charge(entry + 0x94, 2 + 20);
+        wr16(SWING_HALF, half);
+    }
+    charge(entry + (l->half ? 0x9C : 0x82), 10);
+
+    charge(0x05A492, 18);
+    brain_swings();
+    charge(0x05A496, 26);
+    if (rd16(SWING_DONE)) {
+        charge(0x05A4A0, 2 + 70);
+        brain_next_leg();
+        if (rd16(BOSS_LEG) == BRAIN_LAST_LEG) { /* round again, from the top */
+            charge(0x05A4B8, 2 + 106);
+            wr16(BOSS_LEG, 2);
+            wr32(BOSS_Y, 0);
+            wr32(BOSS_X, 0);
+            if (rd16(SPECIAL_HIT) == 0xFFFF) {
+                charge(0x05A4E0, 2 + 60);
+                wr16(BOSS_LEG, BRAIN_LAST_LEG);
+                wr16(BOSS_STAYS, 0);
+                wr16(SOUND_REQUEST, 0xFF);
+            }
+        }
+    }
+    charge(0x05A4F6, 16);
+}
+
+/* $5D45E: the arms are to come off, and the brain waits: once the first two beads are down, all
+   of them draw in. */
+static void arms_gather(void)
+{
+    charge(0x05D45E, 26);
+    if (!rd16(ARMS_LEVEL)) {
+        charge(0x05D468, 2 + 50);
+        if ((rd16(BEAD_ANGLES) | rd16(BEAD_ANGLES + 4)) == 0xC0) {
+            charge(0x05D47C, 2 + 100);
+            wr16(arm_does(true), COMES_OFF);
+            wr16(arm_does(false), COMES_OFF);
+            wr16(ARMS_HOME, 0);
+            wr16(ARMS_FLY, 0);
+            add16(ARMS_LEVEL, 1);
+        }
+    }
+    charge(0x05D49E, 16);
+}
+
+/* $59CB0: where the brain goes. */
+static void brain_move(void)
+{
+    charge(0x059CB0, 26);
+    if (rd16(ARMS_OFF)) {
+        charge(0x059CBA, 2 + 18);
+        arms_gather();
+        charge(0x059CBE, 16);
+        return;
+    }
+    uint32_t leg = rd16(BOSS_LEG);
+    charge(0x059CC0, 64);
+    if (leg == 0) {
+        charge(0x059D0C, 26);
+        if (!rd16(BOSS_STAYS)) {
+            charge(0x059D16, 2 + 124);
+            wr32(BOSS_Y, 0);
+            wr16(BOSS_X, 0);
+        }
+        charge(0x059D44, 112);
+        brain_keeps_place();
+        brain_next_leg();
+    } else if (leg == 1) { /* it waits, and then its arms start to come out */
+        charge(0x059D66, 26);
+        if (!rd16(BOSS_STAYS)) {
+            charge(0x059D70, 2 + 96);
+            wr16(SWING_HALF, 0);
+            wr16(BOSS_STAYS, 1);
+        }
+        charge(0x059D94, 106);
+        brain_keeps_place();
+        add16(BOSS_STAYS, 1); /* its ticks, on this leg */
+        if ((int16_t)rd16(BOSS_STAYS) >= 0x50) {
+            charge(0x059DBA, 2 + 692);
+            for (uint32_t i = 0; i < BEAD_COUNT; i++)
+                wr32(BEAD_ANGLES + 4 * i, 0xC00000);
+            for (uint32_t n = 0; n < 10; n++)
+                wr16(BEADS_CLOCK + 2 * n, 0);
+            wr16(arm_does(true), REACHES);
+            wr16(arm_does(false), REACHES);
+            brain_next_leg();
+        }
+        charge(0x059E8C, 16);
+    } else if (leg < BRAIN_LAST_LEG)
+        brain_leg(rd32(0x059CD4 + 4 * leg));
+    else { /* beaten, it stays, and once the arms are down they blow up */
+        charge(0x05A2BA, 26);
+        if (rd16(BOSS_STAYS)) {
+            charge(0x05A30A, 16);
+            return;
+        }
+        charge(0x05A2C4, 2 + 30);
+        if (rd16(BOSS_BEATEN) != 1) {
+            charge(0x05A2D0, 2 + 16);
+            return;
+        }
+        charge(0x05A2D2, 68);
+        add16(BOSS_BEATEN, 1);
+        for (uint32_t i = 0; i < BEAD_COUNT; i++) {
+            if (i)
+                charge(0x05A2F4, 2 + 26);
+            charge(0x05A2E8, 32);
+            wr16(PART_SPRITES + 16 * i + FLAGS, 7);
+        }
+        charge(0x05A2FC, 64);
+        wr16(BOSS_STAYS, 1);
+    }
+}
+
+/* $5AD00: its face in the blow's colours, or back in its own if PART_LIT is 2. */
+static void brain_flashes(void)
+{
+    uint16_t lit = rd16(PART_LIT);
+    charge(0x05AD00, 122);
+    if (!lit) {
+        charge(0x05AD0E, 2 + 10);
+        charge(0x05AD62, 116);
+        return;
+    }
+    charge(0x05AD12, 20);
+    for (uint32_t i = 0; i < 9; i++) {
+        uint32_t at = BRAIN_FACE + 0x20 * (i / 3) + 2 * (i % 3);
+        charge(0x05AD1C, 46);
+        charge(lit == 1 ? 0x05AD36 : 0x05AD2E, (lit == 1 ? 0 : 2) + 18);
+        wr16(at, (rd16(at) & 0xFFF) | (lit == 1 ? 0x2000 : 0x1000));
+        charge(0x05AD46, 34);
+        if (i % 3 == 2)
+            charge(0x05AD54, 2 + 20);
+        charge(0x05AD5C, 18);
+    }
+    charge(0x05AD62, -2 + 116);
+}
+
+/* A line of light goes out from it to both sides, or goes away again: the k'th two tiles, but the
+   last on the right only. */
+static void brain_line(uint32_t entry, uint32_t k, uint16_t tile)
+{
+    charge(entry + (k ? 0x1E + 0x12 * (k - 1) : 0), !k ? 120 : k < 6 ? 130 : 236);
+    if (k < 6) {
+        charge(entry + 0x10, 140);
+        wr16(SCROLL2_RAM + 0xAA - 0x20 * k, tile);
+    }
+    wr16(SCROLL2_RAM + 0x12A + 0x20 * k, tile);
+}
+
+/* The dome is gone, and the brain fades by the k'th of six pictures. */
+static void brain_fades(uint32_t k)
+{
+    uint32_t entry = k ? 0x05ABE4 + 0x28 * (k - 1) : 0x05ABB4;
+    charge(entry, 176);
+    draw_map16_2(0x01CEE6 + 0x200 * k, SCROLL2_RAM, 0xC00);
+    charge(entry + 0x1C, k ? 132 : 152);
+    if (!k)
+        wr16(SOUND_REQUEST, 0x22F);
+}
+
+static void brain_next_stage(void)
+{
+    add16(BOSS_BEATEN, 1);
+    wr16(BOSS_CLOCK, 0);
+}
+
+/* How it ends, from stage 3 on, by its clock. */
+static void brain_ends(uint16_t stage, uint16_t clock)
+{
+    static const struct {
+        uint32_t test; /* the original's first one of the clock */
+        uint8_t n, at[7], until;
+        uint32_t look[4]; /* its faces then, if that's what changes */
+    } Stage[10] = {
+        [3] = {0x05A6BC, 4, {1, 0x10, 0x20, 0x30}, 0x38, {0x05A706, 0x05A732, 0x05A75E, 0x05A78A}},
+        [5] = {0x05A814, 4, {1, 8, 0x10, 0x18}, 0x19, {0x05A78A, 0x05A85E, 0x05A88A, 0x05A9EE}},
+        [6] = {0x05A8B6, 7, {1, 2, 4, 6, 8, 0xA, 0xC}, 0x58, {0}},
+        [7] = {0x05A9B0, 3, {1, 8, 0x10}, 0x11, {0x05A9EE, 0x05AA1A, 0x05A78A}},
+        [8] = {0x05AA46, 7, {1, 2, 4, 6, 8, 0xA, 0xC}, 0x30, {0}},
+        [9] = {0x05AB40, 6, {1, 8, 0x10, 0x18, 0x20, 0x28}, 0x80, {0}}};
+    if (stage == 10) { /* the round is over once the picture has faded out */
+        charge(0x05ACAC, 30);
+        if (clock == 1) {
+            charge(0x05ACC4, 50);
+            wr16(FADE_ON, 0);
+            if (rd16(BOSS_TICKS) != BRAIN_LIMIT) { /* it looks for the players, to no end */
+                charge(0x05ACD8, 2 + 34);
+                charge(0x05ACE6, (rd16(PLAYER_SPRITES + TILE) ? 2 : 0) + 34);
+                charge(0x05ACF4, (rd16(PLAYER_SPRITES + 16 + TILE) ? 2 : 0) + 16);
+            } else
+                charge(0x05ACF4, 16);
+            return;
+        }
+        charge(0x05ACB8, 2 + 26);
+        if (rd16(FADE_ON)) {
+            charge(0x05ACC2, 2 + 16);
+            return;
+        }
+        charge(0x05ACF6, 36);
+        wr16(SPECIAL_OVER, 1);
+        return;
+    }
+    if (stage == 4) { /* two faces in turn */
+        charge(0x05A7B6, 42);
+        if (!(clock & 7)) {
+            brain_looks(0x05A78A);
+            return;
+        }
+        charge(0x05A7C6, -2 + 18);
+        if ((clock & 7) == 4) {
+            brain_looks(0x05A7E8);
+            return;
+        }
+        charge(0x05A7CE, 2 + 30);
+        if ((int16_t)clock >= 0x20) {
+            charge(0x05A7DA, 2 + 40);
+            brain_next_stage();
+        }
+        charge(0x05A7E6, 16);
+        return;
+    }
+    uint32_t test = Stage[stage].test;
+    for (uint32_t k = 0; k < Stage[stage].n; k++, test += 0x0C) {
+        charge(test, (k ? 2 : 0) + 30);
+        if (clock != Stage[stage].at[k])
+            continue;
+        if (stage == 9)
+            brain_fades(k);
+        else if (stage == 6)
+            brain_line(0x05A924, k, 0x1FE8);
+        else if (stage == 8)
+            brain_line(0x05AAB4, k, 0);
+        else
+            brain_looks(Stage[stage].look[k]);
+        return;
+    }
+    charge(test, 2 + 30);
+    if ((int16_t)clock >= Stage[stage].until) {
+        charge(test + 0x0C, 2 + (stage == 9 ? 88 : 40));
+        brain_next_stage();
+        if (stage == 9)
+            queue_palette(0, 0x0477BA);
+    }
+    charge(test + (stage == 9 ? 0x2A : 0x18), 16);
+}
+
+/* $5A4F8: its face, by turns, and in the blow's colours for a while after one. Once it's beaten,
+   it blinks in time with the left claw till the beads blow up. */
+static void brain_face(void)
+{
+    static const struct {
+        uint8_t at;
+        uint32_t look;
+    } Turn[4] = {{1, 0x05A64C}, {8, 0x05A664}, {0x10, 0x05A690}, {0x18, 0x05A664}};
+    uint16_t stage = rd16(BOSS_BEATEN);
+    charge(0x05A4F8, 26);
+    if (!rd16(BOSS_ACTS)) {
+        charge(0x05A502, 2 + 60);
+        wr16(BOSS_CLOCK, 0);
+        wr16(BOSS_MOVED, 0);
+        wr16(BOSS_ACTS, 1);
+    }
+    for (uint32_t n = 10; n >= 2; n--) {
+        charge(0x05A516 + 0x0C * (10 - n), (n < 10 ? 2 : 0) + 30);
+        if (stage == n)
+            break;
+    }
+    uint16_t clock = rd16(BOSS_CLOCK);
+    if (stage > 2) {
+        brain_ends(stage, clock);
+        return;
+    }
+    if (stage == 2) {
+        charge(0x05A582, 2 + 30);
+        wr16(PART_LIT, 2);
+    } else {
+        for (uint32_t i = 0; i < 4; i++) {
+            charge(0x05A58E + 0x0C * i, (i ? 2 : 0) + 30);
+            if (clock == Turn[i].at) {
+                brain_looks(Turn[i].look);
+                return;
+            }
+        }
+        charge(0x05A5BE, 2 + 30);
+        if ((int16_t)clock >= 0x20) {
+            charge(0x05A5CA, 2 + 20);
+            wr16(BOSS_CLOCK, 0);
+        }
+        charge(0x05A5D0, 50);
+        wr16(PART_LIT, 0);
+        if (rd16(SPECIAL_HIT) == 0xFFFF) {
+            charge(0x05A5E4, 2 + 30);
+            charge(0x05A632, 42);
+            if (!(rd16(BEAD_ANGLES + 4 * LAST_BEAD) & 2)) {
+                charge(0x05A642, -2 + 30);
+                wr16(PART_LIT, 1);
+            }
+        } else {
+            charge(0x05A5F0, 26);
+            if (!rd16(BRAIN_STRUCK)) {
+                charge(0x05A630, 16);
+                return;
+            }
+            charge(0x05A5FA, 2 + 42);
+            if (!(rd16(BOSS_MOVED) & 2)) {
+                charge(0x05A60C, 2 + 20);
+                wr16(PART_LIT, 1);
+            }
+        }
+    }
+    charge(0x05A614, 18);
+    brain_flashes();
+    charge(0x05A618, 30);
+    if ((int16_t)rd16(BOSS_MOVED) >= 0x10) {
+        charge(0x05A624, 2 + 40);
+        wr16(PART_LIT, 0);
+        wr16(BRAIN_STRUCK, 0);
+    }
+    charge(0x05A630, 16);
+}
+
+/* $599AC */
+void brain_step(void)
+{
+    charge(0x0599AC, 122);
+    if (!rd16(BOSS_ON))
+        brain_start();
+    charge(0x059A58, 18);
+    brain_hit();
+    charge(0x059A5C, 18);
+    arms_due();
+    charge(0x059A60, 18);
+    brain_move();
+    charge(0x059A64, 26); /* nothing sets it in this round */
+    charge(0x059A6E, (rd16(SPAWN_DUE) ? 2 : 0) + 18);
+    brain_face();
+    charge(0x059A72, 130);
+    add16(BOSS_RESTED, 1);
+    add16(BOSS_MOVED, 1);
+    add16(BOSS_CLOCK, 1);
+    add16(SHAPE_CLOCK, 1);
+    add16(FORM_CLOCK, 1);
+    if ((int16_t)rd16(BOSS_TICKS) >= BRAIN_LIMIT) {
+        charge(0x059A9C, 2 + 50);
+        wr16(SPECIAL_HIT, 0xFFFF);
+        wr16(SPECIAL_TIME, 0);
+    } else {
+        charge(0x059AB0, 30);
+        if (rd16(SPECIAL_HIT) != 0xFFFF) {
+            charge(0x059ABC, 2 + 20);
+            add16(BOSS_TICKS, 1);
+        }
+    }
+    charge(0x059AC2, 50);
+    add16(SPECIAL_SHARE, 1);
+    if ((int16_t)rd16(SPECIAL_SHARE) >= 4) {
+        charge(0x059AD4, 2 + 20);
+        wr16(SPECIAL_SHARE, 0);
+    }
+    charge(0x059ADC, 116);
+}
+
+/* $59C0E: ROD_HIT for a bead, by what its sprite of the last tick touched, but not for a while
+   after a blow. The original's check that it's there at all is left out. */
+static void bead_touched(uint32_t a)
+{
+    charge(0x059C0E, 146);
+    wr16(ROD_HIT, 0);
+    if (rd16(SPECIAL_HIT) != 0xFFFF) {
+        charge(0x059C26, 2 + 26);
+        if (!rd16(BRAIN_STRUCK)) {
+            charge(0x059C30, 2 + 18);
+            charge(0x059C3A, 22);
+            if (rd16(a) != 0xFFFF) { /* their sprites go from the last one down */
+                uint32_t was = PART_SPRITES_WERE + 0x130 - (uint16_t)((rd16(a) - 1) << 4);
+                uint16_t hit = rd16(was + HIT);
+                charge(0x059C42, 2 + 66);
+                charge(0x059C58, 22);
+                if (hit) {
+                    charge(0x059C60, 2 + 78);
+                    wr16(SOUND_REQUEST, 0x32E);
+                    wr16(ROD_HIT, 1);
+                    rod_whose(0x059C80, 0x059C88, 0x059C92, a, hit);
+                    charge(0x059C98, 56);
+                    wr16(BRAIN_STRUCK, 1);
+                    wr16(BOSS_MOVED, 0);
+                    wr16(was + HIT, 0);
+                }
+            }
+        }
+    }
+    charge(0x059CAA, 116);
+}
+
+/* What a bead's turn starts with: returns its sprite. */
+static uint32_t bead_start(uint32_t blk, unsigned c, uint32_t a)
+{
+    uint32_t s = rd32(SPECIAL_NEXT);
+    charge(blk, c);
+    add16(SPECIAL_DRAWN, 1);
+    bead_touched(a);
+    return s;
+}
+
+static void bead_drawn(uint32_t a)
+{
+    wr16(a, rd16(SPECIAL_DRAWN));
+    add32(SPECIAL_NEXT, 0u - 16);
+}
+
+/* $5D95C: which bead it is. */
+static uint32_t bead_index(uint32_t a)
+{
+    uint32_t i = 0;
+    charge(0x05D95C, 48);
+    for (; object(i) != a; i++) {
+        charge(0x05D968, 16);
+        charge(0x05D96E, 2 + 30);
+    }
+    charge(0x05D968, 16);
+    charge(0x05D978, 68);
+    wr16(BEAD_N, (uint16_t)i);
+    return i;
+}
+
+/* The end of what follows, $5AF66 and $5D8DC: whether that was the light's last tick. */
+static bool light_over(uint32_t blk)
+{
+    charge(blk, 30);
+    if ((int16_t)rd16(ARMS_LIT) < 0x50)
+        return false;
+    charge(blk + 0x0C, 2 + 20);
+    wr16(ARMS_LIT, 0);
+    charge(blk + 0x12, 16);
+    return true;
+}
+
+/* From blk, laid out alike in $5AF34 and in $5D7EE: a bead blinks for a while after a blow, by
+   that bit of the clock. */
+static void bead_blinks(uint32_t blk, uint32_t s, uint16_t bit)
+{
+    bool lit = false;
+    charge(blk, 26);
+    if (rd16(ARMS_LIT)) {
+        lit = rd16(BOSS_CLOCK) & bit;
+        charge(blk + 0x0A, 2 + 62);
+        add16(ARMS_LIT, 1);
+        charge(blk + (lit ? 0x22 : 0x2C), lit ? 2 + 26 : 16);
+        if (light_over(blk + 0x32))
+            lit = false;
+    } else
+        charge(blk + 0x44, 16);
+    wr16(s + FLAGS, lit ? 6 : 7);
+}
+
+/* From $5AE5E and $5AECE, for the right arm and the left: its colours. An arm that's struck blinks
+   in time with its claw, and so do both once the brain is beaten. */
+static void bead_colours(uint32_t i, uint32_t s)
+{
+    bool right = i & 1, blinks = rd16(SPECIAL_HIT) == 0xFFFF;
+    uint32_t blk = right ? 0x05AE5E : 0x05AECE;
+    charge(blk, (right ? 2 : 0) + 26);
+    if (rd16(ARMS_LONG)) {
+        charge(blk + 0x0A, 2 + 18);
+        bead_blinks(0x05AF34, s, 2);
+        charge(0x05AF7E, 16);
+        charge(blk + 0x0E, 10);
+        return;
+    }
+    charge(blk + 0x12, 30);
+    if (blinks)
+        charge(blk + 0x1E, 2 + 30); /* a test for the stages when the beads are gone */
+    else {
+        charge(blk + 0x2A, 30);
+        blinks = rd16(arm_does(right)) == DRAWS_IN;
+        if (blinks) {
+            charge(blk + 0x36, 2 + 38);
+            add16(ARMS_LIT, 1);
+            light_over(0x05AF66);
+            charge(0x05AF7E, 16);
+        }
+    }
+    bool lit = false;
+    if (blinks) {
+        charge(blk + 0x40, 42);
+        lit = !(rd16(BEAD_ANGLES + (right ? 0 : 4) + 8 * 9) & 2);
+    }
+    if (lit) {
+        charge(blk + 0x52, 2 + (right ? 40 : 26));
+        if (right)
+            charge(0x05AEC0, (i == LAST_BEAD ? 2 : 0) + 10);
+    } else
+        charge(right ? 0x05AEC4 : 0x05AF2A, 26);
+    wr16(s + FLAGS, lit ? 6 : 7);
+}
+
+/* From $5AF80: its tile, or none while it isn't out. */
+static void bead_tile(uint32_t i, uint32_t s)
+{
+    uint32_t n = i / 2;
+    for (uint32_t k = 0; k <= n; k++)
+        charge(0x05AF80 + 0x0A * k, (k ? 2 : 0) + 24);
+    if (i == LAST_BEAD - 1)
+        charge(0x05AFE4, 2 + 10);
+    if (n < 3) {
+        uint32_t blk = 0x05AFE8 + 0x1C * n;
+        bool out = rd16(n ? BEADS_ON + 2 * (n - 1) : FIRST_SHOWN);
+        charge(blk, 26);
+        charge(blk + (out ? 0x12 : 0x0A), (out ? 0 : 2) + 26);
+        wr16(s + TILE, out ? 0xCE2 : 0);
+        return;
+    }
+    uint32_t blk = n < 9 ? 0x05B03C + 0x26 * (n - 3) : i == LAST_BEAD ? 0x05B120 : 0x05B14E;
+    bool out = rd16(OTHERS_SHOWN);
+    charge(blk, 26);
+    if (!out) {
+        charge(blk + 0x0A, 2 + 26);
+        out = rd16(BEADS_ON + 2 * (n - 1));
+    }
+    if (!out) {
+        charge(blk + 0x14, 2 + 26);
+        wr16(s + TILE, 0);
+        return;
+    }
+    charge(blk + 0x1C, n < 9 ? 26 : 46);
+    wr16(s + TILE, n < 6 ? 0xCCC : n < 9 ? 0xCCB : i == LAST_BEAD ? 0xCE3 : 0xCE4);
+    if (n == 9)
+        wr16(OTHERS_SHOWN, 0xFFFF);
+}
+
+/* Where the original has the code for the beads of each n, a copy for each: from entry on, where
+   it sees how far the right one and the left one reach, and which way each of them swings. Those
+   parts are laid out alike. */
+static const struct bead_code {
+    uint32_t entry;
+    uint16_t reach[2], swing[2]; /* the left one's first */
+} Bead[10] = {{0x05B3F6, {0, 0}, {0x206, 0x128}},       {0x05B6B0, {0xD2, 0x30}, {0x27C, 0x192}},
+              {0x05B9E0, {0xD2, 0x30}, {0x27C, 0x192}}, {0x05BD10, {0xD2, 0x30}, {0x27C, 0x192}},
+              {0x05C040, {0xD2, 0x30}, {0x27C, 0x192}}, {0x05C370, {0xD2, 0x30}, {0x27C, 0x192}},
+              {0x05C6A0, {0xD2, 0x30}, {0x27C, 0x192}}, {0x05C9D0, {0xD6, 0x30}, {0x284, 0x19A}},
+              {0x05CD08, {0xE2, 0x40}, {0x28C, 0x1A2}}, {0x05D048, {0x148, 0x40}, {0x362, 0x222}}};
+
+/* $5D4A0: whether every bead is straight down. */
+static bool beads_level(void)
+{
+    uint16_t all = 0;
+    for (uint32_t i = 0; i < BEAD_COUNT; i++)
+        all |= rd16(BEAD_ANGLES + 4 * i);
+    charge(0x05D4A0, 342);
+    if (all == 0xC0)
+        charge(0x05D522, 2 + 8);
+    charge(0x05D526, 16);
+    return all == 0xC0;
+}
+
+/* The claws have the say over their arm while it draws in, from blk: true if this one goes on
+   with that. If not, it's all the way in, and the arm reaches out again. Or the arms are to come
+   off, which they do once all is level. *blk is where the rest is, if it were a bead like the
+   others. */
+static bool claw_draws_in(bool right, uint32_t *blk, uint32_t s)
+{
+    uint32_t at = *blk, does = arm_does(right);
+    bool in = (int16_t)rd16(BEAD_REACH + 8 * 8 + (right ? 0 : 4)) == 8;
+    charge(at + 0x44, 30);
+    if (!right) {
+        *blk += 0x1A;
+        if (!in)
+            return true;
+        charge(at + 0x50, 2 + 30);
+        if (rd16(does) == COMES_OFF)
+            charge(at + 0x66, 10);
+        else {
+            charge(at + 0x5C, 2 + 30);
+            wr16(does, REACHES);
+        }
+        return false;
+    }
+    *blk += 0x66;
+    if (rd16(does) != COMES_OFF) {
+        charge(at + 0x50, 2 + 30);
+        if (!in)
+            return true;
+        charge(at + 0x5C, 2 + 50);
+        wr16(does, REACHES);
+        wr16(ARMS_LIT, 0);
+        return false;
+    }
+    charge(at + 0x6C, 18);
+    bool level = beads_level();
+    charge(at + 0x70, 14);
+    if (!level)
+        return true;
+    charge(at + 0x76, 2 + 26);
+    if (!rd16(ARMS_FLY)) {
+        charge(at + 0x80, 2 + 146);
+        wr16(ARMS_FLY, 1);
+        wr16(ARMS_LIT, 0);
+        wr16(FLIGHT_Y, rd16(s + Y));
+        wr16(FLIGHT_X, rd16(s + X));
+        wr16(FLIGHT_X_2, (uint16_t)(rd16(s + X) - 0x10));
+        beads_do(0x05D664, BEAD_FLIES);
+    }
+    charge(at + 0xB2, 10);
+    return false;
+}
+
+/* How far a bead reaches: out to $C for n = 1, and 4 more for each on from there, or in to 8. The
+   original's copies differ. The left one's for n = 2 draws in by both speeds at once. For n = 8
+   and 9 the left one goes by what the right arm does. And while the right one's for n = 2 or 8 is
+   still at 0, it goes on into the left one's code, and has that one's reach. */
+static void bead_reaches(uint32_t n, bool right, unsigned extra, uint32_t s)
+{
+    uint32_t blk = Bead[n].entry + Bead[n].reach[right],
+             reach = BEAD_REACH + 8 * (n - 1) + 4 * !right;
+    int16_t far = (int16_t)(8 + 4 * n);
+    bool slip = n == 2 && !right, in;
+    charge(blk, extra + 26);
+    if (!rd16(arm_does(right))) {
+        in = false;
+        charge(blk + 0x0A, 2 + 26);
+        if (!rd16(ARMS_LONG)) {
+            charge(blk + 0x14, 2 + 30);
+            if ((int16_t)rd16(reach) != far) {
+                charge(blk + 0x20, 2 + 66);
+                add32(reach, 0x2000);
+                if ((int16_t)rd16(reach) >= far) {
+                    charge(blk + 0x36, 2 + 38);
+                    wr32(reach, (uint32_t)far << 16);
+                }
+            }
+        }
+        if (n == 9)
+            blk += right ? 0x66 : 0x1A;
+    } else if (n == 9) {
+        in = claw_draws_in(right, &blk, s);
+        extra = 0;
+    } else {
+        charge(blk + 0x44, 30);
+        in = rd16(reach) != 8;
+        extra = 2;
+    }
+    if (in) {
+        bool off = rd16(arm_does(right || n >= 8)) == COMES_OFF;
+        charge(blk + 0x50, extra + 30);
+        if (off) {
+            charge(blk + 0x5C, 2 + 46);
+            add32(reach, 0u - 0x10000);
+        }
+        if (!off || slip) {
+            charge(blk + 0x6A, slip ? 66 : 36);
+            add32(reach, 0u - 0x8000);
+        }
+        if (!slip)
+            charge(blk + 0x74, 30);
+        if ((int16_t)rd16(reach) <= 8) {
+            charge(blk + 0x80, 2 + (n == 7 ? 38 : 28));
+            wr32(reach, 0x80000);
+        }
+    }
+    charge(blk + (n == 7 ? 0x8E : 0x8A), right ? 66 : 56);
+    wr16(BEAD_WIDE, rd16(reach));
+    wr16(BEAD_HIGH, rd16(reach));
+    if (right && (n == 2 || n == 8) && (int16_t)rd16(reach) <= 0)
+        bead_reaches(n, false, 2, s);
+}
+
+/* The right claw is down again, and with it the arms: once the brain is beaten, that's when it
+   can end. If they were to stay long, they fly up after the third time. True if they do. */
+static bool claw_down(uint32_t blk)
+{
+    charge(blk, 30);
+    if (rd16(SPECIAL_HIT) == 0xFFFF) {
+        charge(blk + 0x0C, 2 + 20);
+        wr16(BOSS_BEATEN, 1);
+    }
+    charge(blk + 0x14, 26);
+    if (!rd16(ARMS_LONG))
+        return false;
+    charge(blk + 0x1E, 2 + 50);
+    add16(ARMS_LONG, 1);
+    if (rd16(ARMS_LONG) != 4)
+        return false;
+    charge(blk + 0x4A, 114);
+    beads_do(0x05D664, BEAD_FLIES);
+    charge(blk + 0x52, 116);
+    return true;
+}
+
+/* A bead's angle moves on, from blk: from straight down to the side and back. The right one says
+   when the two turn. The left one waits for it at the side. */
+static void bead_swings(uint32_t n, bool right, unsigned extra)
+{
+    uint32_t blk = Bead[n].entry + Bead[n].swing[right], angle = BEAD_ANGLES + 8 * n + 4 * !right;
+    uint32_t tired = BEAD_TIRED + 4 * n + 2 * !right, done = blk + (right ? 0xC0 : 0xA8);
+    bool back = rd16(BEADS_BACK + 2 * n), beaten = rd16(BOSS_BEATEN) == 1;
+    charge(blk, extra + 26);
+    extra = 0;
+    if (!back) {
+        bool less = false;
+        uint32_t test = blk + 0x20;
+        charge(blk + 0x0A, 2 + 66);
+        add32(angle, right ? 0u - 0x20000 : 0x20000);
+        if (beaten) {
+            charge(blk + (right ? 0x4C : 0x44), 30);
+            less = rd16(tired) == 0xFFFF;
+        }
+        if (less)
+            test = blk + (right ? 0x56 : 0x4E);
+        int32_t to = right ? (less ? 0xA00000 : 0x600000) : less ? 0xE00000 : 0x1200000;
+        charge(test, (less ? -2 : beaten ? 0 : 2) + 38);
+        if (right ? (int32_t)rd32(angle) <= to : (int32_t)rd32(angle) >= to) {
+            charge(test + 0x0E, 2 + (right ? 48 : 28));
+            if (right)
+                wr16(BEADS_BACK + 2 * n, 0xFFFF);
+            wr32(angle, (uint32_t)to);
+        }
+        done = test + (right ? 0x20 : 0x18);
+    } else {
+        blk += right ? 0x82 : 0x72;
+        charge(blk, 74);
+        add32(angle, right ? 0x20000 : 0u - 0x20000);
+        if (right ? (int32_t)rd32(angle) >= 0xC00000 : (int32_t)rd32(angle) <= 0xC00000) {
+            bool claw = right && n == 9;
+            charge(blk + 0x18, 2 + (claw ? 106 : right ? 78 : 58));
+            if (right)
+                wr16(BEADS_BACK + 2 * n, 0);
+            wr32(angle, 0xC00000);
+            if (claw)
+                wr16(BEAD_ANGLE, 0xC0);
+            if (beaten) {
+                charge(blk + (claw ? 0x40 : right ? 0x36 : 0x2E), 2 + 20);
+                wr16(tired, 0xFFFF);
+            }
+            if (claw) {
+                if (claw_down(blk + 0x48))
+                    return;
+                extra = rd16(ARMS_LONG) ? 2 : 0;
+            }
+        }
+        if (right && n == 9)
+            done = blk + 0x78;
+    }
+    charge(done, extra + 44);
+    wr16(BEAD_ANGLE, rd16(angle));
+}
+
+/* $5B398: the angle and the circle of the i'th bead for this turn. They come out one after the
+   other, and wait for the others straight down when the arms are to come off. */
+static void bead_moves(uint32_t i, uint32_t a, uint32_t s)
+{
+    uint32_t n = i / 2, entry = Bead[n].entry;
+    bool right = i & 1, off;
+    uint32_t swing = entry + Bead[n].swing[right], angle = BEAD_ANGLES + 8 * n + 4 * !right;
+    for (uint32_t k = 0; k <= n && k < 9; k++)
+        charge(0x05B398 + 0x0A * k, (k ? 2 : 0) + 24);
+    if (n == 9)
+        charge(0x05B3F2, 2 + 10);
+    if (n == 0) {
+        charge(0x05B3F6, 30);
+        charge(0x05B402, 2 + 50);
+        add16(BEADS_CLOCK, 1);
+        uint16_t clock = rd16(BEADS_CLOCK);
+        if ((int16_t)clock >= 0x12C) {
+            charge(0x05B414, 2 + 20);
+            wr16(FIRST_SHOWN, 1);
+        }
+        uint32_t k = 1;
+        for (; k < 10; k++) {
+            charge(0x05B410 + 0x0C * k, (k > 1 ? 2 : 0) + 30);
+            if (clock == 8 * k)
+                break;
+        }
+        charge(k < 10 ? 0x05B480 + 0x0C * k : 0x05B488, k < 10 ? 30 : 2 + 10);
+        if (k < 10)
+            wr16(BEADS_ON + 2 * (k - 1), 1);
+        charge(0x05B4F8, 64);
+        wr16(BEAD_WIDE, 8);
+        wr16(BEAD_HIGH, 8);
+        if (right)
+            charge(0x05B512, 2 + 30);
+    } else {
+        charge(entry, 26);
+        if (!rd16(BEADS_ON + 2 * (n - 1))) {
+            charge(entry + 0x0A, 2 + (n < 8 ? 84 : 92));
+            wr16(BEAD_WIDE, 0x10);
+            wr16(BEAD_HIGH, 8);
+            wr16(BEAD_ANGLE, rd16(BEAD_ANGLES + 8 * n));
+            if (n >= 8) {
+                if (!right) {
+                    charge(entry + 0x2E, 2 + 20);
+                    add16(a + O_X, (uint16_t)-0x10);
+                }
+                charge(entry + 0x34, 16);
+            }
+            return;
+        }
+        charge(entry + Bead[n].reach[1] - 0x0A, 24);
+        bead_reaches(n, right, right ? 2 : 0, s);
+        charge(entry + Bead[n].swing[1] - 0x22, 24);
+        if (right)
+            charge(swing - 0x18, 2 + 30);
+    }
+    if (!right) {
+        charge(swing - (n ? 0x1E : 0x12), 50);
+        add16(a + O_X, (uint16_t)-0x10);
+    }
+    off = rd16(arm_does(false)) == COMES_OFF;
+    if (n && off)
+        charge(swing - 0x0C, 2 + 30);
+    if (off && (!n || rd16(angle) == 0xC0)) {
+        charge(swing + (right ? 0x40 : 0x38), 44);
+        wr16(BEAD_ANGLE, rd16(angle));
+        return;
+    }
+    bead_swings(n, right, n && !off ? 0 : 2);
+}
+
+/* $5B2CC: where that puts it, from the middle of the brain. */
+static void bead_place(uint32_t i, uint32_t a, uint32_t s)
+{
+    charge(0x05B2CC, 18);
+    bead_moves(i, a, s);
+    uint16_t at = rd16(BEAD_ANGLE) & 0xFF;
+    charge(0x05B2D0, 98);
+    if (at >= 0x80)
+        charge(0x05B2F0, -2 + 16);
+    for (uint32_t axis = 0; axis < 2; axis++) {
+        uint32_t blk = axis ? 0x05B360 : 0x05B2F8, to = a + (axis ? O_Y : O_X);
+        uint32_t d = axis ? sine(0x05B350, at) : cosine(at < 0x80 ? at : 0x100u - at);
+        charge(blk, 94);
+        charge(blk + 0x16, (d & 0xF0000000 ? 2 : 0) + 36);
+        d = swing_times(d, rd16(axis ? BEAD_HIGH : BEAD_WIDE));
+        charge(blk + 0x22, axis ? 78 : 164);
+        wr32(to, ((uint32_t)rd16(to) << 16) - d);
+    }
+}
+
+/* $5B238: they all blow up, the claws first. */
+static void beads_blow_up(void)
+{
+    charge(0x05B238, 16);
+    for (uint32_t i = 0; i < BEAD_COUNT; i++) {
+        uint32_t a = object(i);
+        charge(i & 1 ? 0x05B24C : 0x05B240, i & 1 ? 58 : 42);
+        wr32(a + O_STEP, BEAD_BLOWS_UP);
+        charge(0x05B2AC, 96);
+        for (uint32_t w = O_CLOCK; w <= O_FRAME; w += 2)
+            wr16(a + w, 0);
+        wr16(a + O_WHO, 0);
+        if (i & 1)
+            charge(0x05B25E, 38);
+    }
+    charge(0x05B26C, -2 + 32);
+    for (uint32_t i = 0; i < BEAD_COUNT; i++) {
+        charge(0x05B27C, 80);
+        wr16(object(i) + O_N, rd16(0x05B298 + 2 * (i / 2)));
+    }
+    charge(0x05B296, -2 + 16);
+}
+
+/* The noise and the points for a player's blow to a bead. The original looks here whether the brain
+   is beaten, but then bead_touched finds no blow. */
+static void bead_struck(uint32_t blk, uint32_t a)
+{
+    charge(blk, 2 + 30);
+    charge(blk + 0x0C, 2 + 40);
+    wr16(SOUND_REQUEST, 0x342);
+    charge(0x04D882, 22);
+    object_points(a, 0x100);
+}
+
+static void blow_over(uint32_t blk)
+{
+    charge(blk, 60);
+    wr16(SPECIAL_HIT, 0);
+    wr16(BLOW_LANDED, 0);
+    wr16(ROD_HIT, 0);
+}
+
+/* $5AD68 */
+static void bead_on_arm(uint32_t a)
+{
+    uint32_t i = (a - OBJECTS) / 0x20;
+    charge(0x05AD68, 30);
+    if ((int16_t)rd16(BOSS_LEG) < 2) {
+        charge(0x05B224, 16);
+        return;
+    }
+    charge(0x05AD74, 2 + 30);
+    if (rd16(BOSS_BEATEN) == 2) {
+        charge(0x05AD80, 2 + 24);
+        if (i == LAST_BEAD)
+            beads_blow_up();
+        else
+            charge(0x05AD8A, 2 + 16);
+        return;
+    }
+    uint32_t s = bead_start(0x05AD8C, 154, a);
+    bool beaten = rd16(SPECIAL_HIT) == 0xFFFF;
+    charge(0x05ADA0, 30);
+    charge(beaten ? 0x05ADAC : 0x05ADB4, beaten ? 2 + 22 : 12);
+    wr16(s + TYPE, beaten ? 0 : 0x8071);
+    charge(0x05ADB8, 130);
+    wr32(s + BOXES, 0x020834);
+    wr16(a + O_X, (0x78 - rd16(BOSS_X)) & 0xFF);
+    wr16(a + O_Y, (0x60 - rd16(BOSS_Y)) & 0xFF);
+    bead_place(i, a, s);
+    charge(0x05ADE8, 80);
+    place(a, s);
+    for (uint32_t k = 1; k < 10 && (i & 1 || k <= i / 2); k++) /* whether it's one of the left's */
+        charge(0x05ADFA + 0x0A * k, 2 + 24);
+    bead_colours(i, s);
+    bead_tile(i, s);
+    charge(0x05B17C, 82);
+    bead_drawn(a);
+    if (rd16(ROD_HIT)) {
+        bead_struck(0x05B196, a);
+        charge(0x05B1B0, 40);
+        add16(BRAIN_BLOWS, 1);
+        uint16_t limit = boss_limit();
+        charge(0x05B1BC, 26);
+        if ((int16_t)limit <= (int16_t)rd16(BRAIN_BLOWS)) {
+            charge(0x05B226, 50);
+            brain_beaten();
+        } else {
+            charge(0x05B1C6, 2 + 86);
+            wr16(ARMS_LIT, 1);
+            if (!rd16(ARMS_OFF)) { /* that arm draws in */
+                charge(0x05B1E4, 2 + 18);
+                bool right = bead_index(a) & 1;
+                charge(0x05B1E8, 34);
+                charge(right ? 0x05B1F6 : 0x05B202, (right ? 2 : 0) + 30);
+                wr16(arm_does(right), DRAWS_IN);
+            }
+            blow_over(0x05B20E);
+        }
+    }
+    charge(0x05B220, 100);
+    charge(0x05B224, 16);
+}
+
+/* The start of a flight: all from where the claws were. */
+static void flight_start(void)
+{
+    static const struct {
+        uint32_t blk, from, to, n;
+    } Fill[3] = {{0x05D826, FLIGHT_Y, FLIGHT_YS, 11}, /* one too many, which the next one mends */
+                 {0x05D84C, FLIGHT_X, FLIGHT_XS, 10},
+                 {0x05D872, FLIGHT_X_2, FLIGHT_XS + 0x28, 10}};
+    charge(0x05D7F8, 2 + 146);
+    for (uint32_t w = 0x0F5F54; w <= 0x0F5F60; w += 2) /* all of these are only kept */
+        if (w != BEAD_N)
+            wr16(w, 0);
+    for (uint32_t f = 0; f < 3; f++) {
+        for (uint32_t i = 0; i < Fill[f].n; i++) {
+            if (i)
+                charge(Fill[f].blk + 0x08, 2 + 26);
+            charge(Fill[f].blk, 28);
+            wr32(Fill[f].to + 4 * i, (uint32_t)rd16(Fill[f].from) << 16);
+        }
+        charge(Fill[f].blk + 0x10, f < 2 ? 50 : 16);
+    }
+    for (uint32_t i = 0; i < 10; i++) {
+        charge(0x05D88A, 34);
+        wr16(0x0F5F62 + 2 * i, 0);
+    }
+    charge(0x05D894, -2 + 28);
+    uint16_t spread = game_random(8);
+    charge(0x05D89E, 36);
+    wr16(FLIGHT_SPREAD, spread);
+    add16(FLIGHT_ON, 1);
+}
+
+/* $5DC34: a bead comes down. Once the last claw is at the ground, they turn. Or if they're to stay
+   long, that's how far each reaches now, and they're arms again. */
+static void bead_falls(uint32_t i, uint32_t s)
+{
+    uint32_t y = FLIGHT_YS + 4 * (i / 2);
+    unsigned extra = 0;
+    charge(0x05DC34, 274);
+    add32(y, rd32(0x05DDAC + 4 * (i / 2)));
+    wr16(s + Y, rd16(y));
+    if ((int16_t)rd16(y) >= 0xE0) {
+        charge(0x05DC6E, 2 + 30);
+        if (i == LAST_BEAD) {
+            charge(0x05DC7A, 2 + 74);
+            wr16(0x0F5F60, rd16(0x0F5F5E));
+            add16(ARMS_WAY, 1);
+            extra = 2;
+            if (rd16(ARMS_LONG)) {
+                uint16_t top = (0x60 - rd16(BOSS_Y)) & 0xFF;
+                charge(0x05DC9A, 30);
+                beads_do(0x059B44, BEAD_SWINGS);
+                charge(0x05DCA2, 72);
+                for (uint32_t k = 0; k < 18; k++) { /* their sprites are in that order too */
+                    if (k)
+                        charge(0x05DCD2, 2 + 42);
+                    charge(0x05DCC4, 40);
+                    wr16(BEAD_REACH + 4 * (17 - k),
+                         (uint16_t)(rd16(PART_SPRITES + 16 * k + Y) - top));
+                }
+                charge(0x05DCE0, 38);
+                wr16(arm_does(true), REACHES);
+                wr16(arm_does(false), REACHES);
+                extra = 0;
+            }
+        }
+    }
+    charge(0x05DC94, extra + 116);
+}
+
+/* $5DCE8: and up again, for the next flight or for good. */
+static void bead_rises(uint32_t i, uint32_t s)
+{
+    uint32_t y = FLIGHT_YS + 4 * (i / 2);
+    charge(0x05DCE8, 286);
+    add32(y, 0u - rd32(0x05DDAC + 4 * (i / 2)));
+    wr16(s + Y, rd16(y));
+    if ((int16_t)rd16(FLIGHT_Y) >= (int16_t)rd16(y)) {
+        charge(0x05DD26, 2 + 54);
+        wr16(s + Y, rd16(FLIGHT_Y));
+        if (i == LAST_BEAD) {
+            charge(0x05DD3A, 2 + 46);
+            add16(ARMS_FLIGHTS, 0xFFFF);
+            wr16(FLIGHT_ON, 0);
+            if (rd16(ARMS_FLIGHTS)) {
+                charge(0x05DD4A, 2 + 90);
+                wr16(ARMS_OFF, 1);
+                wr16(ARMS_WAY, 1);
+                wr16(ARMS_FLY, 1);
+            } else {
+                charge(0x05DD6C, 30);
+                if ((int16_t)rd16(ARMS_LONG) >= 4) {
+                    charge(0x05DD78, 2 + 24);
+                    for (uint32_t k = 0; k < 18; k++) {
+                        if (k)
+                            charge(0x05DD90, 2 + 26);
+                        charge(0x05DD84, 36);
+                        wr32(BEAD_REACH + 4 * k, 0x80000);
+                    }
+                }
+                charge(0x05DD98, 40);
+                wr16(ARMS_HOME, 1);
+            }
+        }
+    }
+    charge(0x05DDA6, 116);
+}
+
+/* $5DDD4 and $5DE22: to the right or to the left, by how far they fly apart. */
+static void bead_spreads(uint32_t entry, uint32_t i, uint32_t s)
+{
+    static const uint8_t Table[8] = {0, 1, 2, 3, 4, 5, 5, 6}; /* which one each goes by */
+    uint32_t spread = rd16(FLIGHT_SPREAD), x = FLIGHT_XS + 0x28 * (i & 1) + 4 * (i / 2);
+    bool long_ones = rd16(ARMS_LONG);
+    charge(entry, 150);
+    charge(0x05DE70, 26);
+    if (long_ones)
+        spread = 0;
+    else
+        for (uint32_t k = 0; k <= spread; k++)
+            charge(0x05DE7A + 0x0C * k, 2 + 30);
+    uint32_t table = Table[spread], d = rd32(0x05DF12 + 0x28 * table + 4 * (i / 2));
+    charge(0x05DEDA + 8 * table, 28);
+    charge(entry + 0x14, 66);
+    charge(entry + (i & 1 ? 0x34 : 0x2A), i & 1 ? 12 : 2 + 22);
+    charge(entry + 0x3A, 182);
+    add32(x, entry == 0x05DDD4 ? d : 0u - d);
+    wr16(s + X, rd16(x));
+}
+
+/* $5D7EE: a tick of a flight. The arms go apart on the way down, and come together again. */
+static void bead_flight(uint32_t a, uint32_t s)
+{
+    charge(0x05D7EE, 26);
+    if (!rd16(FLIGHT_ON))
+        flight_start();
+    bead_blinks(0x05D8AA, s, 4);
+    charge(0x05D8F4, 18);
+    uint32_t i = bead_index(a);
+    charge(0x05D8F8, 64);
+    bool up = rd16(ARMS_WAY) == 2, left = !(i & 1);
+    uint32_t blk = 0x05D98C + 0x44 * (i / 2), way = blk + (up ? 0x28 : 0x0C);
+    charge(i / 2 ? blk : 0x05D984, i / 2 ? 30 : 46);
+    charge(way, (up ? 0 : 2) + 18);
+    if (up)
+        bead_rises(i, s);
+    else
+        bead_falls(i, s);
+    charge(way + 0x04, 30);
+    charge(way + (left ? 0x16 : 0x10), (left ? 0 : 2) + 18);
+    bead_spreads(left == up ? 0x05DE22 : 0x05DDD4, i, s);
+    charge(way + (left ? 0x1A : 0x14), 16);
+}
+
+/* $5D692. A blow does nothing to the arm here, but it counts, though never as the last one. */
+static void bead_off_arm(uint32_t a)
+{
+    charge(0x05D692, 26);
+    if (!rd16(ARMS_OFF)) {
+        charge(0x05D69C, 2 + 16);
+        return;
+    }
+    charge(0x05D69E, 26);
+    if (!rd16(ARMS_FLY)) {
+        charge(0x05D6A8, 2 + 16);
+        return;
+    }
+    uint32_t s = rd32(SPECIAL_NEXT);
+    wr16(PART_SPRITES + TILE, 0xCE4); /* the claws, whichever has its turn */
+    wr16(PART_SPRITES + 16 + TILE, 0xCE3);
+    bead_start(0x05D6AA, 214, a);
+    charge(0x05D6D6, 112);
+    wr16(s + TYPE, 0x8071);
+    wr32(s + BOXES, 0x020834);
+    bead_flight(a, s);
+    charge(0x05D6F8, 82);
+    bead_drawn(a);
+    if (rd16(ROD_HIT)) {
+        bead_struck(0x05D712, a);
+        charge(0x05D72C, 106);
+        add16(BRAIN_BLOWS, 1);
+        wr16(ARMS_LIT, 1);
+        blow_over(0x05D77A);
+    }
+    charge(0x05D78C, 26);
+    if (rd16(ARMS_HOME)) {
+        static const uint32_t Clear[] = {ARMS_LEVEL, ARMS_WAY,     ARMS_OFF, ARMS_LONG,
+                                         ARM_DOES,   ARM_DOES + 2, ARMS_FLY, ARMS_HOME};
+        charge(0x05D796, 2 + 24);
+        for (uint32_t n = 0; n < 10; n++) {
+            charge(0x05D7A2, 28);
+            wr16(BEADS_CLOCK + 2 * n, 0);
+        }
+        charge(0x05D7A8, -2 + 18);
+        beads_do(0x059B44, BEAD_SWINGS);
+        charge(0x05D7AC, 160);
+        for (uint32_t i = 0; i < sizeof Clear / sizeof *Clear; i++)
+            wr16(Clear[i], 0);
+    }
+    charge(0x05D7DC, 116);
+}
+
+/* $5E02A: a bead blows up, once its wait is over. The first one that's done ends it for all. */
+static void bead_blows_up(uint32_t a)
+{
+    uint32_t s = rd32(SPECIAL_NEXT);
+    charge(0x05E02A, 174);
+    add16(SPECIAL_DRAWN, 1);
+    wr16(s + FLAGS, 7);
+    if (rd16(a + O_N)) {
+        charge(0x05E048, 2 + 26);
+        add16(a + O_N, 0xFFFF);
+    } else {
+        unsigned extra = 0;
+        charge(0x05E050, 58);
+        add16(a + O_CLOCK, 1);
+        add16(a + O_TICKS, 1);
+        if ((int16_t)rd16(a + O_TICKS) >= 0x30) {
+            charge(0x05E0CE, 76);
+            add16(BOSS_BEATEN, 1);
+            wr16(BOSS_CLOCK, 0);
+            wr16(BOSS_MOVED, 0);
+            for (uint32_t i = 0; i < BEAD_COUNT; i++) {
+                if (!(i & 1))
+                    charge(0x05E0E8, 78);
+                wr16(object(i), 0);
+            }
+            charge(0x05E104, -2 + 10);
+            charge(0x05E0C0, 116);
+            return;
+        }
+        charge(0x05E062, 2 + 26);
+        bool shows = (int16_t)rd16(a + O_FRAME) < 4;
+        if (shows) {
+            charge(0x05E06C, 2 + 30);
+            if (rd16(a + O_CLOCK) & 2) {
+                charge(0x05E078, 2 + 58);
+                wr16(a + O_CLOCK, 0);
+                add16(a + O_FRAME, 1);
+                if (rd16(a + O_FRAME) == 1) {
+                    charge(0x05E08C, 2 + 20);
+                    wr16(SOUND_REQUEST, 0x22F);
+                }
+                charge(0x05E094, 26);
+                shows = (int16_t)rd16(a + O_FRAME) < 4;
+                extra = 2;
+            }
+        }
+        if (shows) {
+            charge(0x05E09E, extra + 54);
+            wr16(s + TILE, frame_tile(0x05E0C6, a));
+        }
+    }
+    charge(0x05E0B0, 56);
+    bead_drawn(a);
+    charge(0x05E0C0, 116);
+}
+
+/* The fourth round's objects are its beads, and nothing else. */
+void bead_step(uint32_t step, uint32_t a)
+{
+    if (step == BEAD_SWINGS)
+        bead_on_arm(a);
+    else if (step == BEAD_FLIES)
+        bead_off_arm(a);
+    else /* BEAD_BLOWS_UP */
+        bead_blows_up(a);
 }

@@ -4,13 +4,12 @@
 #include "game.h"
 
 /* What the original has for every special round, or for several. The branches that
-   only the other episode's take aren't here yet, only the tests on the way. */
+   only the last round takes aren't here yet, only the tests on the way. */
 static bool first(void) { return rd16(SPECIAL_ROUND) == 1; }
 static bool second(void) { return rd16(SPECIAL_ROUND) == 2; }
 static bool sixth(void) { return rd16(SPECIAL_ROUND) == 6; }
 static bool seventh(void) { return rd16(SPECIAL_ROUND) == 7; }
 
-#define SPAWN_DUE 0x0F5C92u /* one is to come out */
 #define SPAWN_COUNT 0x0F5C90u
 #define SPAWN_HIT 0x0F5C96u   /* 1 or 2 for the player who has it */
 #define SPAWN_PROBE 0x0F5C98u /* a sprite of its own, to look for the ground with */
@@ -19,9 +18,6 @@ static bool seventh(void) { return rd16(SPECIAL_ROUND) == 7; }
 #define BALL_ON 0x0F5D24u /* one of those that turn into a ball, or a ricochet, is out */
 #define WAY_OFF 0x0F5940u /* as TOUCHED for the sides, but out of sight */
 
-#define BLOW 0x0F594Au /* the last one, as in SPECIAL_HIT */
-#define BOSS_ON 0x0F5CBCu
-#define BOSS_BEATEN 0x0F6014u
 #define BOSS_BEATEN_TOO 0x0F3054u
 #define END_STEP 0x0F6012u  /* from 1 once it's beaten; 4 waits for one last spawn to go */
 #define END_TICKS 0x0F5926u /* a long, in BLAST_SPOTS */
@@ -30,7 +26,6 @@ static bool seventh(void) { return rd16(SPECIAL_ROUND) == 7; }
 #define SHAPE_ON 0x0F5C84u
 #define SHAPE_LEN 0x0F5C8Au
 #define SHAPE_NEXT 0x0F5C8Cu /* which of the times to spawn at */
-#define SHAPE_CLOCK 0x0F5C8Eu
 #define SPAWNED 0x0F5C82u
 
 /* The first boss: six parts, two to a floor, on layer 2, which goes up and down. */
@@ -41,15 +36,11 @@ static bool seventh(void) { return rd16(SPECIAL_ROUND) == 7; }
 #define PART_CLOCK 0x4
 #define PART_DAMAGE 0x0F5CBEu /* a word a part; 8 are enough */
 #define PART_NOW 0x0F5CD0u    /* the one to draw this tick */
-#define PART_LIT 0x0F5D10u    /* 1: in the blow's colours. For the last two forms: boss6_flashes */
 #define PART_STRUCK 0x0F5D12u /* the last one with a blow from an object */
 #define PART_GONE 0x0F5D1Au   /* 1: one is, since boss_rests last looked */
 #define PARTS_LEFT 0x0F5D18u
 #define BOSS_LATE 0x0F5D14u /* 1 once it has all its parts again, 2 once they've all gone */
-#define BOSS_TICKS 0x0F5D16u
 #define BOSS_MOVE 0x0F5CD2u /* 1 down, 2 up, 0 at a stop; and $10 if it went up last */
-#define BOSS_RESTED 0x0F5C78u
-#define BOSS_MOVED 0x0F5C7Au
 #define HURRY 0x0F5924u
 
 enum part_doing { SHUT, OPEN, HURT, BREAKING };
@@ -73,7 +64,7 @@ static void points(uint32_t blk, uint32_t p, uint32_t n)
 }
 
 /* $5031C: points for whose blow it was. Or from $50310, which sets the 100. */
-static void blow_points(uint32_t entry, uint16_t blow, uint32_t n)
+void blow_points(uint32_t entry, uint16_t blow, uint32_t n)
 {
     uint32_t p = (blow & 0xFF00) == 0x200, blk = p ? 0x050398 : 0x050328;
     charge(entry, entry == 0x050310 ? 54 : 26);
@@ -1433,15 +1424,9 @@ void boss1_step(void)
 
 /* The second boss, on layer 2 too: a whale, which comes up from below in five places and goes
    down again. Its spawns come out of its spout. */
-#define BOSS_STAYS 0x0F5C54u  /* 1 while it's up */
 #define BOSS_STAYED 0x0F5C72u /* for how long */
 #define BOSS_SINKS 0x0F5C74u  /* 1 once it's beaten and on its way down */
-#define BOSS_ACTS 0x0F5C7Eu   /* 1 while what it's doing goes on */
-#define BOSS_LEG 0x0F5C66u    /* which of its ways it's on, here of $F: up, staying, down */
-#define BOSS_LEG_X 0x0F5C68u  /* where the last one ended */
-#define BOSS_LEG_Y 0x0F5C6Au
-#define BOSS_CLOCK 0x0F5C7Cu /* a third one, with BOSS_RESTED and BOSS_MOVED */
-#define BOSS2_FACE 0x0F5D1Eu /* of three: to the left, to the right, ahead */
+#define BOSS2_FACE 0x0F5D1Eu  /* of three: to the left, to the right, ahead */
 #define BOSS2_FACE_WAS 0x0F5D20u
 #define BOSS_DOING 0x0F5CD4u
 #define BOSS2_DAMAGE (PART_DAMAGE + 4)
@@ -2164,16 +2149,9 @@ void boss2_step(void)
 #define BOSS3_DROPS 0x0F5C76u /* 1 once it has hung there for a while */
 #define SCROLL1_X 0x0F0018u
 #define SCROLL1_Y 0x0F001Cu
-#define SWING_AT 0x0F5C56u /* a long, 16.16: the angle, 256 to the circle */
-#define SWING_TO 0x0F5C5Au
-#define SWING_BACK 0x0F5C5Eu /* 1: the angle goes down */
-#define SWING_X 0x0F5C60u    /* the middle of the circle */
-#define SWING_Y 0x0F5C62u
-#define SWING_DONE 0x0F5C64u
-#define SWING_SIZE 0x0F5C6Cu  /* 5 or 6: how far to shift the sine */
-#define SWING_SPEED 0x0F5C6Eu /* 16.16 a tick */
-#define SWING_OVER 0x0F5D2Au  /* 1 once a jump of the fourth boss's has come to its end */
-#define LEAP_SIZE 0x0F5D26u   /* of its leaps', which SWING_SIZE isn't for: 1-6, in eights */
+#define SWING_SIZE 0x0F5C6Cu /* 5 or 6: how far to shift the sine */
+#define SWING_OVER 0x0F5D2Au /* 1 once a jump of the fourth boss's has come to its end */
+#define LEAP_SIZE 0x0F5D26u  /* of its leaps', which SWING_SIZE isn't for: 1-6, in eights */
 
 #define EARS (SCROLL2_RAM + 0x8C) /* the left one, and its top left corner */
 #define EYES (SCROLL2_RAM + 0xEE)
@@ -2338,7 +2316,7 @@ static uint16_t swing_angle(void)
     int16_t angle = (int16_t)rd16(SWING_AT);
     charge(0x04FF70, 30);
     if (swing_jumps(0x04FF7C)) {
-        bool back = rd16(SWING_BACK);
+        bool back = rd16(SWING_BACKWARD);
         charge(0x04FF94, (rd16(BOSS_LEG) ? 2 : 0) + 26);
         charge(back ? 0x04FFAE : 0x04FF9E, (back ? 0 : 2) + 18);
         if (back && angle < 0) {
@@ -2353,14 +2331,18 @@ static uint16_t swing_angle(void)
     return angle & 0xFF;
 }
 
-/* $4FD46: n times d, n from 2 on. */
+/* $4FD46: n times d. */
 uint32_t swing_times(uint32_t d, uint32_t n)
 {
     charge(0x04FD46, 14);
+    if (!n) {
+        charge(0x04FD4C, 2 + 22);
+        return 0;
+    }
     charge(0x04FD50, 22);
     for (uint32_t i = 1; i < n; i++)
         charge(0x04FD5C, 26);
-    charge(0x04FD64, -2 + 16);
+    charge(n > 1 ? 0x04FD64 : 0x04FD5A, (n > 1 ? -2 : 2) + 16);
     return d * n;
 }
 
@@ -2434,7 +2416,7 @@ static void swing_step(void)
     charge(0x04FEE6, 98 + 2 * size);
     wr16(BOSS_Y, (uint16_t)((off << size >> 16) + rd16(SWING_Y)) & 0xFFF);
 
-    bool back = rd16(SWING_BACK), over;
+    bool back = rd16(SWING_BACKWARD), over;
     uint32_t speed = rd32(SWING_SPEED);
     charge(back ? 0x04FF14 : 0x04FF0A, back ? 28 : 2 + 38);
     add32(SWING_AT, back ? 0u - speed : speed);
@@ -2464,7 +2446,7 @@ static void swing_set(uint16_t from, uint16_t to, int x, int y, bool back)
     wr16(SWING_TO, to);
     wr16(SWING_X, (uint16_t)(rd16(BOSS_LEG_X) + x));
     wr16(SWING_Y, (uint16_t)(rd16(BOSS_LEG_Y) + y));
-    wr16(SWING_BACK, back);
+    wr16(SWING_BACKWARD, back);
     wr16(BOSS_STAYS, 1);
 }
 
@@ -2899,7 +2881,6 @@ void boss3_step(void)
    which turns into the next one. On layer 2 too. The first two send nothing out. What the
    original has here for a case that never comes up is left out: BOSS_BEATEN, 4 in BOSS_DOING, and
    the first one's legs above 8. */
-#define FORM_CLOCK 0x0F5D28u            /* a fifth one, with BOSS_RESTED to SHAPE_CLOCK */
 #define FORM_DAMAGE (PART_DAMAGE + 6)   /* a word a form */
 #define FORM_FACE (SCROLL2_RAM + 0xF8)  /* the first one's, 2 by 2 tiles */
 #define FORM_BODY (SCROLL2_RAM + 0xC4)  /* the middle of the second one's, 4 by 4 */
@@ -3114,7 +3095,7 @@ static void boss4_looks(void)
     if (rd16(BOSS_DOING) != FORM_STRUCK) {
         charge(0x054BD4, 2 + 30);
         charge(0x054BE0, 2 + 26);
-        if (rd16(SWING_BACK)) {
+        if (rd16(SWING_BACKWARD)) {
             n = at >= 0x50 ? 0 : at >= 0x30 ? 1 : 2;
             charge(0x054C8C, 30);
             if (n)
@@ -4262,12 +4243,14 @@ static const struct boss6_part {
 } Arm = {0x056698, SCROLL2_RAM + 0x12E, 2, 3, false},
   Hand = {0x0566D2, SCROLL2_RAM + 0xD2, 2, 2, false},
   Face = {0x05670C, SCROLL2_RAM + 0xCC, 3, 3, true},
-  Body = {0x056A76, SCROLL2_RAM + 0xB0, 6, 4, true};
+  Brain = {0x05670C, SCROLL2_RAM + 0xC8, 3, 3, true}, /* the other episode's fourth round's */
+    Body = {0x056A76, SCROLL2_RAM + 0xB0, 6, 4, true};
 
 /* In the colours that are there, or its own if it's all to be drawn. */
 static void boss6_tiles(const struct boss6_part *p, uint32_t tiles)
 {
-    bool face = p == &Face, big = p->big, own = rd16(BOSS_DOING) == BODY_WHOLE;
+    bool brain = p == &Brain, face = p == &Face || brain;
+    bool big = p->big, own = rd16(BOSS_DOING) == BODY_WHOLE;
     uint32_t loop = p->entry + (big ? 4 : 2), blk = loop + (face ? 0x14 : 0);
     charge(p->entry, big ? 8 : 4);
     for (uint32_t x = 0; x < p->across; x++)
@@ -4276,15 +4259,20 @@ static void boss6_tiles(const struct boss6_part *p, uint32_t tiles)
             charge(loop, 38);
             if (own && face)
                 charge(loop + 0x0E, 2 + 30);
-            charge(blk + (own ? 0x0E : 0x16), !own ? 20 : face ? 18 : 2 + 18);
+            charge(blk + (!own    ? 0x16
+                          : brain ? 0x06
+                                  : 0x0E),
+                   !own ? 20 : (face && !brain ? 0 : 2) + 18);
             charge(blk + 0x1E, big ? 34 : 30);
-            wr16(at, rd16(tiles) | (own ? 0xB000 : rd16(at) & 0xF000));
+            wr16(at, rd16(tiles) | (!own ? rd16(at) & 0xF000 : brain ? 0x1000 : 0xB000));
             if (y == p->down - 1u && (big || x < p->across - 1u))
                 charge(blk + (big ? 0x2C : 0x2A), 2 + (big ? 20 : 16));
             charge(blk + (big ? 0x34 : 0x30), 18);
         }
     charge(blk + (big ? 0x3A : 0x36), -2 + 16);
 }
+
+void brain_tiles(uint32_t tiles) { boss6_tiles(&Brain, tiles); }
 
 /* $567C8, $567F0, $56818: its arm that's up, and the other one but at the sides. */
 static void boss6_arms(uint32_t n)
