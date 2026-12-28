@@ -271,17 +271,20 @@ static int nav(const SDL_Event *e)
     return NAV_NONE;
 }
 
-/* The menu's rows: the main list, then Options, then Controls. Back goes to the page before. */
-enum { RESUME, OPTIONS, RESET, QUIT };
+/* The menu's pages, and their rows. It opens on one of the first two, its main list: the launch
+   screen's, or the one over the paused game. Both go on to Options, and from there to Controls. */
+enum { LAUNCH, PAUSED, OPTIONS_PAGE, CONTROLS_PAGE };
+enum { PLAY, LAUNCH_OPTIONS, LAUNCH_QUIT, RESUME, OPTIONS, RESET, QUIT };
 enum { FULLSCREEN = QUIT + 1, VOLUME, TO_CONTROLS };
 enum { PLAYER = TO_CONTROLS + 1, CONTROL, DEFAULTS = CONTROL + CONTROLS, ROWS };
-static const int First[] = {RESUME, FULLSCREEN, PLAYER, ROWS}; /* each page's */
+static const int First[] = {PLAY, RESUME, FULLSCREEN, PLAYER, ROWS}; /* each page's */
 
 static struct {
+    int list; /* the main list it opened on */
     int page;
-    int at[3];    /* where it is on each page, from the page's first row */
-    int player;   /* whose controls the Controls page shows */
-    bool binding; /* the next press is what the control at the row gets */
+    int at[CONTROLS_PAGE + 1]; /* where it is on each page, from the page's first row */
+    int player;                /* whose controls the Controls page shows */
+    bool binding;              /* the next press is what the control at the row gets */
 } Menu;
 
 /* The control on a row of the Controls page: up, down, left, right, the rest. */
@@ -345,16 +348,21 @@ static void change(int row, int by)
 static bool pick(int row)
 {
     switch (row) {
+    case PLAY:
     case RESUME:
         return false;
     case RESET:
         hold_back();
         longjmp(ShellExit, SHELL_RESET);
+    case LAUNCH_QUIT:
     case QUIT:
         longjmp(ShellExit, SHELL_QUIT);
+    case LAUNCH_OPTIONS:
     case OPTIONS:
+        Menu.page = OPTIONS_PAGE;
+        break;
     case TO_CONTROLS:
-        Menu.page++;
+        Menu.page = CONTROLS_PAGE;
         break;
     case FULLSCREEN:
     case VOLUME:
@@ -372,9 +380,21 @@ static bool pick(int row)
     return true;
 }
 
+/* To the page before. False if that closes the menu; before the game, it quits. */
+static bool back(void)
+{
+    if (Menu.page == LAUNCH)
+        longjmp(ShellExit, SHELL_QUIT);
+    bool closes = Menu.page == PAUSED;
+    Menu.page = Menu.page == CONTROLS_PAGE ? OPTIONS_PAGE : Menu.list;
+    return !closes;
+}
+
 /* False once the menu closes. */
 static bool menu_event(const SDL_Event *e)
 {
+    if (Menu.list == LAUNCH && e->type == SDL_EVENT_KEY_DOWN && e->key.scancode == SDL_SCANCODE_F3)
+        return true; /* there's no game to reset yet */
     if (shell_event(e))
         return true;
     int *at = &Menu.at[Menu.page], rows = First[Menu.page + 1] - First[Menu.page];
@@ -399,7 +419,7 @@ static bool menu_event(const SDL_Event *e)
     case NAV_PICK:
         return pick(row);
     case NAV_BACK:
-        return Menu.page-- > 0;
+        return back();
     }
     return true;
 }
@@ -477,10 +497,14 @@ static void draw_control(int control, int line, bool selected)
 
 static void draw_row(int row, int line, bool selected)
 {
-    static const char *const Main[] = {"Resume", "Options", "Reset", "Quit"};
+    static const char *const Main[] = {"Play",    "Options", "Quit", "Resume",
+                                       "Options", "Reset",   "Quit"};
     int colour = selected ? GREEN : PINK;
     char value[33];
     switch (row) {
+    case PLAY:
+    case LAUNCH_OPTIONS:
+    case LAUNCH_QUIT:
     case RESUME:
     case OPTIONS:
     case RESET:
@@ -516,7 +540,7 @@ static void draw_menu(void)
     int first = First[Menu.page], rows = First[Menu.page + 1] - first;
     picture();
     SDL_SetRenderDrawBlendMode(Renderer, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(Renderer, 0, 0, 0, 192);
+    SDL_SetRenderDrawColor(Renderer, 0, 0, 0, Menu.list == LAUNCH ? 255 : 192);
     SDL_RenderFillRect(Renderer, NULL);
     /* as on the Amiga port's launch screen: 16 px apart, around y = 112 */
     for (int i = 0; i < rows; i++)
@@ -526,12 +550,13 @@ static void draw_menu(void)
     SDL_RenderPresent(Renderer);
 }
 
-/* Runs the menu over the paused game, until it closes or leaves the game. */
-static void menu(void)
+/* Runs the menu from a main list, until it closes or leaves the game. */
+static void menu(int list)
 {
     SDL_Event e;
     bool open = true;
     SDL_zero(Menu);
+    Menu.page = Menu.list = list;
     while (open) {
         draw_menu();
         open = SDL_WaitEvent(&e) && menu_event(&e);
@@ -542,6 +567,8 @@ static void menu(void)
     Due = SDL_GetTicksNS();
 }
 
+void shell_launch(void) { menu(LAUNCH); }
+
 static void events(void)
 {
     SDL_Event e;
@@ -551,7 +578,7 @@ static void events(void)
              (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE) ||
              (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
               e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE)))
-            menu();
+            menu(PAUSED);
 }
 
 void shell_line240(void)

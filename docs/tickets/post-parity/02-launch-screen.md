@@ -1,6 +1,6 @@
 # 02: A launch screen before the game
 
-Status: ready-for-agent
+Status: done
 
 **What to build:** The game opens on a launch screen, like the Amiga port's (`../rodland-amiga`), instead of booting right away. PLAY boots the game as today. Netplay needs a place to start from and to come back to, and this is it.
 
@@ -26,11 +26,11 @@ Left out:
 
 **Blocked by:** None (can start immediately).
 
-- [ ] The game opens on PLAY, OPTIONS and QUIT, and boots only at PLAY.
-- [ ] Every entry works from the keyboard alone and from a gamepad alone, headless in `test_shell`.
-- [ ] A button held on PLAY doesn't reach the game until it's pressed again.
-- [ ] A setting changed here holds in the game and at the next launch.
-- [ ] The menu in a local game works as before, and still pauses.
-- [ ] The dev build has the launch screen too.
-- [ ] The README describes the launch screen, and `GLOSSARY.md` has it, apart from Menu.
-- [ ] `mise run test` passes.
+- [x] The game opens on PLAY, OPTIONS and QUIT, and boots only at PLAY.
+- [x] Every entry works from the keyboard alone and from a gamepad alone, headless in `test_shell`.
+- [x] A button held on PLAY doesn't reach the game until it's pressed again.
+- [x] A setting changed here holds in the game and at the next launch.
+- [x] The menu in a local game works as before, and still pauses.
+- [x] The dev build has the launch screen too.
+- [x] The README describes the launch screen, and `GLOSSARY.md` has it, apart from Menu.
+- [x] `mise run test` passes.

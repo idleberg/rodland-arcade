@@ -53,6 +53,14 @@ JAVA_HOME = "/path/to/jdk"        # for Ghidra
 - [re/](re/): symbol names (`symbols.txt` and `symbols-sound.txt`, the single source of truth)
 - [AGENTS.md](AGENTS.md): conventions, for people and coding agents
 
+## Launch screen
+
+The port opens on a launch screen, and the game starts only when you pick **Play**. The keys and buttons are the [menu's](#menu).
+
+- **Play** starts the game.
+- **Options** has the menu's settings: fullscreen, volume and controls.
+- **Quit** ends the program, and so does going back from the first page.
+
 ## Controls
 
 - **Player 1:** the first gamepad: D-pad or left stick, and the south button (A) and east button (B) for buttons 1 and 2.
@@ -61,13 +69,13 @@ JAVA_HOME = "/path/to/jdk"        # for Ghidra
 - **Button 2** is the ladder. On the CONTINUE screen, each press takes one off the countdown, for either player.
 - **F3** resets the game. **F11** or **Alt+Enter** toggles fullscreen.
 
-Without a gamepad, press Z to play as player 2. To play as player 1, or with two on the keyboard, set player 1's keys in the [menu](#menu).
+Without a gamepad, press Z to play as player 2. To play as player 1, or with two on the keyboard, set player 1's keys under Options, on the launch screen or in the [menu](#menu).
 
 The game is on free play, so it needs no coins and has no start button.
 
 ## Menu
 
-Escape or the gamepad's Guide button opens the menu, and so does leaving the window. The game waits while it's open. Move with the arrow keys or the D-pad, and pick with Return, Space or Z, or on the gamepad with Start or the south button (A). Escape, Guide or the east button (B) goes back, and closes the menu from its first page. Left and right change a value in `< >`, and so does picking it.
+During the game, Escape or the gamepad's Guide button opens the menu, and so does leaving the window. The game waits while it's open. Move with the arrow keys or the D-pad, and pick with Return, Space or Z, or on the gamepad with Start or the south button (A). Escape, Guide or the east button (B) goes back, and closes the menu from its first page. Left and right change a value in `< >`, and so does picking it.
 
 - **Options** has **Fullscreen**, **Volume** and **Controls**. They're all remembered for the next run.
 - **Controls**, under Options, changes the keys and buttons of one player at a time. **Player** switches to the other one, and **Defaults** puts back both players'. The D-pad and left stick always move.

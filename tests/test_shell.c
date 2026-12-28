@@ -553,6 +553,81 @@ static void test_values_are_in_brackets(void)
     }
 }
 
+/* Which way the launch screen ends: 0 if the game's to boot. Leaves its last picture in Seen. */
+static int launches(void)
+{
+    switch (setjmp(ShellExit)) {
+    case 0:
+        shell_launch();
+        look();
+        return 0;
+    case SHELL_QUIT:
+        look();
+        shell_line240(); /* past SDL_PollEvent's end mark, as in leaves() */
+        return SHELL_QUIT;
+    }
+    return SHELL_RESET;
+}
+
+/* Play, Options, Quit, and Back quits. */
+static void test_the_launch_screens_list_works_from_either_device(void)
+{
+    for (int pad = 0; pad < 2; pad++) {
+        push_pick(pad, 0);
+        assert(launches() == 0);
+        push_pick(pad, 2);
+        assert(launches() == SHELL_QUIT);
+        push(pad, Back);
+        assert(launches() == SHELL_QUIT);
+        push(pad, Up); /* round the top to Quit */
+        push_pick(pad, 0);
+        assert(launches() == SHELL_QUIT);
+        push_pick(pad, 3); /* round the bottom to Play */
+        assert(launches() == 0);
+    }
+    assert(SDL_PushEvent(&(SDL_Event){.type = SDL_EVENT_QUIT}));
+    assert(launches() == SHELL_QUIT);
+}
+
+/* Looks at the launch screen after the presses that are waiting, and closes the window. */
+static void look_at_launch(void)
+{
+    assert(SDL_PushEvent(&(SDL_Event){.type = SDL_EVENT_POLL_SENTINEL}));
+    assert(SDL_PushEvent(&(SDL_Event){.type = SDL_EVENT_QUIT}));
+    assert(launches() == SHELL_QUIT);
+}
+
+/* Like the menu, but with nothing behind it, whatever the game showed last. */
+static void test_the_launch_screen_is_on_black(void)
+{
+    for (uint32_t i = 0; i < 0x100; i++) /* layer 1's: the picture is white */
+        wr16(PALETTE_RAM + 2 * i, 0xFFFF);
+    shell_line240();
+    shell_line240(); /* the first may have been dropped */
+    look();
+    assert(Seen.colour[0][0] == WHITE);
+
+    look_at_launch();
+    EXPECT_PAGE(12, "             PLAY", "             OPTIONS", "             QUIT");
+    assert(colour_of("PLAY") == GREEN);
+    assert(colour_of("OPTIONS") == PINK);
+    assert(colour_of("QUIT") == PINK);
+    push_pick(false, 1);
+    look_at_launch();
+    EXPECT_PAGE(12, "        FULLSCREEN <OFF>", "        VOLUME     <100>", "        CONTROLS");
+
+    push(false, Open); /* the menu is still over the game */
+    push_close(false, MAIN);
+    assert(leaves() == 0);
+    look();
+    assert(Seen.colour[0][0] && Seen.colour[0][0] != WHITE);
+
+    for (uint32_t i = 0; i < 0x100; i++)
+        wr16(PALETTE_RAM + 2 * i, 0);
+    shell_line240();
+    shell_line240();
+}
+
 static bool same(const config *a, const config *b)
 {
     return (a->rom && b->rom ? strcmp(a->rom, b->rom) == 0 : a->rom == b->rom) &&
@@ -793,6 +868,144 @@ static void test_fullscreen_is_saved(void)
     assert(leaves_by(f11) == 0);
     shell_line240();
     assert(saved().fullscreen);
+}
+
+static void test_back_goes_to_the_launch_screens_list(void)
+{
+    for (int pad = 0; pad < 2; pad++) {
+        push_pick(pad, 1);
+        push_pick(pad, 2);
+        push(pad, Back);
+        look_at_launch();
+        assert(colour_of("CONTROLS") == GREEN);
+        push_pick(pad, 1);
+        push_pick(pad, 2);
+        push(pad, Back);
+        push(pad, Back);
+        look_at_launch();
+        EXPECT_PAGE(12, "             PLAY", "             OPTIONS", "             QUIT");
+        assert(colour_of("OPTIONS") == GREEN);
+    }
+}
+
+/* There's no game to reset or to pause. */
+static void test_f3_and_losing_focus_do_nothing_on_the_launch_screen(void)
+{
+    const SDL_Event nothing[] = {
+        {.key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_F3, .down = true}},
+        {.type = SDL_EVENT_WINDOW_FOCUS_LOST},
+    };
+    for (int i = 0; i < (int)SDL_arraysize(nothing); i++) {
+        SDL_Event e = nothing[i];
+        push(false, Down);
+        assert(SDL_PushEvent(&e));
+        look_at_launch();
+        EXPECT_PAGE(12, "             PLAY", "             OPTIONS", "             QUIT");
+        assert(colour_of("OPTIONS") == GREEN);
+    }
+}
+
+static void test_fullscreen_keys_work_on_the_launch_screen(void)
+{
+    SDL_Event keys[] = {
+        {.key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_F11, .down = true}},
+        {.key = {.type = SDL_EVENT_KEY_DOWN,
+                 .scancode = SDL_SCANCODE_RETURN,
+                 .mod = SDL_KMOD_LALT,
+                 .down = true}},
+    };
+    for (int i = 0; i < 2; i++) {
+        assert(SDL_PushEvent(&keys[i]));
+        push_pick(false, 1); /* Alt+Enter hasn't picked Play */
+        look_at_launch();
+        assert(colour_of(i ? "FULLSCREEN <OFF>" : "FULLSCREEN <ON >") == GREEN);
+        assert(saved().fullscreen == !i);
+    }
+}
+
+/* Goes from the launch screen's Controls page back to its first list, and picks Play. */
+static void push_play(bool pad)
+{
+    push(pad, Back);
+    push(pad, Back);
+    push(pad, Up);
+    push_pick(pad, 0);
+}
+
+/* Every line of its pages, and what they set holds in the game and at the next launch. */
+static void test_settings_from_the_launch_screen_hold(void)
+{
+    static const press What = {SDL_SCANCODE_K, SDL_GAMEPAD_BUTTON_WEST};
+    SDL_Joystick *a = plug_in(), *b = plug_in();
+    expect(0xFFFF, 0xFF, 0xFF);
+    for (int pad = 0; pad < 2; pad++) {
+        push_pick(pad, 1);
+        push_pick(pad, 0); /* fullscreen */
+        push(pad, Down);
+        push(pad, Left); /* volume */
+        push_pick(pad, 1);
+        push(pad, Right); /* player 2 */
+        push_pick(pad, ROW_BUTTON1);
+        push(pad, What);
+        push_play(pad);
+        assert(launches() == 0);
+        shell_line240(); /* past the end mark, as above; then the window says it's fullscreen */
+        shell_line240();
+        config c = saved();
+        assert(c.fullscreen && c.volume == 90);
+        assert(pad ? c.button[1][BUTTON1] == What.button : c.key[1][BUTTON1] == What.key);
+        pad ? button(b, What.button, true) : key(What.key, true);
+        expect(0xFFFD, 0xFF, 0xEF);
+        pad ? button(b, What.button, false) : key(What.key, false);
+        expect(0xFFFF, 0xFF, 0xFF);
+
+        push_pick(pad, 1); /* and all of it back */
+        push_pick(pad, 0);
+        push(pad, Down);
+        push(pad, Right);
+        push_pick(pad, 1);
+        push_pick(pad, ROW_DEFAULTS);
+        push_play(pad);
+        assert(launches() == 0);
+        shell_line240();
+        shell_line240();
+        c = saved();
+        assert(same(&c, &ConfigDefaults));
+    }
+    unplug(a);
+    unplug(b);
+    expect(0xFFFF, 0xFF, 0xFF);
+}
+
+/* As from the menu: the button that picks Play isn't also a press in the game. */
+static void test_a_button_held_from_play_waits_for_its_release(void)
+{
+    push_pick(false, 0);
+    key(SDL_SCANCODE_Z, true);
+    key(SDL_SCANCODE_RIGHT, true);
+    assert(launches() == 0);
+    expect(0xFFFF, 0xFF, 0xFE); /* directions carry on */
+    expect(0xFFFF, 0xFF, 0xFE);
+    key(SDL_SCANCODE_Z, false);
+    expect(0xFFFF, 0xFF, 0xFE);
+    key(SDL_SCANCODE_Z, true);
+    expect(0xFFFD, 0xFF, 0xEE);
+    key(SDL_SCANCODE_Z, false);
+    key(SDL_SCANCODE_RIGHT, false);
+    expect(0xFFFF, 0xFF, 0xFF);
+
+    SDL_Joystick *a = plug_in();
+    expect(0xFFFF, 0xFF, 0xFF);
+    push_pick(true, 0);
+    button(a, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    assert(launches() == 0);
+    expect(0xFFFF, 0xFF, 0xFF);
+    button(a, SDL_GAMEPAD_BUTTON_SOUTH, false);
+    expect(0xFFFF, 0xFF, 0xFF);
+    button(a, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    expect(0xFFFE, 0xEF, 0xFF);
+    unplug(a);
+    expect(0xFFFF, 0xFF, 0xFF);
 }
 
 /* 106,778 cycles at 6 MHz are 17.796 ms. Only the floor is checked: a busy
@@ -1219,6 +1432,13 @@ int main(int argc, char **argv)
     test_the_menu_is_in_the_games_font();
     test_back_goes_to_the_line_you_left();
     test_values_are_in_brackets();
+    test_the_launch_screens_list_works_from_either_device();
+    test_the_launch_screen_is_on_black();
+    test_back_goes_to_the_launch_screens_list();
+    test_f3_and_losing_focus_do_nothing_on_the_launch_screen();
+    test_fullscreen_keys_work_on_the_launch_screen();
+    test_settings_from_the_launch_screen_hold();
+    test_a_button_held_from_play_waits_for_its_release();
     test_remapping_keys();
     test_remapping_buttons();
     test_every_control_can_be_set();

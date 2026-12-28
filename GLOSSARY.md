@@ -85,8 +85,12 @@ What the translated game runs on in place of the arcade board: the clock, the in
 _Avoid_: platform, backend, runtime
 
 **Shell**:
-The program around the game that the player sees: the window, input, audio, the config, the menu, and the call the game makes at each line 240. The hybrid's dev play and the release build share it. Parity has its own line-240 call.
+The program around the game that the player sees: the window, input, audio, the config, the launch screen, the menu, and the call the game makes at each line 240. The hybrid's dev play and the release build share it. Parity has its own line-240 call.
 _Avoid_: frontend
+
+**Launch screen**:
+What the shell shows on black before the game boots: PLAY, OPTIONS and QUIT. It looks and works like the menu and has the same settings pages, but there's no game behind it to pause or reset.
+_Avoid_: launcher, launch menu, main menu, title screen (the game has its own)
 
 **Menu**:
 The shell's settings menu, drawn in the game window over the paused game, so it works in fullscreen from a gamepad.

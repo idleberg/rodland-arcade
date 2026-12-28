@@ -24,6 +24,10 @@ bool shell_rom(const char *dir, romset *rs);
 bool shell_open(const romset *rs);
 void shell_close(void);
 
+/* Shows the launch screen until PLAY. Comes before the host is initialised. Quitting
+   doesn't come back: it longjmps to ShellExit with SHELL_QUIT. */
+void shell_launch(void);
+
 /* The host's line-240 call: shows the frame, queues its audio, waits for the
    next one's time and reads the inputs into mem. F3 and quitting don't come
    back to the game, which can't otherwise leave a scene loop: they longjmp to

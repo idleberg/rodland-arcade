@@ -19,11 +19,14 @@ int main(int argc, char **argv)
         shell_close();
         return 1;
     }
-    host_init(&rs, DSW);
-    Frontend = shell_line240;
-    FreePlayContinue = true;
-    if (setjmp(ShellExit) != SHELL_QUIT) {
-        host_reset(); /* after F3; at first it's done already */
+    switch (setjmp(ShellExit)) {
+    case 0:
+        shell_launch();
+        host_init(&rs, DSW);
+        Frontend = shell_line240;
+        FreePlayContinue = true; /* fall through */
+    case SHELL_RESET:
+        host_reset(); /* at first it's done already */
         host_run(LONG_MAX);
     }
     shell_close();
