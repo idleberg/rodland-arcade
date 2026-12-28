@@ -140,13 +140,6 @@ uint32_t call_original_object(uint32_t addr, uint32_t ret, uint16_t i, uint32_t 
     return s;
 }
 
-void call_original_enemy(uint32_t addr, uint32_t ret, unsigned depth, const uint32_t d[5],
-                         const uint32_t a[4])
-{
-    (void)depth, (void)d, (void)a;
-    call_original(addr, ret);
-}
-
 void jump_original(uint32_t addr, const uint32_t regs[15])
 {
     (void)regs;

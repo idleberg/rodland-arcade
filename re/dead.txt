@@ -17,7 +17,7 @@ main $1F4BA: the letter $9E is only in the other versions' texts
 main $20698 $206DC $20720 $20760: the story's hand has no spaces to skip in this version's texts
 
 # The score, two digits at a time from the last two
-main $4F02 $4F7A $6594 $7414 $11CD4 $11F02 $13DFC $13E7E $1842A $1849E $18EA2 $18F26: a carry out of the last two digits, but these points end in 00
+main $4F02 $4F7A $6594 $7414 $11CD4 $11F02 $13DFC $13E7E $1842A $1849E $18EA2 $18F26 $198F6 $1996A: a carry out of the last two digits, but these points end in 00
 main $4D7B0 $4D820 $5034A $503BA $51182 $511FA $514F0 $51568 $51886 $518FE $54494 $5450C: a carry out of the last two digits, but these points end in 00
 
 # Corrections for a quarter of the sine table that the angle never comes to
@@ -45,6 +45,7 @@ main $15DCC: kind $11's shot never moves up or down
 main $1602C: kind $14's shot never moves sideways
 main $18CE2 $18EF6 $18F7A $18FAA: nothing makes a bug one that leaves something
 main $18DA2: a bug's bounce ends at $80
+main $1A20C: what ends a list is -1 to -3 only
 main $215F6: D6 is always 0 at power-on
 main $25D84: it's only called with the hold on
 main $4C026 $51BE4 $5E3E2 $5E530 $5E662: a value masked with $F0 is never 1

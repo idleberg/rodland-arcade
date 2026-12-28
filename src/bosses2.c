@@ -1,6 +1,6 @@
-/* What episode 2's special rounds have in place of the flowers, so far the first two: a tank, its
-   shells, and the bugs that drop in; then the alarms, and the planes they call. Charges as in
-   game.c. */
+/* What episode 2's special rounds have in place of the flowers, so far the first three: a tank, its
+   shells, and the bugs that drop in; the alarms, and the planes they call; and two robots with
+   their globes. Charges as in game.c. */
 #include "actors.h"
 #include "game.h"
 
@@ -91,6 +91,14 @@ static void sprite_off(uint32_t s)
     wr16(s + TILE, 0);
 }
 
+/* The same for one that's gone for good. */
+static void sprite_gone(uint32_t s)
+{
+    wr32(s + TYPE, 0); /* and HIT */
+    wr32(s + BOXES, 0);
+    sprite_off(s);
+}
+
 /* 100 points for player p, in one of the original's copies of the code for them. */
 static void hundred(uint32_t entry, uint32_t p)
 {
@@ -143,9 +151,21 @@ static void tank_start(void)
     queue_palette(1, 0x047BBA);
 }
 
-/* What's left once it has blown up. The original clears only the first shell and the first bug.
-   For the sprites it adds the long at $10 to go on to the next one, where it means $10: so only
-   the first of the blasts' seven is cleared, and six places that aren't theirs. */
+/* The first n of the blasts' sprites, once they're over. To go on to the next one the original
+   adds the long at $10, where it means $10: so only the first is cleared, and n - 1 places that
+   aren't theirs. */
+static void blasts_clear(uint32_t blk, uint32_t n)
+{
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t s = ENEMY_SPRITES + i * rd32(0x000010);
+        charge(blk, 92);
+        wr16(s + FLAGS, 0);
+        wr16(s + X, 0x180); /* twice: its y is left */
+        wr16(s + TILE, 0);
+    }
+}
+
+/* What's left once it has blown up. The original clears only the first shell and the first bug. */
 static void tank_gone(void)
 {
     charge(0x018652, 20);
@@ -157,13 +177,7 @@ static void tank_gone(void)
         wr16(w, 0);
     clear_words(0x018694, BUGS, 16);
     charge(0x01869A, 4 + 20);
-    for (uint32_t i = 0; i < 7; i++) {
-        uint32_t s = ENEMY_SPRITES + i * rd32(0x000010);
-        charge(0x0186A4, 92);
-        wr16(s + FLAGS, 0);
-        wr16(s + X, 0x180); /* twice: its y is left */
-        wr16(s + TILE, 0);
-    }
+    blasts_clear(0x0186A4, 7);
     charge(0x0186C0, 4 + 20);
     wr16(SPECIAL_OVER, 1);
 }
@@ -474,9 +488,7 @@ static bool shell_tile(uint32_t a, uint32_t s)
             charge(0x018978, 234);
             for (uint32_t w = 0; w < 0x12; w += 2)
                 wr16(a + w, 0);
-            wr32(s + TYPE, 0); /* and HIT */
-            wr32(s + BOXES, 0);
-            sprite_off(s);
+            sprite_gone(s);
             return false;
         }
         charge(0x018966, -2 + 20);
@@ -1597,4 +1609,781 @@ bool alarm_object_step(uint32_t step, uint32_t a, uint32_t *s)
     default:
         return false;
     }
+}
+
+/* The third round's: two robots, one the other's mirror, which share the blows they've had. They
+   come in, circle, and throw a globe at a player they're in line with. Once they're level, each on
+   its side, they join in the middle, part a little, fire eight globes at once, and go back to
+   where they were. */
+#define ROBOTS 0x0F53CEu /* 2 of $30 bytes */
+#define ROBOT_SIZE 0x30u
+#define R_SIDE 0x2 /* 0: the left one, 1: the right one */
+#define R_DOING 0x4
+#define R_FRAME 0x6
+#define R_CLOCK 0x8  /* 16.16, as all of its clocks are */
+#define R_ANGLE 0xC  /* of its circle, 16.16 */
+#define R_WAIT 0x12  /* ticks till it circles on */
+#define R_PART 0x14  /* what a tick moves it, 16.16, X and then Y; the fraction stays */
+#define R_FROM 0x1C  /* where it was before they joined, likewise */
+#define R_TO_X 0x20  /* only kept */
+#define R_TO_Y 0x22  /* how far it goes from the other one */
+#define R_STAGE 0x24 /* of its blasts */
+#define R_BLAST_FRAME 0x26
+#define R_BLAST_CLOCK 0x28
+#define ROBOT_BLOWS 0x0F542Eu /* -1 once they're beaten */
+#define ROBOTS_LIT 0x0F5430u  /* ticks till the next blow counts */
+
+enum robot_doing { COMES_IN, CIRCLES, THROWS, JOINS, DRAWS_APART, FIRE_ALL, CLOSES, GOES_BACK };
+
+#define MIDDLE_X 0x90
+#define MIDDLE_Y 0x80
+static const uint16_t Middle[2] = {MIDDLE_X, MIDDLE_Y};
+
+/* The globes, 16 of $22 bytes. */
+#define GLOBES 0x0F5432u
+#define GLOBE_COUNT 16u
+#define GLOBE_SIZE 0x22u
+#define G_DOING 0x0 /* 0 it isn't there, 1 to 8 the way it goes, or 9 it stays */
+#define G_WAY 0x2   /* 1 to 8: right, and on round by way of up */
+#define G_FROM 0x4  /* where it started: only kept */
+#define G_PART 0x8  /* as R_PART */
+#define G_LOOK 0x10 /* 0 thrown, 1 one of the eight, or 2 to 5 at random, once they're beaten */
+#define G_STAGE 0x12
+#define G_CLOCK 0x14
+#define G_FRAME 0x18
+
+enum globe_stage { SWELLS, FLIES, BURSTS };
+
+static uint32_t robot(uint32_t i) { return ROBOTS + ROBOT_SIZE * i; }
+static uint32_t globe(uint32_t i) { return GLOBES + GLOBE_SIZE * i; }
+static bool robots_beaten(void) { return rd16(ROBOT_BLOWS) & 0x8000; }
+
+/* Whole pixels to move by this tick. */
+static uint16_t part_moves(uint32_t part, uint32_t speed)
+{
+    add32(part, speed);
+    uint16_t d = rd16(part);
+    if (d)
+        wr16(part, 0);
+    return d;
+}
+
+static void globe_set(uint32_t a, uint32_t s, uint16_t look, uint16_t way, uint16_t x, uint16_t y)
+{
+    wr16(a + G_LOOK, look);
+    wr16(a + G_STAGE, SWELLS);
+    wr16(a + G_DOING, 9);
+    wr16(a + G_WAY, way);
+    wr16(a + G_FROM, x);
+    wr16(a + G_FROM + 2, y);
+    wr16(s + FLAGS, 0xD);
+    wr16(s + X, x);
+    wr16(s + Y, y);
+}
+
+/* $1A3B6: a globe that way, into the first free slot. Once they're beaten it does no harm. */
+static void globe_new(uint16_t way, uint16_t x, uint16_t y)
+{
+    bool beaten = robots_beaten();
+    uint32_t test = beaten ? 0x01A488 : 0x01A3D8, next = beaten ? 0x01A4C6 : 0x01A40E;
+    unsigned extra = 4;
+    charge(0x01A3B6, 74);
+    if (!beaten)
+        charge(0x01A3C4, 2 + 14);
+    charge(beaten ? 0x01A478 : 0x01A3C8, beaten ? 32 : -2 + 32);
+    for (uint32_t i = 0; i < GLOBE_COUNT; i++) {
+        uint32_t a = globe(i), s = PART_SPRITES + 16 * i;
+        charge(test, 18);
+        if (!rd16(a)) {
+            uint16_t look = 0;
+            if (beaten) {
+                charge(0x01A48C, -2 + 32);
+                look = game_random(4) + 2;
+                charge(0x01A498, 134);
+            } else {
+                charge(0x01A3DC, -2 + 142);
+                wr16(s + TYPE, 0x8061);
+            }
+            globe_set(a, s, look, way, x, y);
+            extra = 0;
+            break;
+        }
+        charge(next, 42);
+    }
+    if (extra && !beaten) {
+        charge(0x01A41E, 4 + 10);
+        extra = 0;
+    }
+    charge(0x01A4D6, extra + 68);
+}
+
+/* The same for the eight at once, into the first eight slots, whatever is there. */
+static void globes_burst(void)
+{
+    charge(0x01A3B6, 74);
+    charge(0x01A3C4, 2 + 14);
+    charge(0x01A422, 40);
+    for (uint32_t i = 0; i < 8; i++) {
+        uint32_t s = PART_SPRITES + 16 * i;
+        charge(0x01A436, 178);
+        wr16(s + TYPE, 0x8061);
+        globe_set(globe(i), s, 1, (uint16_t)(i + 1), 0x78, 0x60);
+    }
+    charge(0x01A476, 4 + 10);
+    charge(0x01A4D6, 68);
+}
+
+/* Where a globe goes in a tick, faster once they're beaten: up or down, then along. */
+static void globe_moves(uint32_t a, uint32_t s)
+{
+    static const int8_t Way[10][2] = {{0, 0},  {1, 0},  {1, -1}, {0, -1}, {-1, -1},
+                                      {-1, 0}, {-1, 1}, {0, 1},  {1, 1},  {0, 0}};
+    bool beaten = robots_beaten();
+    uint32_t doing = rd16(a + G_DOING), later = beaten ? 0xD2 : 0; /* laid out alike */
+    uint32_t blk = rd32((beaten ? 0x01A6FC : 0x01A62A) + 4 * doing);
+    bool slants = Way[doing][0] && Way[doing][1];
+    uint32_t speed = slants ? (beaten ? 0x18000 : 0x10000) : beaten ? 0x21999 : 0x16666;
+    uint16_t d[2] = {0, 0};
+    for (uint32_t axis = 2; axis--;) {
+        if (!Way[doing][axis])
+            continue;
+        charge(blk, 30);
+        charge(later + (axis ? 0x01A6EC : 0x01A6DC), 46);
+        d[axis] = part_moves(a + G_PART + 4 * axis, Way[doing][axis] < 0 ? 0u - speed : speed);
+        charge(later + (axis ? 0x01A6F6 : 0x01A6E6), -2 + 16); /* it always moves by some */
+        charge(later + (axis ? 0x01A6FA : 0x01A6EA), 16);
+        blk += 0x0A;
+    }
+    charge(blk, 16);
+    charge(0x01A516, 74);
+    add16(s + X, d[0]);
+    add16(s + Y, d[1]);
+}
+
+static bool globe_out(uint32_t s)
+{
+    int16_t x = (int16_t)rd16(s + X), y = (int16_t)rd16(s + Y);
+    if (x >= 0x100)
+        return true;
+    charge(0x01A52C, -2 + 18);
+    if (x <= -0x10)
+        return true;
+    charge(0x01A532, -2 + 18);
+    if (y <= -0x10)
+        return true;
+    charge(0x01A538, -2 + 18);
+    if (y >= 0xD4)
+        return true;
+    charge(0x01A53E, -2 + 10);
+    return false;
+}
+
+/* Its next tile. Each list ends with -1 where it flies next, -2 to start again, or -3 once it's
+   gone. */
+static void globe_tile(uint32_t a, uint32_t s)
+{
+    for (;;) {
+        uint32_t looks = rd32(0x01A7CE + 4u * rd16(a + G_LOOK));
+        uint16_t tile = rd16(rd32(looks + 4u * rd16(a + G_STAGE)) + 2u * rd16(a + G_FRAME));
+        charge(0x01A572, 140);
+        if (tile == 0xFFFF) {
+            charge(0x01A59A, -2 + 58);
+            wr16(a + G_FRAME, 0);
+            wr16(a + G_DOING, rd16(a + G_WAY));
+            wr16(a + G_STAGE, FLIES);
+            continue;
+        }
+        charge(0x01A5AA, 28);
+        if (tile == 0xFFFE) {
+            charge(0x01A5B2, -2 + 26);
+            wr16(a + G_FRAME, 0);
+            continue;
+        }
+        charge(0x01A5B8, 28);
+        if (tile == 0xFFFD) {
+            charge(0x01A5C0, -2 + 24);
+            for (uint32_t i = 0; i < GLOBE_SIZE / 2; i++)
+                charge(0x01A5C8, 22);
+            wr16(a + G_DOING, 0); /* each time: the original means to go on to the rest */
+            charge(0x01A5CE, 4 + 138);
+            sprite_gone(s);
+            return;
+        }
+        charge(0x01A5EE, 120);
+        wr16(s + TILE, tile & 0xFFF);
+        wr16(s + FLAGS, (rd16(s + FLAGS) & 0xFF0F) | (tile & 0xF000) >> 8);
+        add16(a + G_FRAME, 1);
+        return;
+    }
+}
+
+/* $1A4DC */
+static void globes_step(void)
+{
+    charge(0x01A4DC, 88);
+    for (uint32_t i = 0; i < GLOBE_COUNT; i++) {
+        uint32_t a = globe(i), s = PART_SPRITES + 16 * i;
+        charge(0x01A4F0, 38);
+        if (robots_beaten())
+            charge(0x01A4FE, -2 + 12);
+        charge(0x01A504, 18);
+        if (rd16(a)) {
+            charge(0x01A50A, 2 + 52);
+            globe_moves(a, s);
+            if (globe_out(s)) {
+                charge(0x01A540, 26);
+                if (rd16(a + G_STAGE) != BURSTS) {
+                    charge(0x01A548, -2 + 68);
+                    wr16(a + G_DOING, 9);
+                    wr16(a + G_FRAME, 0);
+                    wr32(a + G_CLOCK, 0x10000);
+                    wr16(a + G_STAGE, BURSTS);
+                }
+            }
+            charge(0x01A55E, 54);
+            if (clock_due(a + G_CLOCK, 0x9999)) {
+                charge(0x01A56E, 2 + 16);
+                globe_tile(a, s);
+            }
+        }
+        charge(0x01A614, 42);
+    }
+    charge(0x01A624, 4 + 76);
+}
+
+/* A robot along one axis at that speed, but not past `to`: true where it gets there. From blk on,
+   the original's code for it is laid out alike, but for a place that's fixed, which it doesn't
+   have to load. more is what else it does once it's there, and extra falling through to it. */
+static bool robot_slides(uint32_t blk, unsigned extra, uint32_t a, uint32_t s, uint32_t axis,
+                         uint32_t speed, uint16_t to, bool fixed, unsigned more)
+{
+    uint32_t at = s + X + 2 * axis;
+    charge(blk, extra + 54);
+    uint16_t d = part_moves(a + R_PART + 4 * axis, speed);
+    if (!d)
+        return false;
+    charge(blk + 0x0E, -2 + (fixed ? 58 : 66));
+    add16(at, d);
+    int16_t is = (int16_t)rd16(at);
+    if (speed & 0x80000000 ? is > (int16_t)to : is < (int16_t)to)
+        return false;
+    charge(blk + (fixed ? 0x1E : 0x20), -2 + (fixed ? 16 : 12) + more);
+    wr16(at, to);
+    return true;
+}
+
+#define SPEED 0xCCCCu
+
+/* Along both to a place, sideways only the way it's on: true once it's there. blk is as there,
+   and then test is where the original goes on to the height. */
+static bool robot_goes(uint32_t blk, uint32_t test, uint32_t a, uint32_t s, bool right,
+                       const uint16_t to[2], bool fixed)
+{
+    uint32_t on = right ? SPEED : 0u - SPEED, wide = fixed ? 0 : 2;
+    bool clears = fixed && right; /* only there does it lose the fraction too */
+    if (robot_slides(blk, 0, a, s, 0, on, to[0], fixed, clears ? 24 : 0) && clears)
+        wr32(a + R_PART, 0);
+    charge(test, fixed ? 26 : 34);
+    int16_t y = (int16_t)rd16(s + Y), to_y = (int16_t)to[1];
+    if (right ? y > to_y : y < to_y)
+        robot_slides(test + 0x2E + wide, 0, a, s, 1, 0u - on, to[1], fixed, 0);
+    else
+        robot_slides(test + 0x08 + wide, (unsigned)-2, a, s, 1, on, to[1], fixed, 10);
+    charge(test + 0x52 + wide, fixed ? 26 : 34);
+    if (rd16(s + X) != to[0])
+        return false;
+    charge(test + 0x5A + 2 * wide, -2 + (fixed ? 26 : 34));
+    return rd16(s + Y) == to[1];
+}
+
+/* $19D5A: it throws a globe at a player it's level with, or over or under, and at least $40
+   away. */
+static void robot_aims(uint32_t a, uint32_t s)
+{
+    const int16_t at[2] = {(int16_t)(rd16(s + X) - 0x10), (int16_t)(rd16(s + Y) - 0x10)};
+    uint16_t way = 0;
+    charge(0x019D5A, 210);
+    for (uint32_t p = 0; p < 2 && !way; p++) {
+        if (p)
+            charge(0x019DCA, 22);
+        if (!rd16(player(p) + TILE))
+            continue;
+        for (uint32_t axis = 0; axis < 2 && !way; axis++) { /* in line that way */
+            uint32_t blk = 0x019D8A + 0x46 * p + 0x20 * axis;
+            int16_t in = (int16_t)rd16(player(p) + X + 2 * axis);
+            int16_t to = (int16_t)rd16(player(p) + Y - 2 * axis), from = at[!axis];
+            int16_t off = (int16_t)(from - to);
+            charge(blk, (axis ? 0 : -2) + 14);
+            if (at[axis] != in)
+                continue;
+            charge(blk + 0x04, -2 + 18);
+            if (from < to) {
+                charge(blk + 0x0A, -2 + 4);
+                off = (int16_t)-off;
+            }
+            charge(blk + 0x0C, 18);
+            if (off < 0x40)
+                continue;
+            charge(blk + 0x12, -2 + 22);
+            way = axis ? 5 : 3;
+            if (from < to) {
+                charge(blk + 0x1A, -2 + 18);
+                way = axis ? 1 : 7;
+            }
+        }
+    }
+    if (way) {
+        charge(0x019E12, 26);
+        charge(0x019E1A, -2 + 50);
+        globe_new(way, (uint16_t)(at[0] - 8), (uint16_t)(at[1] - 8));
+        charge(0x019E2E, 32);
+        wr16(a + R_DOING, THROWS);
+        wr16(a + R_WAIT, 0x3C);
+    } else
+        charge(0x019E10, 10);
+    charge(0x019E3A, 108);
+}
+
+/* A fifth as much again. */
+static uint32_t fifth_more(uint32_t d)
+{
+    int32_t v = (int32_t)d;
+    return d + (uint32_t)(v >> 3) + (uint32_t)(v >> 4) + (uint32_t)(v >> 6);
+}
+
+/* $19C08, $19CC0: they go round opposite ways, the left one on a wider circle, and faster. */
+static void robot_circles(uint32_t a, uint32_t s, bool left)
+{
+    uint32_t blk = left ? 0x019C08 : 0x019CC0, i = rd16(a + R_ANGLE) & 0xFF;
+    charge(blk, 86);
+    if (i >= 0x80) {
+        charge(blk + 0x1A, -2 + 16);
+        i = 0x100 - i;
+    }
+    uint32_t d = cosine(i);
+    charge(blk + 0x22, left ? 180 : 110);
+    uint16_t dx = part_moves(a + R_PART, left ? 0u - fifth_more(d) : d);
+    blk = left ? 0x019C4E : 0x019CF6;
+    if (dx)
+        charge(blk, -2 + 32);
+    add16(s + X, dx);
+    charge(blk + 0x08, 90);
+    d = sine(blk + 0x24, rd16(a + R_ANGLE));
+    charge(blk + 0x34, left ? 174 : 110);
+    uint16_t dy = part_moves(a + R_PART + 4, left ? fifth_more(d) : d);
+    blk = left ? 0x019CA4 : 0x019D3E;
+    if (dy)
+        charge(blk, -2 + 32);
+    add16(s + Y, dy);
+    charge(blk + 0x08, 70);
+    add32(a + R_ANGLE, left ? 0x9999 : 0x8000);
+    wr16(a + R_ANGLE, rd16(a + R_ANGLE) & 0xFF);
+    robot_aims(a, s);
+    charge(blk + 0x1A, 16);
+}
+
+/* $19B3A */
+static void robot_step(uint32_t a, uint32_t s)
+{
+    uint16_t doing = rd16(a + R_DOING);
+    bool left = !rd16(a + R_SIDE);
+    uint32_t blk = rd32((left ? 0x019B68 : 0x019B88) + 4u * doing);
+    charge(0x019B3A, 26);
+    if (robots_beaten()) {
+        charge(0x019B5E, 16);
+        return;
+    }
+    charge(0x019B42, -2 + 108);
+    switch (doing) {
+    case COMES_IN:
+        if (robot_slides(blk, 0, a, s, 1, 0x6666, 0x38, true, 40)) {
+            wr16(a + R_DOING, CIRCLES);
+            wr32(a + R_PART + 4, 0);
+        }
+        charge(blk + 0x2E, 16);
+        break;
+    case CIRCLES:
+        robot_circles(a, s, left);
+        break;
+    case THROWS:
+        charge(blk, 22);
+        charge(blk + (rd16(a + R_WAIT) ? 0x0E : 0x06), rd16(a + R_WAIT) ? 16 : -2 + 26);
+        if (rd16(a + R_WAIT))
+            add16(a + R_WAIT, 0xFFFF);
+        else
+            wr16(a + R_DOING, CIRCLES);
+        charge(blk + 0x12, 16);
+        break;
+    case JOINS: {
+        uint32_t test = blk + (left ? 0x28 : 0x24);
+        if (robot_goes(blk, test, a, s, left, Middle, true)) {
+            charge(test + 0x62, -2 + 100);
+            wr16(a + R_TO_X, MIDDLE_X);
+            wr16(a + R_TO_Y, left ? MIDDLE_Y - 0x20 : MIDDLE_Y + 0x20);
+            wr32(a + R_PART, 0);
+            wr32(a + R_PART + 4, 0);
+        }
+        charge(test + 0x7C, 16);
+        break;
+    }
+    case DRAWS_APART:
+        if (robot_slides(blk, 0, a, s, 1, left ? 0u - SPEED : SPEED, rd16(a + R_TO_Y), false, 24))
+            wr32(a + R_PART + 4, 0);
+        charge(blk + 0x28, 16);
+        break;
+    case FIRE_ALL:
+        charge(blk, 48);
+        wr16(a + R_TO_Y, (uint16_t)(rd16(s + Y) + (left ? 0x20 : -0x20)));
+        break;
+    case CLOSES:
+        if (robot_slides(blk, 0, a, s, 1, left ? SPEED : 0u - SPEED, rd16(a + R_TO_Y), false, 40)) {
+            wr32(a + R_PART + 4, 0);
+            add16(a + R_DOING, 1);
+        }
+        charge(blk + 0x2C, 16);
+        break;
+    default: { /* GOES_BACK */
+        const uint16_t from[2] = {rd16(a + R_FROM), rd16(a + R_FROM + 2)};
+        uint32_t test = blk + 0x24;
+        if (robot_goes(blk, test, a, s, !left, from, false)) {
+            charge(test + 0x68, -2 + (left ? 80 : 64));
+            wr32(a + R_PART, 0);
+            wr32(a + R_PART + 4, 0);
+            wr16(a + R_DOING, CIRCLES);
+            if (left)
+                wr16(a + R_WAIT, 0x3C);
+        }
+        charge(test + (left ? 0x7C : 0x76), 16);
+    }
+    }
+    charge(0x019B5E, 16);
+}
+
+/* $1A1BA: its next tile. Each list goes on with -1 and which one comes next, -2 where it's done
+   with that, or -3 and which one, where it fires. */
+static void robot_tile(uint32_t a, uint32_t s)
+{
+    uint32_t list = rd32(0x01A26A + 4u * rd16(a + R_SIDE)) + 8u * rd16(a + R_DOING);
+    uint32_t tiles = rd32(list);
+    charge(0x01A1BA, 158);
+    if (clock_due(a + R_CLOCK, rd32(list + 4))) {
+        uint16_t frame = rd16(a + R_FRAME), tile = rd16(tiles + 2u * frame);
+        charge(0x01A1E4, 2 + 60);
+        if (tile & 0x8000) {
+            charge(0x01A1F4, -2 + 28);
+            if (tile != 0xFFFF) {
+                charge(0x01A1FC, -2 + 28);
+                if (tile == 0xFFFE) {
+                    charge(0x01A230, 42);
+                    wr16(a + R_FRAME, 0);
+                    add16(a + R_DOING, 1);
+                    charge(0x01A268, 16);
+                    return;
+                }
+                charge(0x01A204, -2 + 28);
+                charge(0x01A20E, 26);
+                if (!robots_beaten()) {
+                    charge(0x01A216, -2 + 74);
+                    globes_burst();
+                    charge(0x01A22A, 46);
+                }
+            }
+            charge(0x01A23A, 42);
+            frame = rd16(tiles + 2u * frame + 2);
+            wr16(a + R_FRAME, frame);
+            tile = rd16(tiles + 2u * frame);
+        }
+        charge(0x01A246, 38);
+        if (rd16(ROBOTS_LIT) & 1)
+            charge(0x01A254, -2 + 8);
+        charge(0x01A258, 54);
+        wr16(s + FLAGS, rd16(ROBOTS_LIT) & 1 ? 0xC : 0xB); /* the blow's colours, or its own */
+        wr16(s + TILE, tile);
+        add16(a + R_FRAME, 1);
+    }
+    charge(0x01A268, 16);
+}
+
+/* It has blown up: that robot and its blasts are gone. */
+static void robot_gone(uint32_t a, uint32_t s)
+{
+    charge(0x01A998, 8);
+    clear_words(0x01A99C, a, ROBOT_SIZE / 2);
+    charge(0x01A9A2, 4 + 128);
+    wr32(s + TYPE, 0); /* and HIT */
+    wr32(s + BOXES, 0);
+    wr16(s + FLAGS, 0);
+    wr16(s + X, 0x180); /* twice: its y is left */
+    wr16(s + TILE, 0);
+    blasts_clear(0x01A9C6, 5);
+}
+
+/* The end of a stage of its blasts: at some, globes come out of it. */
+static void robot_stage(uint32_t a, uint32_t s)
+{
+    charge(0x01A934, 194);
+    wr16(a + R_BLAST_FRAME, 0);
+    add16(a + R_STAGE, 1);
+    wr16(SOUND_REQUEST, 0x22F);
+    uint32_t ways = rd32(0x01ABD6 + 4u * rd16(a + R_STAGE));
+    unsigned extra = 0;
+    if ((int32_t)ways > 0) {
+        uint16_t n = rd16(ways);
+        charge(0x01A95A, -2 + 76);
+        charge(0x01A972, -2 + 4);
+        for (uint16_t i = 0; i < n; i++) {
+            charge(0x01A974, 34);
+            globe_new(rd16(ways + 2 + 2u * i), (uint16_t)(rd16(s + X) - 0x18),
+                      (uint16_t)(rd16(s + Y) - 0x18));
+            charge(0x01A97E, 10);
+        }
+        extra = 4;
+    }
+    charge(0x01A982, extra + 110);
+    if (rd16(a + R_STAGE) == 9) {
+        charge(0x01A98E, -2 + 30);
+        wr16(SPECIAL_OVER, 1);
+    }
+}
+
+/* $1A8A2: once they're beaten, five blasts at a time go off over each. */
+static void robot_blasts(uint32_t a, uint32_t s)
+{
+    unsigned extra = 0;
+    charge(0x01A8A2, 134);
+    if (clock_due(a + R_BLAST_CLOCK, 0x6666)) {
+        uint32_t stage = 0x01A9E8 + 4u * rd16(a + R_STAGE);
+        charge(0x01A8B6, 2 + 78);
+        if (rd16(stage) == 0xFFFF) {
+            robot_gone(a, s);
+            extra = 4;
+        } else {
+            uint32_t blast = rd32(stage), b = ENEMY_SPRITES;
+            uint32_t i = 0;
+            charge(0x01A8D0, 2 + 52);
+            if (rd16(a + R_SIDE)) {
+                charge(0x01A8E0, -2 + 16);
+                b += 0x50;
+            }
+            charge(0x01A8E6, 4);
+            for (; i < 5; i++, blast += 8, b += 16) {
+                uint16_t tile = rd16(rd32(blast + 4) + 2u * rd16(a + R_BLAST_FRAME));
+                charge(0x01A8E8, 104);
+                if (tile & 0x8000)
+                    break;
+                charge(0x01A906, -2 + 106);
+                wr16(b + FLAGS, 6);
+                wr16(b + X, rd16(s + X) + rd16(blast));
+                wr16(b + Y, rd16(s + Y) + rd16(blast + 2));
+                wr16(b + TILE, tile);
+            }
+            if (i < 5)
+                robot_stage(a, s);
+            else {
+                charge(0x01A92C, -2 + 26);
+                add16(a + R_BLAST_FRAME, 1);
+            }
+        }
+    }
+    charge(0x01A9E2, extra + 100);
+}
+
+/* Both on to that, from the start of its list. */
+static void robots_do(uint16_t doing)
+{
+    for (uint32_t i = 0; i < 2; i++) {
+        wr16(robot(i) + R_DOING, doing);
+        wr16(robot(i) + R_FRAME, 0);
+        wr32(robot(i) + R_CLOCK, 0);
+    }
+}
+
+/* What they do together, by what the left one is up to. */
+static void robots_together(void)
+{
+    uint32_t ls = PLANE_SPRITES, rs = PLANE_SPRITES + 16;
+    uint16_t doing = rd16(ROBOTS + R_DOING);
+    charge(0x01986E, 68);
+    if (doing == CIRCLES) { /* they join once they're level, each on its side */
+        int16_t x = (int16_t)rd16(ls + X), other = (int16_t)rd16(rs + X);
+        bool level = rd16(ls + Y) == rd16(rs + Y);
+        charge(0x019A70, 34);
+        if (level)
+            charge(0x019A7C, 2 + 26);
+        if (level && x <= MIDDLE_X) {
+            charge(0x019A86, 2 + 26);
+            if (other >= MIDDLE_X) {
+                charge(0x019A90, 2 + 34);
+                charge(0x019A9C, 2 + 112);
+                for (uint32_t i = 0; i < 2; i++) {
+                    wr16(robot(i) + R_DOING, JOINS);
+                    wr32(robot(i) + R_FROM, rd32(PLANE_SPRITES + 16 * i + X));
+                }
+            }
+        }
+        charge(0x019AC0, 16);
+    } else if (doing == JOINS) { /* they draw apart once both are in the middle */
+        uint32_t n = 0;
+        for (; n < 4; n++) {
+            charge(0x019AC2 + 0x0A * n, (n ? 2 : 0) + 26);
+            if (rd16(PLANE_SPRITES + 16 * (n / 2) + X + 2 * (n & 1)) != Middle[n & 1])
+                break;
+        }
+        if (n == 4) {
+            charge(0x019AEA, 2 + 112);
+            robots_do(DRAWS_APART);
+        }
+        charge(0x019B06, 16);
+    } else if (doing == DRAWS_APART) { /* and fire once both are where they part to */
+        uint32_t i = 0;
+        for (; i < 2; i++) {
+            charge(0x019B08 + 0x0A * i, (i ? -2 : 0) + 34);
+            if (rd16(PLANE_SPRITES + 16 * i + Y) != rd16(robot(i) + R_TO_Y))
+                break;
+        }
+        if (i == 2) {
+            charge(0x019B1C, -2 + 112);
+            robots_do(FIRE_ALL);
+        }
+        charge(0x019B38, 16);
+    } else
+        charge(0x019A6E, 16);
+}
+
+/* A blow by player p: true if it was the last one. The original's are at entry, one for each. */
+static bool robots_struck(uint32_t p)
+{
+    uint32_t entry = p ? 0x019944 : 0x0198D0;
+    hundred(entry, p);
+    charge(entry + 0x6E, p ? 36 : 46);
+    charge(0x0199B6, 110);
+    wr16(PLANE_SPRITES + HIT, 0);
+    wr16(PLANE_SPRITES + 16 + HIT, 0);
+    add16(ROBOT_BLOWS, 1);
+    wr16(ROBOTS_LIT, 0x3C);
+    wr16(SOUND_REQUEST, 0x342);
+    uint16_t limit = boss_limit();
+    charge(0x0199D8, 26);
+    if ((int16_t)limit > (int16_t)rd16(ROBOT_BLOWS))
+        return false;
+    charge(0x0199E2, 2 + 30); /* a nop for each player who's on */
+    if (rd16(PLAYERS_ON) & 1)
+        charge(0x0199EC, -2 + 4);
+    charge(0x0199EE, 30);
+    if (rd16(PLAYERS_ON) & 2)
+        charge(0x0199F8, -2 + 4);
+    return true;
+}
+
+/* The next blow, by what the collisions found on either, or the time is up. */
+static void robots_hit(void)
+{
+    static const struct {
+        uint32_t blk, at;
+        uint16_t hit;
+    } By[4] = {{0x0198AA, PLANE_SPRITES + HIT, 0x8021},
+               {0x0198B2, PLANE_SPRITES + HIT, 0x8041},
+               {0x0198BC, PLANE_SPRITES + 16 + HIT, 0x8021},
+               {0x0198C4, PLANE_SPRITES + 16 + HIT, 0x8041}};
+    bool beaten = !rd16(SPECIAL_TIME);
+    charge(0x019896, 2 + 26);
+    if (!beaten) {
+        charge(0x0198A0, 2 + 26);
+        if (!rd16(ROBOTS_LIT)) {
+            uint32_t n = 0;
+            for (; n < 4; n++) {
+                charge(By[n].blk, (n == 0 || n == 2 ? 2 : -2) + 26);
+                if (rd16(By[n].at) == By[n].hit)
+                    break;
+            }
+            if (n == 4) {
+                charge(0x0198CC, -2 + 10);
+                return;
+            }
+            beaten = robots_struck(n & 1);
+        }
+    }
+    if (beaten) {
+        charge(0x0199FA, 68);
+        wr16(ROBOT_BLOWS, 0xFFFF);
+        wr16(PLANE_SPRITES + TYPE, 0);
+        wr16(PLANE_SPRITES + 16 + TYPE, 0);
+        clear_words(0x019A12, GLOBES, GLOBE_COUNT * GLOBE_SIZE / 2);
+        charge(0x019A18, 4 + 20);
+        for (uint32_t i = 0; i < GLOBE_COUNT; i++) {
+            uint32_t s = PART_SPRITES + 16 * i;
+            charge(0x019A22, 134);
+            sprite_gone(s);
+        }
+    }
+    charge(0x019A46, (beaten ? 4 : 0) + 20);
+    add16(ROBOTS_LIT, 0xFFFF);
+}
+
+static void robots_start(void)
+{
+    charge(0x0197B4, 2 + 60);
+    wr16(ROBOT_BLOWS, 0);
+    wr16(ROBOTS_LIT, 0);
+    clear_words(0x0197CA, ROBOTS, ROBOT_SIZE);
+    charge(0x0197D0, 4 + 204);
+    for (uint32_t i = 0; i < 2; i++) {
+        uint32_t s = PLANE_SPRITES + 16 * i;
+        wr16(robot(i), 1);
+        wr16(robot(i) + R_SIDE, (uint16_t)i);
+        wr16(s + TYPE, 0x8061);
+        wr16(s + X, i ? 0xA8 : 0x78);
+        wr16(s + Y, 0);
+        wr16(s + TILE, i ? 0xD81 : 0xD71);
+    }
+    clear_words(0x01981E, GLOBES, GLOBE_COUNT * GLOBE_SIZE / 2);
+}
+
+/* $19796. Both robots come and go in the same tick, so what the original has for only one of them
+   is left out. */
+void robots_step(void)
+{
+    unsigned extra = 0;
+    charge(0x019796, 32);
+    charge(0x0197A6, 18);
+    if (!rd16(ROBOTS)) {
+        charge(0x0197AA, -2 + 26);
+        if (rd16(SPECIAL_OVER)) {
+            charge(0x019A4C, 16);
+            return;
+        }
+        robots_start();
+        extra = 4;
+    }
+    for (uint32_t i = 0; i < 2; i++) {
+        uint32_t a = robot(i), s = PLANE_SPRITES + 16 * i;
+        if (i)
+            charge(0x0197A6, 18);
+        charge(0x019824, extra + 18);
+        robot_step(a, s);
+        charge(0x019828, 18);
+        robot_tile(a, s);
+        charge(0x01982C, 26);
+        if (robots_beaten()) {
+            charge(0x019834, -2 + 18);
+            robot_blasts(a, s);
+        }
+        charge(0x019838, 42);
+        extra = 0;
+    }
+    charge(0x019848, 4 + 18);
+    globes_step();
+    charge(0x01984C, 46);
+    if (rd16(ROBOTS + R_DOING)) {
+        charge(0x019860, 2 + 22);
+        if (rd16(ROBOTS + R_WAIT)) {
+            charge(0x019866, -2 + 26);
+            add16(ROBOTS + R_WAIT, 0xFFFF);
+        } else
+            robots_together();
+    }
+    charge(0x019880, 50);
+    if (!robots_beaten())
+        robots_hit();
+    charge(0x019A4C, 16);
 }

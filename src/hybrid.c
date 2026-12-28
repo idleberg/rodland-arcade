@@ -639,25 +639,6 @@ uint32_t call_original_object(uint32_t addr, uint32_t ret, uint16_t i, uint32_t 
     return reg(M68K_REG_A4);
 }
 
-/* D5 to D7 are 0: what these count on is clear high words. */
-void call_original_enemy(uint32_t addr, uint32_t ret, unsigned depth, const uint32_t d[5],
-                         const uint32_t a[4])
-{
-    unsigned sp = reg(M68K_REG_A7), r[15];
-    for (int i = 0; i < 15; i++)
-        r[i] = reg(M68K_REG_D0 + i);
-    clear_data_regs();
-    for (int i = 0; i < 5; i++)
-        set_reg(M68K_REG_D0 + i, d[i]);
-    for (int i = 0; i < 4; i++)
-        set_reg(M68K_REG_A0 + i, a[i]);
-    set_reg(M68K_REG_A7, sp - depth);
-    call_original(addr, ret);
-    for (int i = 0; i < 15; i++)
-        set_reg(M68K_REG_D0 + i, r[i]);
-    set_reg(M68K_REG_A7, sp);
-}
-
 void push_return(uint32_t ret) { push(ret, 4); }
 void pop_return(void) { pop32(); }
 

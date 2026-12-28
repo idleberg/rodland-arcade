@@ -149,7 +149,7 @@
 /* The enemies' own other parts', 20, or a special round's own objects'. */
 #define PART_SPRITES 0x0F8260u
 #define PART_SPRITES_WERE 0x0F5AAEu /* as of the last tick */
-/* 2 for the planes of episode 2's special round $11, and for what round $12 has in their place.
+/* 2 for the planes of episode 2's special round $11, or the robots of round $12.
    The next two are to these what SPECIAL_NEXT and SPECIAL_GONE are to a special round's others. */
 #define PLANE_SPRITES 0x0F8460u
 #define PLANE_NEXT 0x0F6000u

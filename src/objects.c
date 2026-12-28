@@ -1156,8 +1156,8 @@ static uint32_t split_step(enum split k, uint32_t a, uint32_t s)
 /* $4BDB2's call through O_STEP, for the i'th object: what it's doing. Returns where
    the next sprite goes. Those of the bosses in episode 1 are in bosses.c, and of the others the
    first's round has only the ball, the second's the ricochet, and the third's and the sixth's the
-   rocket. Of the other episode's, those in bosses2.c are the second round's, and the rest go to
-   the original, whose branches for them aren't here. */
+   rocket. Of the other episode's, those in bosses2.c are the second round's. The first and the
+   third have none, and the rest go to the original, whose branches for them aren't here. */
 static uint32_t object_step(uint32_t i, uint32_t a, uint32_t s)
 {
     uint32_t step = rd32(a + O_STEP);
@@ -1520,8 +1520,8 @@ static void copy_longs(uint32_t entry, uint32_t from, uint32_t to, uint32_t n)
 
 #define SPECIAL_SHARE 0x0F5ECAu /* round $13's: how many fives of the slots aren't in use */
 
-/* What a special round has in place of the flowers: episode 1's bosses, and episode 2's tank and
-   alarms. The others' are on the original. */
+/* What a special round has in place of the flowers: episode 1's bosses, and episode 2's tank,
+   alarms and robots. The others' are on the original. */
 static void special_step(uint16_t special)
 {
     charge(0x04B972, 2 + 54);
@@ -1531,6 +1531,8 @@ static void special_step(uint16_t special)
             tank_step();
         else if (special == 0x11)
             alarms_step();
+        else if (special == 0x12)
+            robots_step();
         else
             /* left out: episode 2 */
             call_original_cleared(rd32(0x04B9EE + 4u * (special & 15)), 0x04B9CE);

@@ -44,11 +44,6 @@ void call_original_cleared(uint32_t addr, uint32_t ret);
    next one does. */
 uint32_t call_original_object(uint32_t addr, uint32_t ret, uint16_t i, uint32_t a, uint32_t s);
 
-/* The same for an enemy's or a shot's routine: d is D0-D4 and a is A0-A3, depth the bytes
-   on the stack since the step's own return address. The registers are left as they were. */
-void call_original_enemy(uint32_t addr, uint32_t ret, unsigned depth, const uint32_t d[5],
-                         const uint32_t a[4]);
-
 /* Around a call from C to C whose callee still calls the original: the jsr's
    return address on the stack, so that the original runs at its own depth. */
 void push_return(uint32_t ret);
@@ -199,6 +194,7 @@ void boss6_step(void);
 void boss7_step(void);
 void tank_step(void);
 void alarms_step(void);
+void robots_step(void);
 bool alarm_object_step(uint32_t step, uint32_t a, uint32_t *s);
 uint32_t swing_times(uint32_t d, uint32_t n);
 uint16_t boss_limit(void);
