@@ -83,6 +83,8 @@ During the game, Escape or the gamepad's Guide button opens the menu, and so doe
 - **Controls**, under Options, changes the keys and buttons of one player at a time. **Player** switches to the other one, and **Defaults** puts back both players'. The D-pad and left stick always move.
 - **Reset** restarts the game, and **Quit** ends it.
 
+In a [network game](#netplay) the game goes on behind the menu, and your player stands still while it's open. In place of Reset and Quit it has **Leave**, which ends the game for both players and goes back to the launch screen. Leaving the window doesn't open it.
+
 The settings are kept in `config.txt`, in the game's settings folder:
 
 - macOS: `~/Library/Application Support/rodland-arcade/`
@@ -115,7 +117,7 @@ Every keyboard and gamepad on a machine controls that machine's player: player 1
 - **With IPv6** there's nothing to forward, but the host's firewall and router have to let the port in. An address with a port goes in brackets: `--join '[2001:db8::20]:7800'`. A machine often has several addresses and may answer from another one than you typed, so if there's no answer, try the host's others.
 - **Both need the same version** of the port. The host turns away any other, and the dev build and the release build can't play each other.
 
-There's no menu during a network game, and nothing pauses or resets it. Closing the window leaves, which ends it for the other player too. It also ends when nothing is heard from the other machine for 5 seconds, or if the two games are no longer the same.
+Nothing pauses or resets a network game: it goes on behind the [menu](#menu). **Leave** in the menu ends it for both players, and so does closing the window. It also ends when nothing is heard from the other machine for 5 seconds, or if the two games are no longer the same.
 
 On Wi-Fi between two Macs, the game can stutter because of the radio that AirDrop and Handoff use. A cable on one of the machines helps, and so does setting the router's Wi-Fi to channel 44 or 149 on 5 GHz, or 6 on 2.4 GHz, which that radio uses itself. Otherwise `sudo ifconfig awdl0 down` turns it off on a Mac, until macOS needs it again or you restart.
 

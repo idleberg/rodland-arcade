@@ -37,6 +37,8 @@ static net *Net;              /* the network game (ADR 0014), or NULL */
 static bool Joining;          /* it's as the joiner */
 static SDL_IOStream *NetLog;  /* its inputs */
 static char Why[NET_ERR_LEN]; /* why there's none, or none any more, for the launch screen */
+static bool NetMenu;          /* the menu is open in the network game, which goes on */
+static bool Redraw;           /* what the window shows has changed since it was drawn */
 
 void shell_config(const char *file)
 {
@@ -110,6 +112,7 @@ static void net_end(void)
     }
     net_close(Net);
     Net = NULL;
+    NetMenu = false;
     SDL_CloseIO(NetLog);
     NetLog = NULL;
 }
@@ -128,6 +131,20 @@ static void picture(void)
     SDL_RenderTexture(Renderer, Screen, NULL, NULL);
 }
 
+static void draw_menu(void);
+
+/* The last picture, with the network game's menu over it if that's open. */
+static void present(void)
+{
+    Redraw = false;
+    if (NetMenu) {
+        draw_menu();
+        return;
+    }
+    picture();
+    SDL_RenderPresent(Renderer);
+}
+
 static void show(void)
 {
     static uint32_t px[SCREEN_H][SCREEN_W];
@@ -138,8 +155,7 @@ static void show(void)
     }
     video_frame(Rs, px);
     SDL_UpdateTexture(Screen, NULL, px, sizeof px[0]);
-    picture();
-    SDL_RenderPresent(Renderer);
+    present();
 }
 
 /* The audio device is the clock, or without one, SDL's timer (ADR 0013). */
@@ -297,13 +313,15 @@ static int nav(const SDL_Event *e)
     return NAV_NONE;
 }
 
-/* The menu's pages, and their rows. It opens on one of the first two, its main list: the launch
-   screen's, or the one over the paused game. Both go on to Options, and from there to Controls. */
-enum { LAUNCH, PAUSED, OPTIONS_PAGE, CONTROLS_PAGE };
+/* The menu's pages, and their rows. It opens on one of the first three, its main list: the launch
+   screen's, the one over the paused game, or the one over a network game. All go on to Options, and
+   from there to Controls. */
+enum { LAUNCH, PAUSED, NET_GAME, OPTIONS_PAGE, CONTROLS_PAGE };
 enum { PLAY, LAUNCH_OPTIONS, LAUNCH_QUIT, RESUME, OPTIONS, RESET, QUIT };
-enum { FULLSCREEN = QUIT + 1, VOLUME, TO_CONTROLS };
+enum { NET_RESUME = QUIT + 1, NET_OPTIONS, LEAVE };
+enum { FULLSCREEN = LEAVE + 1, VOLUME, TO_CONTROLS };
 enum { PLAYER = TO_CONTROLS + 1, CONTROL, DEFAULTS = CONTROL + CONTROLS, ROWS };
-static const int First[] = {PLAY, RESUME, FULLSCREEN, PLAYER, ROWS}; /* each page's */
+static const int First[] = {PLAY, RESUME, NET_RESUME, FULLSCREEN, PLAYER, ROWS}; /* each page's */
 
 static struct {
     int list; /* the main list it opened on */
@@ -376,15 +394,20 @@ static bool pick(int row)
     switch (row) {
     case PLAY:
     case RESUME:
+    case NET_RESUME:
         return false;
     case RESET:
         hold_back();
         longjmp(ShellExit, SHELL_RESET);
+    case LEAVE:
+        net_end();
+        longjmp(ShellExit, SHELL_LAUNCH);
     case LAUNCH_QUIT:
     case QUIT:
         longjmp(ShellExit, SHELL_QUIT);
     case LAUNCH_OPTIONS:
     case OPTIONS:
+    case NET_OPTIONS:
         Menu.page = OPTIONS_PAGE;
         break;
     case TO_CONTROLS:
@@ -411,7 +434,7 @@ static bool back(void)
 {
     if (Menu.page == LAUNCH)
         longjmp(ShellExit, SHELL_QUIT);
-    bool closes = Menu.page == PAUSED;
+    bool closes = Menu.page == Menu.list;
     Menu.page = Menu.page == CONTROLS_PAGE ? OPTIONS_PAGE : Menu.list;
     return !closes;
 }
@@ -543,8 +566,8 @@ static void draw_control(int control, int line, bool selected)
 
 static void draw_row(int row, int line, bool selected)
 {
-    static const char *const Main[] = {"Play",    "Options", "Quit", "Resume",
-                                       "Options", "Reset",   "Quit"};
+    static const char *const Main[] = {"Play",  "Options", "Quit",   "Resume",  "Options",
+                                       "Reset", "Quit",    "Resume", "Options", "Leave"};
     int colour = selected ? GREEN : PINK;
     char value[33];
     switch (row) {
@@ -555,6 +578,9 @@ static void draw_row(int row, int line, bool selected)
     case OPTIONS:
     case RESET:
     case QUIT:
+    case NET_RESUME:
+    case NET_OPTIONS:
+    case LEAVE:
         text(13, line, colour, Main[row]); /* the longest, OPTIONS, is in the middle */
         break;
     case FULLSCREEN:
@@ -598,13 +624,19 @@ static void draw_menu(void)
     SDL_RenderPresent(Renderer);
 }
 
-/* Runs the menu from a main list, until it closes or leaves the game. */
+static void open_menu(int list)
+{
+    SDL_zero(Menu);
+    Menu.page = Menu.list = list;
+}
+
+/* Runs the menu from a main list, until it closes or leaves the game. Not for a network game: this
+   waits. */
 static void menu(int list)
 {
     SDL_Event e;
     bool open = true;
-    SDL_zero(Menu);
-    Menu.page = Menu.list = list;
+    open_menu(list);
     while (open) {
         draw_menu();
         open = SDL_WaitEvent(&e) && menu_event(&e);
@@ -680,17 +712,29 @@ static void events(void)
 {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
+        if (NetMenu) {
+            /* not for a mouse or a stick that moves: drawing waits for VSync, and in a stall the
+               other machine's input is waited for */
+            Redraw |= e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
+                      (e.type >= SDL_EVENT_WINDOW_FIRST && e.type <= SDL_EVENT_WINDOW_LAST);
+            if (!menu_event(&e)) {
+                NetMenu = false;
+                hold_back();
+            }
+            continue;
+        }
         if (shell_event(&e))
             continue;
+        bool opens = (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE) ||
+                     (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+                      e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE);
         if (Net) { /* nothing pauses it */
-            if (e.type == SDL_EVENT_WINDOW_EXPOSED) {
-                picture();
-                SDL_RenderPresent(Renderer);
+            if (opens) {
+                open_menu(NET_GAME);
+                NetMenu = true;
             }
-        } else if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST ||
-                   (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE) ||
-                   (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
-                    e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE))
+            Redraw |= opens || e.type == SDL_EVENT_WINDOW_EXPOSED;
+        } else if (opens || e.type == SDL_EVENT_WINDOW_FOCUS_LOST)
             menu(PAUSED);
     }
 }
@@ -716,6 +760,8 @@ static void net_players(unsigned mine, unsigned players[2])
             break;
         }
         events();
+        if (Redraw) /* there's no next frame yet to do it */
+            present();
         SDL_Delay(1);
     }
     for (int p = 0; p < 2; p++)
@@ -750,7 +796,7 @@ static void inputs(void)
         now[p] &= ~Stale[p];
     }
     if (Net) /* every device is this machine's player's */
-        net_players(one_way(now[0] | now[1]), now);
+        net_players(NetMenu ? 0 : one_way(now[0] | now[1]), now);
     unsigned p1 = one_way(now[0]), p2 = one_way(now[1]);
     /* on free play, a player's button 1 is their START too */
     wr16(IO_SYSTEM, (uint16_t)~((p1 >> BUTTON1 & 1) | (p2 >> BUTTON1 & 1) << 1));

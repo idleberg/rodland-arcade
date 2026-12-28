@@ -93,7 +93,7 @@ What the shell shows on black before the game boots: PLAY, OPTIONS and QUIT. It 
 _Avoid_: launcher, launch menu, main menu, title screen (the game has its own)
 
 **Menu**:
-The shell's settings menu, drawn in the game window over the paused game, so it works in fullscreen from a gamepad.
+The shell's settings menu, drawn in the game window over the game, so it works in fullscreen from a gamepad. It pauses a local game. A network game goes on behind it, with this machine's player standing still, and there it has LEAVE in place of RESET and QUIT.
 _Avoid_: OSD, overlay, settings screen
 
 **Config**:

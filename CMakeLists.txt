@@ -224,7 +224,7 @@ add_executable(test_shell tests/test_shell.c)
 target_link_libraries(test_shell PRIVATE shell release)
 add_test(NAME shell COMMAND test_shell)
 # a menu that never closes waits for ever
-set_tests_properties(shell PROPERTIES TIMEOUT 60)
+set_tests_properties(shell PROPERTIES TIMEOUT 120)
 add_test(NAME shell_data COMMAND test_shell data)
 set_tests_properties(shell_data PROPERTIES SKIP_RETURN_CODE 77)
 # two of them play each other, in a folder of their own for the logs
