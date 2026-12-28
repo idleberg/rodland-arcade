@@ -51,10 +51,19 @@ add_library(game STATIC src/game.c src/boot.c src/vblank.c
   src/video.c)
 target_include_directories(game PUBLIC src)
 
+# Netplay's transport (ADR 0014). No SDL, so its test links it alone.
+add_library(net STATIC src/net.c)
+target_include_directories(net PUBLIC src)
+if(WIN32)
+  target_link_libraries(net PUBLIC ws2_32)
+endif()
+
 # The shell (ADR 0012), around the game on either host.
+set(RODLAND_VERSION 0 CACHE STRING "The release's, for the macOS app and for netplay")
 add_library(shell STATIC src/shell.c src/config.c src/audio.c)
 target_include_directories(shell PUBLIC src)
-target_link_libraries(shell PUBLIC game romset PRIVATE chips)
+target_compile_definitions(shell PUBLIC RODLAND_VERSION="${RODLAND_VERSION}")
+target_link_libraries(shell PUBLIC game romset net PRIVATE chips)
 
 add_executable(extract tools/extract.c)
 target_link_libraries(extract PRIVATE romset)
@@ -140,7 +149,6 @@ target_link_libraries(rodland PRIVATE shell release)
 
 # What a release's archives hold (.github/workflows/release.yml). The app has the notices inside
 # too, so that they travel with it.
-set(RODLAND_VERSION 0 CACHE STRING "The release's, for the macOS app")
 set(NOTICES THIRD-PARTY-NOTICES.txt LICENSE.md)
 if(APPLE)
   target_sources(rodland PRIVATE ${NOTICES})
@@ -209,6 +217,9 @@ foreach(run attract smoke freeplay episode1 game)
   add_test(NAME release_${run} COMMAND test_release ${log} $<TARGET_FILE:frames_hybrid>)
   set_tests_properties(release_${run} PROPERTIES SKIP_RETURN_CODE 77 PROCESSORS 2)
 endforeach()
+add_executable(test_net tests/test_net.c)
+target_link_libraries(test_net PRIVATE net)
+add_test(NAME net COMMAND test_net)
 add_executable(test_shell tests/test_shell.c)
 target_link_libraries(test_shell PRIVATE shell release)
 add_test(NAME shell COMMAND test_shell)
@@ -216,6 +227,13 @@ add_test(NAME shell COMMAND test_shell)
 set_tests_properties(shell PROPERTIES TIMEOUT 60)
 add_test(NAME shell_data COMMAND test_shell data)
 set_tests_properties(shell_data PROPERTIES SKIP_RETURN_CODE 77)
+# two of them play each other, in a folder of their own for the logs
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/netplay)
+add_test(NAME netplay_data COMMAND test_shell host WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/netplay)
+set_tests_properties(netplay_data PROPERTIES SKIP_RETURN_CODE 77 PROCESSORS 2 TIMEOUT 120)
+# the dev build: on Windows the other one has no console to write to
+add_test(NAME usage COMMAND rodland_dev --host --delay 31)
+set_tests_properties(usage PROPERTIES PASS_REGULAR_EXPRESSION "usage: rodland" TIMEOUT 30)
 add_executable(test_ref tests/test_ref.c)
 target_link_libraries(test_ref PRIVATE ref miniz)
 add_test(NAME ref COMMAND test_ref $<TARGET_FILE:pack>)

@@ -18,6 +18,10 @@ These need MAME (`brew install mame`; set `MAME_BIN` if it's somewhere other tha
 
 `mise run test` runs parity on `attract` when that reference is there. It also plays the input logs of episode 1, and a whole game to the ending, on the release build and the hybrid, and checks that they're the same at every frame, but for the password for episode 2, which only the hybrid's ending shows, as the release build has that episode switched off (`tests/test_release.c`).
 
+With the ROM, `mise run test` also has two copies play each other over loopback (`netplay_data`): one session that's made to desync, then a longer one with a fifth of the packets lost. `RODLAND_NET_DROP=<percent>` drops that share of a copy's outgoing packets in any network game.
+
+After a desync, compare the two machines' `net-host.log` and `net-join.log`, which are in the settings folder. If their inputs are the same, the games differ by themselves: `build/frames_hybrid <log>` replays one and prints a hash of the RAM at each frame, and the first line that differs between the two machines is where they parted. `build/test_release <log> build/frames_hybrid` checks the release build against the hybrid on it.
+
 `mise run coverage` replays every run, runs the differential tests, and lists what the port still lacks (`tools/coverage.c`): calls into the emulator, blocks of the original that nothing has run, and those that no input can reach. The reasons for the last are in `re/dead.txt`.
 
 `mise run charges <start> <end>` prints the cycle charges for the basic blocks of a routine in `out/main.bin`, for its translation.

@@ -1,6 +1,6 @@
 # 03: Host and join a network game from the command line
 
-Status: ready-for-agent
+Status: ready-for-human
 
 **What to build:** Two people play one game over the network, each on their own machine, as in the Amiga port (`../rodland-amiga`, its ADR 0017). One starts the game with `--host`, the other with `--join <address>`.
 
@@ -60,14 +60,27 @@ Left out:
 
 **Blocked by:** 02 (A launch screen before the game), where a session waits and ends.
 
-- [ ] Two copies on one machine, `--host` and `--join 127.0.0.1`, play a two-player game through a round, and the two saved logs have the same inputs.
-- [ ] The same with `RODLAND_NET_DROP=20` on both.
-- [ ] Killing one ends the other within about 5 seconds. Closing its window ends the other at once.
-- [ ] A joiner with another version, and a dev build joining a release build, are turned away with the reason.
-- [ ] A byte of work RAM changed on one side, as a temporary edit, ends the session as a desync within 50 frames.
-- [ ] After a session, PLAY and a second network game both work without restarting the program.
+- [x] Two copies on one machine, `--host` and `--join 127.0.0.1`, play a two-player game through a round, and the two saved logs have the same inputs.
+- [x] The same with `RODLAND_NET_DROP=20` on both.
+- [x] Killing one ends the other within about 5 seconds. Closing its window ends the other at once.
+- [x] A joiner with another version, and a dev build joining a release build, are turned away with the reason.
+- [x] A byte of work RAM changed on one side, as a temporary edit, ends the session as a desync within 50 frames.
+- [x] After a session, PLAY and a second network game both work without restarting the program.
 - [ ] The transport's test covers the wire format, the delay's formula, lost packets and every ending. It runs in CI on all three systems, without the ROM.
-- [ ] `test_shell` plays a network game headless against a peer in the same process: both players' inputs land in the right ports, a late input stalls the game and the events still run, and Escape, F3 and losing focus do nothing.
-- [ ] A local game plays as before, and parity is untouched.
-- [ ] The ADR, the glossary and the README are updated.
-- [ ] `mise run test` passes.
+- [x] `test_shell` plays a network game headless against a peer in the same process: both players' inputs land in the right ports, a late input stalls the game and the events still run, and Escape, F3 and losing focus do nothing.
+- [x] A local game plays as before, and parity is untouched.
+- [x] The ADR, the glossary and the README are updated.
+- [x] `mise run test` passes.
+
+## Comments
+
+**2026-12-29:** Built. What's left is the CI box: the transport's test (`net`) is in `ctest`, so CI runs it at the next push. It has only passed on macOS so far, and `net.c` hasn't been compiled for Windows or Linux yet.
+
+How the rest was checked:
+
+- `netplay_data`, new, has two processes play each other with the ROM: a session that ends as a desync, a local game on each, then a second session with 20% loss on both, up to round 5. The two logs have the same inputs. The same without loss was a one-off. Both press random buttons, so nobody has played it by hand yet, nor between two machines.
+- With the real program: killing the joiner ended the netplay host's game after 5.0 seconds, closing its window at once, and version 1.1 and the dev build were turned away with the reason.
+- A network game ran at 56.19 frames a second, like a local one.
+- Until ticket 05, a second network game can only be started by the code, so only the test does it.
+
+To try between two machines: hosting over IPv6. The netplay host may answer from another of its addresses than the one the joiner typed, and then the joiner gets no answer (`src/net.h`).

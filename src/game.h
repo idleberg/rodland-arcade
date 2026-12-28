@@ -13,7 +13,7 @@ extern bool NoSlowdown;
 
 /* The CONTINUE screen for free play: no credits, and button 2 hurries the countdown, as the
    shell has button 1 continue. Off, which is the original's, but in the two programs that are
-   played (main.c). */
+   played (main.c), and where a network game's input log is replayed (tests/test_release.c). */
 extern bool FreePlayContinue;
 
 /* Translated code calls this at the top of each basic block, with the

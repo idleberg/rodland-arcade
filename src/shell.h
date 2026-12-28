@@ -3,6 +3,7 @@
 
 #include <setjmp.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "romset.h"
 
@@ -24,15 +25,24 @@ bool shell_rom(const char *dir, romset *rs);
 bool shell_open(const romset *rs);
 void shell_close(void);
 
-/* Shows the launch screen until PLAY. Comes before the host is initialised. Quitting
+/* Opens a network game (ADR 0014), for the next shell_launch to wait in: as the netplay host, on
+   a port and with a delay as net_host takes them, or as the joiner of the one at an address, as
+   net_join takes it. If it can't be opened, that launch screen says why. Comes after
+   shell_open. */
+void shell_net_host(uint16_t port, int delay);
+void shell_net_join(const char *address);
+
+/* Shows the launch screen until PLAY, or while a network game waits for its other player. Comes
+   before the host is initialised, which both machines need: a reset would keep the RAM. Quitting
    doesn't come back: it longjmps to ShellExit with SHELL_QUIT. */
 void shell_launch(void);
 
 /* The host's line-240 call: shows the frame, queues its audio, waits for the
-   next one's time and reads the inputs into mem. F3 and quitting don't come
-   back to the game, which can't otherwise leave a scene loop: they longjmp to
-   ShellExit, which main sets, with one of the two. */
-enum { SHELL_RESET = 1, SHELL_QUIT };
+   next one's time and reads the inputs into mem. In a network game it also waits for the other
+   player's, and leaves an input log of both beside the config. F3, quitting and a
+   network game's end don't come back to the game, which can't otherwise leave a scene loop: they
+   longjmp to ShellExit, which main sets, with one of these. */
+enum { SHELL_RESET = 1, SHELL_QUIT, SHELL_LAUNCH };
 extern jmp_buf ShellExit;
 void shell_line240(void);
 

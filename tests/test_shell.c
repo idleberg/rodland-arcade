@@ -10,6 +10,7 @@
 #include "game.h"
 #include "host.h"
 #include "mem.h"
+#include "net.h"
 #include "shell.h"
 
 static romset Rs;
@@ -270,6 +271,9 @@ static int leaves(void)
         return 0;
     case SHELL_RESET:
         how = SHELL_RESET;
+        break;
+    case SHELL_LAUNCH:
+        how = SHELL_LAUNCH;
     }
     /* SDL_PollEvent left its end mark in the queue, and the next frame stops at it */
     shell_line240();
@@ -1008,6 +1012,374 @@ static void test_a_button_held_from_play_waits_for_its_release(void)
     expect(0xFFFF, 0xFF, 0xFF);
 }
 
+/* The other player of a network game, on a thread of its own: it goes through its frames in
+   lockstep, up to the last it's let. */
+#define PORT 47779
+#define ADDRESS "127.0.0.1:47779"
+#define PEER_FRAMES 200
+static struct {
+    SDL_Mutex *lock; /* over the rest */
+    SDL_Thread *thread;
+    net *net;
+    uint8_t holds[PEER_FRAMES]; /* its controls at each of its frames */
+    uint32_t frame, last;       /* where it is, and as far as it goes for now */
+    bool closes;                /* it leaves */
+    char ended[NET_ERR_LEN];    /* why, if it was the shell's doing */
+} Peer;
+
+static int SDLCALL peer_plays(void *unused)
+{
+    (void)unused;
+    for (bool on = true; on; SDL_Delay(1)) {
+        uint8_t in[2];
+        SDL_LockMutex(Peer.lock);
+        net_pump(Peer.net, SDL_GetTicks());
+        while (net_connected(Peer.net) && Peer.frame <= Peer.last) {
+            net_local(Peer.net, Peer.frame, Peer.holds[Peer.frame]);
+            if (!net_inputs(Peer.net, Peer.frame, in))
+                break;
+            Peer.frame++;
+        }
+        const char *why = net_stopped(Peer.net);
+        if (why)
+            SDL_strlcpy(Peer.ended, why, sizeof Peer.ended);
+        on = !why && !Peer.closes;
+        SDL_UnlockMutex(Peer.lock);
+    }
+    net_close(Peer.net);
+    return 0;
+}
+
+static void peer_goes_to(uint32_t frame)
+{
+    SDL_LockMutex(Peer.lock);
+    Peer.last = frame;
+    SDL_UnlockMutex(Peer.lock);
+}
+
+/* Lets the peer go, and gives why its session ended, or "" if it left itself. */
+static const char *peer_ends(bool leaves)
+{
+    SDL_LockMutex(Peer.lock);
+    Peer.closes = leaves;
+    SDL_UnlockMutex(Peer.lock);
+    SDL_WaitThread(Peer.thread, NULL);
+    SDL_DestroyMutex(Peer.lock);
+    return Peer.ended;
+}
+
+/* Opens a network game with the shell on one side and the peer on the other, and waits in the
+   launch screen for it to start. holds: the peer's controls, or NULL for none. */
+static int connects(bool shell_hosts, const char *build, const uint8_t *holds)
+{
+    char err[NET_ERR_LEN];
+    memset(&Peer, 0, sizeof Peer);
+    if (holds)
+        memcpy(Peer.holds, holds, sizeof Peer.holds);
+    Peer.frame = 1, Peer.last = PEER_FRAMES - 1;
+    if (shell_hosts)
+        shell_net_host(PORT, 2);
+    Peer.net = shell_hosts ? net_join(ADDRESS, build, err) : net_host(PORT, 2, build, err);
+    assert(Peer.net);
+    if (!shell_hosts)
+        shell_net_join(ADDRESS);
+    assert((Peer.lock = SDL_CreateMutex()));
+    assert((Peer.thread = SDL_CreateThread(peer_plays, "peer", NULL)));
+    Frame = 0;
+    return launches();
+}
+
+/* The ports after the next frame of a network game. */
+static void expect_next(unsigned system, unsigned p1, unsigned p2)
+{
+    Frame++; /* the host's to count, and there's none here */
+    expect(system, p1, p2);
+}
+
+static int leaves_next(void)
+{
+    Frame++;
+    return leaves();
+}
+
+/* The network game ends within its next frames, on the launch screen, which says why. */
+static void expect_end(const char *why)
+{
+    int how = 0;
+    for (int i = 0; !how; i++) {
+        assert(i < 100);
+        how = leaves_next();
+    }
+    assert(how == SHELL_LAUNCH);
+    look_at_launch();
+    assert(colour_of("PLAY") == GREEN);
+    assert(colour_of(why) == BLUE);
+}
+
+/* The netplay host is player 1 and the joiner player 2, and what either holds is in both ports
+   the delay later: 2 frames here. */
+static void test_a_network_game_has_both_players_inputs(void)
+{
+    static const uint8_t Holds[PEER_FRAMES] = {[1] = 0x01, [2] = 0x12};
+    for (int hosts = 0; hosts < 2; hosts++) {
+        assert(connects(hosts, RODLAND_VERSION, Holds) == 0);
+        key(SDL_SCANCODE_Z, true);
+        expect_next(0xFFFF, 0xFF, 0xFF);
+        key(SDL_SCANCODE_Z, false);
+        key(SDL_SCANCODE_UP, true);
+        expect_next(0xFFFF, 0xFF, 0xFF);
+        key(SDL_SCANCODE_UP, false);
+        if (hosts) {
+            expect_next(0xFFFE, 0xEF, 0xFE);
+            expect_next(0xFFFD, 0xF7, 0xED);
+        } else {
+            expect_next(0xFFFD, 0xFE, 0xEF);
+            expect_next(0xFFFE, 0xED, 0xF7);
+        }
+        expect_next(0xFFFF, 0xFF, 0xFF);
+        peer_ends(true);
+        expect_end("THE OTHER PLAYER LEFT");
+    }
+}
+
+/* What this machine's player has 2 frames on. */
+static void expect_mine(unsigned p1)
+{
+    Frame++, shell_line240();
+    Frame++, shell_line240();
+    expect_next(p1 & 0x10 ? 0xFFFF : 0xFFFE, p1, 0xFF);
+}
+
+static void test_every_device_drives_this_machines_player(void)
+{
+    SDL_Joystick *a = plug_in(), *b = plug_in();
+    assert(connects(true, RODLAND_VERSION, NULL) == 0);
+    button(a, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    expect_mine(0xEF);
+    button(b, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, true);
+    key(SDL_SCANCODE_UP, true);
+    expect_mine(0xE6);
+    button(a, SDL_GAMEPAD_BUTTON_DPAD_LEFT, true); /* against b's right */
+    expect_mine(0xE7);
+    button(a, SDL_GAMEPAD_BUTTON_DPAD_DOWN, true); /* against the keyboard's up */
+    expect_mine(0xEF);
+    key(SDL_SCANCODE_UP, false);
+    unplug(a);
+    unplug(b);
+    expect_mine(0xFF);
+    peer_ends(true);
+    expect_end("THE OTHER PLAYER LEFT");
+}
+
+static Uint32 SDLCALL peer_goes_on(void *userdata, SDL_TimerID id, Uint32 ms)
+{
+    (void)userdata, (void)id, (void)ms;
+    peer_goes_to(9);
+    return 0;
+}
+
+static Uint32 SDLCALL quit_later(void *userdata, SDL_TimerID id, Uint32 ms)
+{
+    (void)userdata, (void)id, (void)ms;
+    SDL_PushEvent(&(SDL_Event){.type = SDL_EVENT_QUIT});
+    return 0;
+}
+
+/* The game waits in its line-240 call for the other machine's input, and the window still
+   answers. */
+static void test_a_late_input_stalls_the_game_and_the_events_still_run(void)
+{
+    assert(connects(true, RODLAND_VERSION, NULL) == 0);
+    peer_goes_to(5); /* where it sends its input for frame 7 */
+    while (Frame < 7)
+        assert(leaves_next() == 0);
+    Uint64 t0 = SDL_GetTicks();
+    assert(SDL_AddTimer(200, peer_goes_on, NULL));
+    assert(leaves_next() == 0);
+    assert(SDL_GetTicks() - t0 >= 190);
+
+    while (Frame < 11)
+        assert(leaves_next() == 0);
+    t0 = SDL_GetTicks();
+    assert(SDL_AddTimer(200, quit_later, NULL));
+    Frame++;
+    switch (setjmp(ShellExit)) {
+    case 0:
+        shell_line240();
+        assert(!"the game went on");
+    case SHELL_QUIT:
+        break;
+    default:
+        assert(!"the game ended some other way");
+    }
+    assert(SDL_GetTicks() - t0 >= 190);
+    peer_ends(true);
+    expect_end("THE OTHER PLAYER LEFT");
+}
+
+/* As main does when the window is closed. The other machine hears of it at once. */
+static void test_closing_the_window_tells_the_other_player(void)
+{
+    assert(connects(false, RODLAND_VERSION, NULL) == 0);
+    assert(leaves_next() == 0);
+    shell_close();
+    assert(strcmp(peer_ends(false), "the other player left") == 0);
+    headless("none");
+    assert(shell_open(&Rs));
+}
+
+static void test_nothing_pauses_or_resets_a_network_game(void)
+{
+    SDL_Event nothing[] = {
+        {.key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_ESCAPE, .down = true}},
+        {.gbutton = {.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN,
+                     .button = SDL_GAMEPAD_BUTTON_GUIDE,
+                     .down = true}},
+        {.key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_F3, .down = true}},
+        {.type = SDL_EVENT_WINDOW_FOCUS_LOST},
+    };
+    assert(connects(true, RODLAND_VERSION, NULL) == 0);
+    for (int i = 0; i < (int)SDL_arraysize(nothing); i++) {
+        assert(SDL_PushEvent(&nothing[i]));
+        assert(leaves_next() == 0); /* the menu would never close */
+        look();
+        assert(colour_of("RESUME") == 0);
+    }
+    peer_ends(true);
+    expect_end("THE OTHER PLAYER LEFT");
+}
+
+/* As from the menu: a button that was down before the game isn't a press in it. */
+static void test_a_button_held_from_the_waiting_page_waits_for_its_release(void)
+{
+    key(SDL_SCANCODE_Z, true);
+    assert(connects(true, RODLAND_VERSION, NULL) == 0);
+    expect_mine(0xFF);
+    key(SDL_SCANCODE_Z, false);
+    expect_mine(0xFF);
+    key(SDL_SCANCODE_Z, true);
+    expect_mine(0xEF);
+    key(SDL_SCANCODE_Z, false);
+    peer_ends(true);
+    expect_end("THE OTHER PLAYER LEFT");
+}
+
+/* A page of the launch screen, which the flags open first. Back goes to its list. */
+static void test_waiting_is_a_page_of_the_launch_screen(void)
+{
+    for (int hosts = 0; hosts < 2; hosts++) {
+        assert(connects(hosts, RODLAND_VERSION, NULL) == 0);
+        look();
+        if (hosts)
+            EXPECT_PAGE(14, "      WAITING FOR A PLAYER");
+        else
+            EXPECT_PAGE(14, "     CONNECTING TO THE HOST");
+        peer_ends(true);
+        expect_end("THE OTHER PLAYER LEFT");
+        for (int pad = 0; pad < 2; pad++) {
+            hosts ? shell_net_host(PORT, NET_AUTO_DELAY) : shell_net_join(ADDRESS);
+            push(pad, Back);
+            push(pad, Down);
+            look_at_launch();
+            EXPECT_PAGE(12, "             PLAY", "             OPTIONS", "             QUIT");
+            assert(colour_of("OPTIONS") == GREEN);
+        }
+    }
+}
+
+/* The reason goes with the next game, and it's never over the list or off the picture. */
+static void test_the_launch_screen_says_why_there_is_no_network_game(void)
+{
+    char err[NET_ERR_LEN], address[250] = "[";
+    net *taken = net_host(PORT, 2, RODLAND_VERSION, err);
+    assert(taken);
+    shell_net_host(PORT, 2);
+    look_at_launch();
+    assert(colour_of("PLAY") == GREEN && colour_of("QUIT") == PINK);
+    assert(colour_of("UDP PORT 47779 IS TAKEN") == BLUE);
+    push_pick(false, 0);
+    assert(launches() == 0);
+    look_at_launch();
+    assert(colour_of("UDP PORT 47779 IS TAKEN") == 0);
+    net_close(taken);
+
+    memset(address + 1, 'x', sizeof address - 2); /* as long as it gets */
+    shell_net_join(address);
+    look_at_launch();
+    assert(colour_of("QUIT") == PINK);
+    assert(colour_of("NO ADDRESS FOUND FOR") == BLUE);
+    assert(colour_of("XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX") == BLUE);
+    int xs = 0;
+    for (int line = 0; line < 28; line++)
+        for (int col = 0; col < 32; col++)
+            xs += Seen.text[line][col] == 'X';
+    assert(xs == NET_ERR_LEN - 1 - (int)strlen("no address found for ["));
+}
+
+/* The one with the other build hears why, and the other one waits on. */
+static void test_another_build_is_turned_away(void)
+{
+    assert(SDL_AddTimer(500, quit_later, NULL)); /* from the launch screen's list */
+    assert(connects(false, RODLAND_VERSION " dev", NULL) == SHELL_QUIT);
+    assert(colour_of("THE HOST HAS VERSION " RODLAND_VERSION " DEV, THIS") == BLUE);
+    assert(colour_of("ONE IS " RODLAND_VERSION) == BLUE);
+    assert(strcmp(peer_ends(true), "") == 0);
+}
+
+/* Work RAM is compared every 50 frames, but for its end, from $0F7E00. */
+static void test_other_ram_ends_the_session_with_the_frame(void)
+{
+    assert(connects(true, RODLAND_VERSION, NULL) == 0);
+    SDL_LockMutex(Peer.lock);
+    net_hash(Peer.net, 50, mem + 0x0F0000, 0x7E00);
+    mem[0x0F7E00] ^= 1;
+    net_hash(Peer.net, 100, mem + 0x0F0000, 0x7E00);
+    SDL_UnlockMutex(Peer.lock);
+    while (Frame < 120)
+        assert(leaves_next() == 0);
+    SDL_LockMutex(Peer.lock);
+    net_hash(Peer.net, 150, mem + 0x0F0000, 0x7E00);
+    SDL_UnlockMutex(Peer.lock);
+    mem[0x0F7DFF] ^= 1;
+    expect_end("THE TWO GAMES DRIFTED APART BY");
+    assert(colour_of("FRAME 150") == BLUE);
+    assert(strcmp(peer_ends(false), "the two games drifted apart by frame 150") == 0);
+    mem[0x0F7DFF] ^= 1;
+    mem[0x0F7E00] ^= 1;
+}
+
+/* Each session's inputs, as an input log beside the config: a new one each time. */
+static void test_a_session_leaves_an_input_log(void)
+{
+    static const uint8_t Holds[PEER_FRAMES] = {[1] = 0x11};
+    static const char Head[] = "# rodland input log (ADR 0007): SYSTEM P1 P2 per frame, from "
+                               "frame 1\nrun net-%s\ndsw B8FF\nFreePlayContinue\n",
+                      *const Lines[2] = {"FFFF FFFF FFFF\nFFFF FFFF FFFF\nFFFE FFEE FFFF\n",
+                                         "FFFF FFFF FFFF\nFFFF FFFF FFFF\nFFFD FFFF FFEE\n"};
+    wr16(IO_DSW, 0xB8FF);
+    FreePlayContinue = true;
+    for (int hosts = 0; hosts < 2; hosts++)
+        for (int again = 0; again < 2; again++) {
+            char want[400], file[32];
+            const char *role = hosts ? "host" : "join";
+            assert(connects(hosts, RODLAND_VERSION, Holds) == 0);
+            for (int i = 0; i < 3; i++)
+                assert(leaves_next() == 0);
+            shell_close();
+            peer_ends(true);
+            headless("none");
+            assert(shell_open(&Rs));
+            SDL_snprintf(file, sizeof file, "net-%s.log", role);
+            int head = SDL_snprintf(want, sizeof want, Head, role);
+            SDL_strlcpy(want + head, Lines[hosts], sizeof want - (size_t)head);
+            char *text = SDL_LoadFile(file, NULL);
+            assert(text && strcmp(text, want) == 0);
+            SDL_free(text);
+        }
+    FreePlayContinue = false;
+    wr16(IO_DSW, 0);
+}
+
 /* 106,778 cycles at 6 MHz are 17.796 ms. Only the floor is checked: a busy
    machine can always be later. */
 static void test_a_frame_takes_its_time(void)
@@ -1303,6 +1675,136 @@ static void test_button_1_starts_joins_and_continues(void)
 
 static void test_button_2_hurries_the_countdown_to_game_over(void) { play(0, OVER); }
 
+/* The real game on two machines, each a process of its own: this program is the netplay host, and
+   runs itself as the joiner. Each presses what it likes on its own gamepad. */
+#define NETPLAY_PORT 47780
+#define NETPLAY_ADDRESS "127.0.0.1:47780"
+#define SPOILT_AT 801 /* the frame where the first session's joiner has a byte of its own */
+#define QUIT_AT 3500  /* the second session's last, by then in a later round */
+#define ROUND_FRAMES 300
+static bool Hosting;
+static int Session, LastRound;
+static bool BothIn;
+
+static void on_one_of_two_machines(void)
+{
+    static const SDL_GamepadButton Buttons[CONTROLS] = {
+        SDL_GAMEPAD_BUTTON_DPAD_RIGHT, SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_DOWN,
+        SDL_GAMEPAD_BUTTON_DPAD_UP,    SDL_GAMEPAD_BUTTON_SOUTH,     SDL_GAMEPAD_BUTTON_EAST};
+    static uint32_t rng;
+    static long since;
+    if (Frame == 1)
+        rng = Hosting ? 1 : 2;
+    if (Frame % 8 == 0) {
+        rng ^= rng << 13, rng ^= rng >> 17, rng ^= rng << 5;
+        for (int i = 0; i < CONTROLS; i++)
+            button(Pad, Buttons[i], rng >> i & 1);
+    }
+    /* the same on both: nobody runs out of lives, and each round's enemies are gone after a
+       while */
+    if (Frame > 200 && rd16(GAME_ACTIVE)) {
+        BothIn |= in(0) && in(1);
+        for (int p = 0; p < 2; p++)
+            if (in(p))
+                wr16(LIVES(p), 9);
+        if (LastRound != rd16(ROUND))
+            since = Frame;
+        LastRound = rd16(ROUND);
+        if (Frame - since > ROUND_FRAMES)
+            wr16(ENEMIES_GONE, rd16(ENEMY_COUNT));
+    }
+    if (Session == 1 && Frame == SPOILT_AT && !Hosting)
+        mem[HISCORE_TABLE + 500] ^= 1;
+    shell_line240();
+    if (Session == 2 && Frame == QUIT_AT && Hosting)
+        longjmp(ShellExit, SHELL_QUIT);
+}
+
+/* A local game's: over at the same frame on neither machine. */
+static void on_its_own(void)
+{
+    shell_line240();
+    if (Frame == (Hosting ? 300 : 500))
+        longjmp(ShellExit, SHELL_LAUNCH);
+}
+
+/* The launch screen and the game, as main has them. How it ends. */
+static int launch_and_play(void (*frontend)(void))
+{
+    LastRound = 0;
+    BothIn = false;
+    switch (setjmp(ShellExit)) {
+    case 0:
+        shell_launch();
+        host_init(&Rs, 0xB8FF);
+        Frontend = frontend;
+        host_run(QUIT_AT + 1000);
+        return 0;
+    case SHELL_LAUNCH:
+        return SHELL_LAUNCH;
+    }
+    return SHELL_QUIT;
+}
+
+/* From frame 1 on. For SDL_free, with the start of it in *text. */
+static char *logged_inputs(const char *file, const char **text)
+{
+    static const char Last[] = "FreePlayContinue\n";
+    char *log = SDL_LoadFile(file, NULL);
+    assert(log && (*text = strstr(log, Last)));
+    *text += strlen(Last);
+    return log;
+}
+
+/* The first session ends as a desync, both play by themselves, and then there's a second one, with
+   packets lost, from a different past on each machine. */
+static void play_netplay(const char *self, bool hosts)
+{
+    SDL_Process *joiner = NULL;
+    Hosting = hosts;
+    FreePlayContinue = true;
+    shell_config("test_netplay.txt"); /* there's none, so the defaults */
+    reopen("dummy", "0.1");           /* ten times as fast */
+    SDL_SetRenderVSync(SDL_GetRenderer(SDL_GetWindows(NULL)[0]), 0);
+    Pad = plug_in();
+    for (Session = 1; Session <= 2; Session++) {
+        SDL_setenv_unsafe("RODLAND_NET_DROP", Session == 2 ? "20" : "0", 1);
+        if (hosts)
+            shell_net_host(NETPLAY_PORT, 3);
+        else {
+            if (Session == 2)
+                SDL_Delay(1000); /* until the netplay host is there again */
+            shell_net_join(NETPLAY_ADDRESS);
+        }
+        if (hosts && Session == 1)
+            assert((joiner = SDL_CreateProcess((const char *[]){self, "join", NULL}, false)));
+        int how = launch_and_play(on_one_of_two_machines);
+        SDL_Log("%s: session %d ended at frame %ld, round %d", hosts ? "host" : "join", Session,
+                Frame, LastRound);
+        assert(BothIn);
+        if (Session == 1) {
+            assert(how == SHELL_LAUNCH && Frame > SPOILT_AT && Frame <= SPOILT_AT + 60);
+            push_pick(false, 0); /* PLAY, under the reason */
+            assert(launch_and_play(on_its_own) == SHELL_LAUNCH);
+        } else {
+            assert(LastRound >= 2);
+            assert(how == (hosts ? SHELL_QUIT : SHELL_LAUNCH));
+        }
+    }
+    shell_close();
+    if (!hosts)
+        return;
+    int status = -1;
+    assert(SDL_WaitProcess(joiner, true, &status) && status == 0);
+    const char *a, *b;
+    char *host_log = logged_inputs("net-host.log", &a),
+         *join_log = logged_inputs("net-join.log", &b);
+    size_t n = SDL_min(strlen(a), strlen(b)); /* the last few frames can be on one of them alone */
+    assert(n >= 15 * (QUIT_AT - 10) && memcmp(a, b, n) == 0);
+    SDL_free(host_log);
+    SDL_free(join_log);
+}
+
 static void test_the_config_round_trips(void)
 {
     static const char File[] = "test_config.txt";
@@ -1400,13 +1902,16 @@ static void test_a_bad_config_line_is_skipped_and_logged(void)
 
 int main(int argc, char **argv)
 {
-    (void)argv;
-    if (argc > 1) { /* "data": the test that needs the user's romset */
+    if (argc > 1) { /* "data", "host" or "join": the tests that need the user's romset */
         char err[1024];
         const char *dir = SDL_getenv("RODLAND_ROMSET");
         if (!dir)
             return 77;
         assert(romset_load(dir, &Rs, err, sizeof err));
+        if (strcmp(argv[1], "data") != 0) {
+            play_netplay(argv[0], strcmp(argv[1], "host") == 0);
+            return 0;
+        }
         test_reset_boots_the_game_again();
         test_button_1_starts_joins_and_continues();
         test_button_2_hurries_the_countdown_to_game_over();
@@ -1445,6 +1950,17 @@ int main(int argc, char **argv)
     test_a_label_the_font_lacks_characters_for();
     test_the_longest_labels_fit();
     test_fullscreen_is_saved();
+    test_a_network_game_has_both_players_inputs();
+    test_every_device_drives_this_machines_player();
+    test_a_late_input_stalls_the_game_and_the_events_still_run();
+    test_nothing_pauses_or_resets_a_network_game();
+    test_a_button_held_from_the_waiting_page_waits_for_its_release();
+    test_waiting_is_a_page_of_the_launch_screen();
+    test_the_launch_screen_says_why_there_is_no_network_game();
+    test_another_build_is_turned_away();
+    test_other_ram_ends_the_session_with_the_frame();
+    test_closing_the_window_tells_the_other_player();
+    test_a_session_leaves_an_input_log();
     test_a_frame_takes_its_time();
     test_the_config_round_trips();
     test_a_bad_config_line_is_skipped_and_logged();

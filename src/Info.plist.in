@@ -24,5 +24,7 @@
 	<string>${CMAKE_OSX_DEPLOYMENT_TARGET}</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Rod-Land plays network games with another computer on your local network.</string>
 </dict>
 </plist>

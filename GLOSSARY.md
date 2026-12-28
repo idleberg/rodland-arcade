@@ -81,7 +81,7 @@ _Avoid_: latch error, sound miss
 ### Shell
 
 **Host**:
-What the translated game runs on in place of the arcade board: the clock, the interrupts, the sound CPU, and what happens where the C goes on in the original, which is only for the test mode. There are two, and a program has one of them: the hybrid, which runs that on Musashi, and the release build's, which has nothing of the original.
+What the translated game runs on in place of the arcade board: the clock, the interrupts, the sound CPU, and what happens where the C goes on in the original, which is only for the test mode. There are two, and a program has one of them: the hybrid, which runs that on Musashi, and the release build's, which has nothing of the original. The machine that opens a network game is the netplay host.
 _Avoid_: platform, backend, runtime
 
 **Shell**:
@@ -89,7 +89,7 @@ The program around the game that the player sees: the window, input, audio, the 
 _Avoid_: frontend
 
 **Launch screen**:
-What the shell shows on black before the game boots: PLAY, OPTIONS and QUIT. It looks and works like the menu and has the same settings pages, but there's no game behind it to pause or reset.
+What the shell shows on black before the game boots: PLAY, OPTIONS and QUIT. It looks and works like the menu and has the same settings pages, but there's no game behind it to pause or reset. A network game waits for its other player here, and ends here with the reason.
 _Avoid_: launcher, launch menu, main menu, title screen (the game has its own)
 
 **Menu**:
@@ -107,3 +107,21 @@ _Avoid_: test switch
 **Service coin**:
 SYSTEM bit 5: a button that adds one credit per press, whatever the coinage.
 _Avoid_: service button
+
+### Netplay
+
+**Netplay host**:
+The machine that opens a network game and waits for the other one, the joiner. Its player is player 1, it sets the delay, and it turns away a joiner with another build.
+_Avoid_: host alone (that's what the game runs on; only what players read says it, such as the launch screen and the README), server
+
+**Delay**:
+How many frames after it's read an input is played, on both machines, so that it has time to reach the other one. The netplay host picks it from the ping before the game starts, or `--delay` sets it, and it stays the same for the session.
+_Avoid_: lag, latency, input lag
+
+**Stall**:
+A frame that waits because the other machine's input for it isn't there yet. The last picture stays, and the window still answers. After 5 seconds with nothing from the other machine, the session ends.
+_Avoid_: freeze, pause, slowdown (the game's own)
+
+**Desync**:
+The two machines' games are no longer the same: their work RAM differs at a frame where both compare it. It ends the session.
+_Avoid_: model miss (parity's)

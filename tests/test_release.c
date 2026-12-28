@@ -73,6 +73,8 @@ static uint16_t read_log(const char *path)
     while (fgets(line, sizeof line, f)) {
         if (sscanf(line, "dsw %x", &a) == 1)
             dsw = a;
+        if (!strncmp(line, "FreePlayContinue", 16)) /* a network game's, from the shell */
+            FreePlayContinue = true;
         if (sscanf(line, "%4x %4x %4x", &a, &b, &c) != 3)
             continue;
         if (!(Inputs = realloc(Inputs, (size_t)(Last + 2) * sizeof *Inputs)))

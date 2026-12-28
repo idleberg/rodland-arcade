@@ -61,6 +61,8 @@ The port opens on a launch screen, and the game starts only when you pick **Play
 - **Options** has the menu's settings: fullscreen, volume and controls.
 - **Quit** ends the program, and so does going back from the first page.
 
+A [network game](#netplay) waits here for the other player, and comes back here when it's over, with the reason under the list.
+
 ## Controls
 
 - **Player 1:** the first gamepad: D-pad or left stick, and the south button (A) and east button (B) for buttons 1 and 2.
@@ -88,6 +90,36 @@ The settings are kept in `config.txt`, in the game's settings folder:
 - Linux: `~/.local/share/rodland-arcade/`
 
 The menu rewrites the whole file, so comments added to it are lost.
+
+## Netplay
+
+Two people can play one game over the network, each on their own machine. One of them hosts and is player 1, the other joins and is player 2. Start it from the command line, on the first machine with
+
+```sh
+rodland --host
+```
+
+and on the second with the first one's address:
+
+```sh
+rodland --join 192.168.1.20
+```
+
+On macOS the program is `Rod-Land.app/Contents/MacOS/Rod-Land`. macOS 15 and later ask the first time whether it may find devices on the local network: allow it.
+
+Every keyboard and gamepad on a machine controls that machine's player: player 1's and player 2's controls both work, and button 1 starts and joins as always.
+
+- **The delay:** inputs are played a few frames late on both machines, so that they have time to arrive. The host measures the connection for 2 seconds and picks the delay. `--host --delay 5` sets it by hand, from 1 to 30 frames of 18 ms. Raise it if the game stutters.
+- **The port** is UDP 7777. For another one, give it to both: `--host 7800` and `--join 192.168.1.20:7800`.
+- **Over the internet with IPv4,** the host has to forward the port in their router, or both use a VPN such as Tailscale.
+- **With IPv6** there's nothing to forward, but the host's firewall and router have to let the port in. An address with a port goes in brackets: `--join '[2001:db8::20]:7800'`. A machine often has several addresses and may answer from another one than you typed, so if there's no answer, try the host's others.
+- **Both need the same version** of the port. The host turns away any other, and the dev build and the release build can't play each other.
+
+There's no menu during a network game, and nothing pauses or resets it. Closing the window leaves, which ends it for the other player too. It also ends when nothing is heard from the other machine for 5 seconds, or if the two games are no longer the same.
+
+On Wi-Fi between two Macs, the game can stutter because of the radio that AirDrop and Handoff use. A cable on one of the machines helps, and so does setting the router's Wi-Fi to channel 44 or 149 on 5 GHz, or 6 on 2.4 GHz, which that radio uses itself. Otherwise `sudo ifconfig awdl0 down` turns it off on a Mac, until macOS needs it again or you restart.
+
+The inputs of the last session are in the settings folder, in `net-host.log` or `net-join.log`.
 
 ## Licence
 

@@ -5,23 +5,38 @@
 
 #include "audio.h"
 #include "config.h"
+#include "game.h"
+#include "host.h"
 #include "mem.h"
+#include "net.h"
 #include "video.h"
 
 #define DEAD_ZONE 16384 /* of 32767: how far the left stick goes before it's a direction */
 #define FRAME_NS (106778 * SDL_NS_PER_SECOND / 6000000) /* 56.19 Hz (ADR 0013) */
+/* What two machines have to have in common. The dev build has code of its own, and episode 2.
+   ponytail: builds that aren't releases are all version 0, so only the desync check tells two
+   commits apart. Add the commit's hash if that gets in the way. */
+#define BUILD (HasEpisode2 ? RODLAND_VERSION " dev" : RODLAND_VERSION)
+/* The work RAM two network games compare: what's after it holds the hybrid's dead stack, with
+   registers from whatever ran before. */
+#define HASHED_LEN (0x0F7E00u - WORK_RAM)
 
 jmp_buf ShellExit;
 
 static const romset *Rs;
+static char *Folder; /* the settings', with its separator, or "" */
 static char *ConfigFile;
 static config Config;
 static SDL_Window *Window;
 static SDL_Renderer *Renderer;
 static SDL_Texture *Screen;
-static SDL_Texture *Font;    /* a line of ASCII in each colour */
-static SDL_Gamepad *Pads[2]; /* each player's, or NULL */
-static Uint64 Due;           /* when the frame now running should have ended */
+static SDL_Texture *Font;     /* a line of ASCII in each colour */
+static SDL_Gamepad *Pads[2];  /* each player's, or NULL */
+static Uint64 Due;            /* when the frame now running should have ended */
+static net *Net;              /* the network game (ADR 0014), or NULL */
+static bool Joining;          /* it's as the joiner */
+static SDL_IOStream *NetLog;  /* its inputs */
+static char Why[NET_ERR_LEN]; /* why there's none, or none any more, for the launch screen */
 
 void shell_config(const char *file)
 {
@@ -29,7 +44,8 @@ void shell_config(const char *file)
     char *pref = file ? NULL : SDL_GetPrefPath("", "rodland-arcade");
     if (file || pref) /* with neither, the defaults hold and saving fails */
         SDL_asprintf(&ConfigFile, "%s%s", pref ? pref : "", file ? file : "config.txt");
-    SDL_free(pref);
+    SDL_free(Folder);
+    Folder = pref ? pref : SDL_strdup("");
     config_load(ConfigFile, &Config);
 }
 
@@ -82,7 +98,27 @@ bool shell_open(const romset *rs)
     return true;
 }
 
-void shell_close(void) { SDL_Quit(); }
+/* Out of the network game, if there's one. The other machine hears of it. */
+static void net_end(void)
+{
+    if (!Net)
+        return;
+    const char *why = net_stopped(Net);
+    if (why) {
+        SDL_strlcpy(Why, why, sizeof Why);
+        SDL_Log("rodland: netplay: %s", why);
+    }
+    net_close(Net);
+    Net = NULL;
+    SDL_CloseIO(NetLog);
+    NetLog = NULL;
+}
+
+void shell_close(void)
+{
+    net_end();
+    SDL_Quit();
+}
 
 /* The game's last picture, not yet presented. */
 static void picture(void)
@@ -160,7 +196,7 @@ static bool shell_event(const SDL_Event *e)
     case SDL_EVENT_KEY_DOWN:
         if (e->key.repeat)
             return true;
-        if (e->key.scancode == SDL_SCANCODE_F3)
+        if (e->key.scancode == SDL_SCANCODE_F3 && !Net)
             longjmp(ShellExit, SHELL_RESET);
         if (e->key.scancode == SDL_SCANCODE_F11 ||
             (e->key.scancode == SDL_SCANCODE_RETURN && e->key.mod & SDL_KMOD_ALT)) {
@@ -179,8 +215,8 @@ static bool down(int p, SDL_GamepadButton b)
     return Pads[p] && b != SDL_GAMEPAD_BUTTON_INVALID && SDL_GetGamepadButton(Pads[p], b);
 }
 
-/* What player p holds, on any device, as the port's bits, active high:
-   right, left, down, up, BUTTON1, BUTTON2. */
+/* What's held on player p's devices, as the port's bits, active high: right, left, down, up,
+   BUTTON1, BUTTON2. */
 static unsigned held(int p)
 {
     const bool *keys = SDL_GetKeyboardState(NULL);
@@ -195,7 +231,12 @@ static unsigned held(int p)
         bits |=
             (x > DEAD_ZONE) | (x < -DEAD_ZONE) << 1 | (y > DEAD_ZONE) << 2 | (y < -DEAD_ZONE) << 3;
     }
-    /* opposite directions are neither */
+    return bits;
+}
+
+/* Opposite directions are neither. */
+static unsigned one_way(unsigned bits)
+{
     if ((bits & 3) == 3)
         bits &= ~3u;
     if ((bits & 12) == 12)
@@ -210,21 +251,6 @@ static void hold_back(void)
 {
     for (int p = 0; p < 2; p++)
         Stale[p] = held(p) & ~0xFu;
-}
-
-static void inputs(void)
-{
-    unsigned now[2];
-    for (int p = 0; p < 2; p++) {
-        now[p] = held(p);
-        Stale[p] &= now[p];
-        now[p] &= ~Stale[p];
-    }
-    unsigned p1 = now[0], p2 = now[1];
-    /* on free play, a player's button 1 is their START too */
-    wr16(IO_SYSTEM, (uint16_t)~((p1 >> BUTTON1 & 1) | (p2 >> BUTTON1 & 1) << 1));
-    wr16(IO_P1, (uint16_t)~p1);
-    wr16(IO_P2, (uint16_t)~p2);
 }
 
 /* The menu's own presses, whatever the bindings are. */
@@ -480,6 +506,26 @@ static void text(int col, int line, int colour, const char *s)
     }
 }
 
+/* The same in the middle, on as many lines as it takes, broken at the spaces if it can be. */
+static void paragraph(int line, int colour, const char *s)
+{
+    enum { COLS = SCREEN_W / 8 };
+    while (*s) {
+        char part[COLS + 1];
+        int n = (int)SDL_strnlen(s, COLS);
+        if (s[n]) /* there's more */
+            while (n && s[n] != ' ')
+                n--;
+        if (!n)
+            n = COLS;
+        SDL_strlcpy(part, s, (size_t)n + 1);
+        text((COLS - n) / 2, line++, colour, part);
+        s += n;
+        while (*s == ' ')
+            s++;
+    }
+}
+
 static void draw_control(int control, int line, bool selected)
 {
     static const char *const Name[CONTROLS] = {"Right", "Left", "Down", "Up", "Btn 1", "Btn 2"};
@@ -547,6 +593,8 @@ static void draw_menu(void)
         draw_row(first + i, 15 - rows + 2 * i, i == Menu.at[Menu.page]);
     if (Menu.binding)
         text(0, 15 + rows, GREY, "Esc or Guide leaves it as it was");
+    if (Menu.page == LAUNCH)
+        paragraph(16 + rows, GREY, Why);
     SDL_RenderPresent(Renderer);
 }
 
@@ -567,18 +615,149 @@ static void menu(int list)
     Due = SDL_GetTicksNS();
 }
 
-void shell_launch(void) { menu(LAUNCH); }
+void shell_net_host(uint16_t port, int delay)
+{
+    Why[0] = 0;
+    Joining = false;
+    Net = net_host(port, delay, BUILD, Why);
+}
+
+void shell_net_join(const char *address)
+{
+    Why[0] = 0;
+    Joining = true;
+    Net = net_join(address, BUILD, Why);
+}
+
+/* The launch screen's page while the other machine isn't there yet. True once the game can start,
+   on both; false if there's none after all. */
+static bool wait_for_player(void)
+{
+    SDL_Event e;
+    /* drawn only when it has to be: that waits for VSync, and a ping is to be answered at once */
+    for (bool draw = true;; draw = false) {
+        while (SDL_PollEvent(&e)) {
+            if (!shell_event(&e) && nav(&e) == NAV_BACK) {
+                net_end();
+                return false;
+            }
+            draw |= e.type == SDL_EVENT_WINDOW_EXPOSED;
+        }
+        if (draw) {
+            SDL_SetRenderDrawColor(Renderer, 0, 0, 0, 255);
+            SDL_RenderClear(Renderer);
+            paragraph(14, GREEN, Joining ? "Connecting to the host" : "Waiting for a player");
+            SDL_RenderPresent(Renderer);
+        }
+        net_pump(Net, SDL_GetTicks());
+        if (net_stopped(Net)) {
+            net_end();
+            return false;
+        }
+        if (net_connected(Net))
+            break;
+        SDL_Delay(1);
+    }
+    uint32_t median, p95;
+    int delay = net_delay(Net);
+    if (net_ping(Net, &median, &p95))
+        SDL_Log("rodland: netplay: ping %u ms (95%%: %u ms)", (unsigned)median, (unsigned)p95);
+    SDL_Log("rodland: netplay: the delay is %d frames (%d ms)", delay, delay * NET_FRAME_US / 1000);
+    hold_back();
+    Due = SDL_GetTicksNS();
+    return true;
+}
+
+void shell_launch(void)
+{
+    if (Net && wait_for_player())
+        return;
+    menu(LAUNCH);
+    Why[0] = 0;
+}
 
 static void events(void)
 {
     SDL_Event e;
-    while (SDL_PollEvent(&e))
-        if (!shell_event(&e) &&
-            (e.type == SDL_EVENT_WINDOW_FOCUS_LOST ||
-             (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE) ||
-             (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
-              e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE)))
+    while (SDL_PollEvent(&e)) {
+        if (shell_event(&e))
+            continue;
+        if (Net) { /* nothing pauses it */
+            if (e.type == SDL_EVENT_WINDOW_EXPOSED) {
+                picture();
+                SDL_RenderPresent(Renderer);
+            }
+        } else if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST ||
+                   (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE) ||
+                   (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+                    e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE))
             menu(PAUSED);
+    }
+}
+
+/* What the network game's players hold at this frame. mine is what this machine's holds now, for
+   the delay later. Waits for the other machine, and leaves the game if the session ends. */
+static void net_players(unsigned mine, unsigned players[2])
+{
+    uint32_t frame = (uint32_t)Frame;
+    uint8_t in[2];
+    if (frame % NET_HASH_EVERY == 0)
+        net_hash(Net, frame, mem + WORK_RAM, HASHED_LEN);
+    net_local(Net, frame, (uint8_t)mine);
+    for (bool stalled = false;; stalled = true) {
+        net_pump(Net, SDL_GetTicks());
+        if (net_stopped(Net)) {
+            net_end();
+            longjmp(ShellExit, SHELL_LAUNCH);
+        }
+        if (net_inputs(Net, frame, in)) {
+            if (stalled)
+                Due = SDL_GetTicksNS();
+            break;
+        }
+        events();
+        SDL_Delay(1);
+    }
+    for (int p = 0; p < 2; p++)
+        players[p] = in[p] & 0x3F; /* the other machine's could be anything */
+}
+
+/* The frame's ports go to the session's input log (ADR 0007), which its first frame opens. */
+static void net_log(void)
+{
+    if (Frame == 1) {
+        const char *role = Joining ? "join" : "host";
+        char *file = NULL;
+        SDL_asprintf(&file, "%snet-%s.log", Folder, role);
+        NetLog = SDL_IOFromFile(file, "w");
+        if (!NetLog)
+            SDL_Log("rodland: no input log: %s", SDL_GetError());
+        SDL_free(file);
+        SDL_IOprintf(NetLog,
+                     "# rodland input log (ADR 0007): SYSTEM P1 P2 per frame, from frame 1\n"
+                     "run net-%s\ndsw %04X\n%s",
+                     role, rd16(IO_DSW), FreePlayContinue ? "FreePlayContinue\n" : "");
+    }
+    SDL_IOprintf(NetLog, "%04X %04X %04X\n", rd16(IO_SYSTEM), rd16(IO_P1), rd16(IO_P2));
+}
+
+static void inputs(void)
+{
+    unsigned now[2];
+    for (int p = 0; p < 2; p++) {
+        now[p] = held(p);
+        Stale[p] &= now[p];
+        now[p] &= ~Stale[p];
+    }
+    if (Net) /* every device is this machine's player's */
+        net_players(one_way(now[0] | now[1]), now);
+    unsigned p1 = one_way(now[0]), p2 = one_way(now[1]);
+    /* on free play, a player's button 1 is their START too */
+    wr16(IO_SYSTEM, (uint16_t)~((p1 >> BUTTON1 & 1) | (p2 >> BUTTON1 & 1) << 1));
+    wr16(IO_P1, (uint16_t)~p1);
+    wr16(IO_P2, (uint16_t)~p2);
+    if (Net)
+        net_log();
 }
 
 void shell_line240(void)
