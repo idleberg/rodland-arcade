@@ -7,8 +7,8 @@
 
 /* The shell's config: key = value lines, and # comments. */
 
-/* A player's controls, in the port's bit order, with START on top. */
-enum { RIGHT, LEFT, DOWN, UP, BUTTON1, BUTTON2, START, CONTROLS };
+/* A player's controls, in the port's bit order. */
+enum { RIGHT, LEFT, DOWN, UP, BUTTON1, BUTTON2, CONTROLS };
 
 typedef struct {
     char *rom; /* the ROM's folder, or NULL */

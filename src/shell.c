@@ -180,7 +180,7 @@ static bool down(int p, SDL_GamepadButton b)
 }
 
 /* What player p holds, on any device, as the port's bits, active high:
-   right, left, down, up, BUTTON1, BUTTON2, and START on top. */
+   right, left, down, up, BUTTON1, BUTTON2. */
 static unsigned held(int p)
 {
     const bool *keys = SDL_GetKeyboardState(NULL);
@@ -221,9 +221,10 @@ static void inputs(void)
         now[p] &= ~Stale[p];
     }
     unsigned p1 = now[0], p2 = now[1];
-    wr16(IO_SYSTEM, (uint16_t)~(p1 >> START | p2 >> START << 1));
-    wr16(IO_P1, (uint16_t)~(p1 & 0x3F));
-    wr16(IO_P2, (uint16_t)~(p2 & 0x3F));
+    /* on free play, a player's button 1 is their START too */
+    wr16(IO_SYSTEM, (uint16_t)~((p1 >> BUTTON1 & 1) | (p2 >> BUTTON1 & 1) << 1));
+    wr16(IO_P1, (uint16_t)~p1);
+    wr16(IO_P2, (uint16_t)~p2);
 }
 
 /* The menu's own presses, whatever the bindings are. */
@@ -461,8 +462,7 @@ static void text(int col, int line, int colour, const char *s)
 
 static void draw_control(int control, int line, bool selected)
 {
-    static const char *const Name[CONTROLS] = {"Right", "Left",  "Down", "Up",
-                                               "Btn 1", "Btn 2", "Start"};
+    static const char *const Name[CONTROLS] = {"Right", "Left", "Down", "Up", "Btn 1", "Btn 2"};
     int colour = selected ? GREEN : PINK;
     char key[13]; /* what fits before the button */
     text(0, line, colour, Name[control]);
@@ -522,7 +522,7 @@ static void draw_menu(void)
     for (int i = 0; i < rows; i++)
         draw_row(first + i, 15 - rows + 2 * i, i == Menu.at[Menu.page]);
     if (Menu.binding)
-        text(0, 24, GREY, "Esc or Guide leaves it as it was");
+        text(0, 15 + rows, GREY, "Esc or Guide leaves it as it was");
     SDL_RenderPresent(Renderer);
 }
 

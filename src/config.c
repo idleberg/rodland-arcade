@@ -6,17 +6,16 @@ const config ConfigDefaults = {
     .audio_frames = 3,
     /* player 1 has the first gamepad, and no keys */
     .key = {[1] = {SDL_SCANCODE_RIGHT, SDL_SCANCODE_LEFT, SDL_SCANCODE_DOWN, SDL_SCANCODE_UP,
-                   SDL_SCANCODE_Z, SDL_SCANCODE_X, SDL_SCANCODE_2}},
+                   SDL_SCANCODE_Z, SDL_SCANCODE_X}},
     .button = {{SDL_GAMEPAD_BUTTON_DPAD_RIGHT, SDL_GAMEPAD_BUTTON_DPAD_LEFT,
                 SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_SOUTH,
-                SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_START},
+                SDL_GAMEPAD_BUTTON_EAST},
                {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, SDL_GAMEPAD_BUTTON_DPAD_LEFT,
                 SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_SOUTH,
-                SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_START}},
+                SDL_GAMEPAD_BUTTON_EAST}},
 };
 
-static const char *const Control[CONTROLS] = {"right",   "left",    "down", "up",
-                                              "button1", "button2", "start"};
+static const char *const Control[CONTROLS] = {"right", "left", "down", "up", "button1", "button2"};
 
 bool config_key_ok(SDL_Scancode key)
 {

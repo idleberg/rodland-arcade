@@ -55,13 +55,14 @@ JAVA_HOME = "/path/to/jdk"        # for Ghidra
 
 ## Controls
 
-- **Player 1:** the first gamepad: D-pad or left stick, south button (A) and east button (B) for buttons 1 and 2, and Start.
-- **Player 2:** the keyboard: the arrow keys, Z and X for buttons 1 and 2, and 2 to start. Or the second gamepad, with the same buttons as the first.
+- **Player 1:** the first gamepad: D-pad or left stick, and the south button (A) and east button (B) for buttons 1 and 2.
+- **Player 2:** the keyboard: the arrow keys, and Z and X for buttons 1 and 2. Or the second gamepad, with the same buttons as the first.
+- **Button 1** is the rod. It also starts a game, joins one that's on, and continues from the CONTINUE screen, each as the player whose button it is.
 - **F3** resets the game. **F11** or **Alt+Enter** toggles fullscreen.
 
-Without a gamepad, press 2 to play as player 2. To play as player 1, or with two on the keyboard, set player 1's keys in the [menu](#menu).
+Without a gamepad, press Z to play as player 2. To play as player 1, or with two on the keyboard, set player 1's keys in the [menu](#menu).
 
-The game is on free play, so it needs no coins.
+The game is on free play, so it needs no coins and has no start button.
 
 ## Menu
 

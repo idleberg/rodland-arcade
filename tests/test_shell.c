@@ -83,7 +83,8 @@ static void expect(unsigned system, unsigned p1, unsigned p2)
 }
 
 /* The bits as MAME's ports list them for rodlanda: right, left, down, up,
-   BUTTON1, BUTTON2 from bit 0; START1 and START2 in SYSTEM's bits 0 and 1. */
+   BUTTON1, BUTTON2 from bit 0; START1 and START2 in SYSTEM's bits 0 and 1. A player's
+   button 1 is their START too. */
 static void test_pads_play(void)
 {
     expect(0xFFFF, 0xFF, 0xFF);
@@ -94,8 +95,8 @@ static void test_pads_play(void)
     } Buttons[] = {
         {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, 0xFE}, {SDL_GAMEPAD_BUTTON_DPAD_LEFT, 0xFD},
         {SDL_GAMEPAD_BUTTON_DPAD_UP, 0xF7},    {SDL_GAMEPAD_BUTTON_DPAD_DOWN, 0xFB},
-        {SDL_GAMEPAD_BUTTON_SOUTH, 0xEF},      {SDL_GAMEPAD_BUTTON_EAST, 0xDF},
-        {SDL_GAMEPAD_BUTTON_BACK, 0xFF}, /* no coins: it does nothing */
+        {SDL_GAMEPAD_BUTTON_EAST, 0xDF},       {SDL_GAMEPAD_BUTTON_BACK, 0xFF}, /* no coins */
+        {SDL_GAMEPAD_BUTTON_START, 0xFF},
     };
     for (int i = 0; i < (int)SDL_arraysize(Buttons); i++) {
         button(a, Buttons[i].button, true);
@@ -105,10 +106,12 @@ static void test_pads_play(void)
         expect(0xFFFF, 0xFF, Buttons[i].port);
         button(b, Buttons[i].button, false);
     }
-    button(a, SDL_GAMEPAD_BUTTON_START, true);
-    expect(0xFFFE, 0xFF, 0xFF);
-    button(b, SDL_GAMEPAD_BUTTON_START, true);
-    expect(0xFFFC, 0xFF, 0xFF);
+    button(a, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    expect(0xFFFE, 0xEF, 0xFF);
+    button(b, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    expect(0xFFFC, 0xEF, 0xEF);
+    button(a, SDL_GAMEPAD_BUTTON_SOUTH, false);
+    expect(0xFFFD, 0xFF, 0xEF);
     unplug(a);
     unplug(b);
     expect(0xFFFF, 0xFF, 0xFF);
@@ -146,11 +149,11 @@ static void test_the_keyboard_is_player_2(void)
         {SDL_SCANCODE_LEFT, 0xFFFF, 0xFD},
         {SDL_SCANCODE_UP, 0xFFFF, 0xF7},
         {SDL_SCANCODE_DOWN, 0xFFFF, 0xFB},
-        {SDL_SCANCODE_Z, 0xFFFF, 0xEF},
+        {SDL_SCANCODE_Z, 0xFFFD, 0xEF},
         {SDL_SCANCODE_X, 0xFFFF, 0xDF},
-        {SDL_SCANCODE_2, 0xFFFD, 0xFF},
-        {SDL_SCANCODE_1, 0xFFFF, 0xFF}, /* nothing would move the player it started */
-        /* MAME's coins, service coin and service switch: not here */
+        /* MAME's starts, coins, service coin and service switch: not here */
+        {SDL_SCANCODE_1, 0xFFFF, 0xFF},
+        {SDL_SCANCODE_2, 0xFFFF, 0xFF},
         {SDL_SCANCODE_5, 0xFFFF, 0xFF},
         {SDL_SCANCODE_6, 0xFFFF, 0xFF},
         {SDL_SCANCODE_9, 0xFFFF, 0xFF},
@@ -166,16 +169,14 @@ static void test_the_keyboard_is_player_2(void)
 static void test_a_pad_and_the_keyboard_are_two_players(void)
 {
     SDL_Joystick *a = plug_in();
-    button(a, SDL_GAMEPAD_BUTTON_START, true);
-    key(SDL_SCANCODE_2, true);
-    expect(0xFFFC, 0xFF, 0xFF);
-    button(a, SDL_GAMEPAD_BUTTON_START, false);
-    key(SDL_SCANCODE_2, false);
-    button(a, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, true);
     button(a, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    key(SDL_SCANCODE_Z, true);
+    expect(0xFFFC, 0xEF, 0xEF);
+    key(SDL_SCANCODE_Z, false);
+    button(a, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, true);
     key(SDL_SCANCODE_LEFT, true);
     key(SDL_SCANCODE_X, true);
-    expect(0xFFFF, 0xEE, 0xDD);
+    expect(0xFFFE, 0xEE, 0xDD);
     key(SDL_SCANCODE_LEFT, false);
     key(SDL_SCANCODE_X, false);
     unplug(a);
@@ -202,9 +203,9 @@ static void test_a_waiting_pad_takes_the_free_player(void)
     SDL_Joystick *a = plug_in(), *b = plug_in(), *c = plug_in();
     button(b, SDL_GAMEPAD_BUTTON_SOUTH, true);
     button(c, SDL_GAMEPAD_BUTTON_EAST, true);
-    expect(0xFFFF, 0xFF, 0xEF);
+    expect(0xFFFD, 0xFF, 0xEF);
     unplug(a);
-    expect(0xFFFF, 0xDF, 0xEF); /* c is player 1, b stays player 2 */
+    expect(0xFFFD, 0xDF, 0xEF); /* c is player 1, b stays player 2 */
     unplug(b);
     unplug(c);
     expect(0xFFFF, 0xFF, 0xFF);
@@ -463,19 +464,18 @@ static void test_the_pages_are_laid_out(void)
     LOOK_AFTER(OPTIONS, Down, Pick);
     EXPECT_PAGE(12, "        FULLSCREEN <OFF>", "        VOLUME     <100>", "        CONTROLS");
     LOOK_AFTER(CONTROLS_PAGE, Down, Pick, Down, Down, Pick);
-    EXPECT_PAGE(6, "PLAYER <1>", "UP    -            DPUP", "DOWN  -            DPDOWN",
+    EXPECT_PAGE(7, "PLAYER <1>", "UP    -            DPUP", "DOWN  -            DPDOWN",
                 "LEFT  -            DPLEFT", "RIGHT -            DPRIGHT", "BTN 1 -            A",
-                "BTN 2 -            B", "START -            START", "DEFAULTS");
+                "BTN 2 -            B", "DEFAULTS");
     LOOK_AFTER(CONTROLS_PAGE, Down, Pick, Down, Down, Pick, Pick);
-    EXPECT_PAGE(6, "PLAYER <2>", "UP    UP           DPUP", "DOWN  DOWN         DPDOWN",
+    EXPECT_PAGE(7, "PLAYER <2>", "UP    UP           DPUP", "DOWN  DOWN         DPDOWN",
                 "LEFT  LEFT         DPLEFT", "RIGHT RIGHT        DPRIGHT", "BTN 1 Z            A",
-                "BTN 2 X            B", "START 2            START", "DEFAULTS");
+                "BTN 2 X            B", "DEFAULTS");
     /* a Back leaves the control as it was */
     LOOK_AFTER(CONTROLS_PAGE + 1, Down, Pick, Down, Down, Pick, Down, Pick);
-    EXPECT_PAGE(6, "PLAYER <1>", "UP    PRESS A KEY OR BUTTON", "DOWN  -            DPDOWN",
+    EXPECT_PAGE(7, "PLAYER <1>", "UP    PRESS A KEY OR BUTTON", "DOWN  -            DPDOWN",
                 "LEFT  -            DPLEFT", "RIGHT -            DPRIGHT", "BTN 1 -            A",
-                "BTN 2 -            B", "START -            START", "DEFAULTS",
-                "ESC OR GUIDE LEAVES IT AS IT WAS");
+                "BTN 2 -            B", "DEFAULTS", "ESC OR GUIDE LEAVES IT AS IT WAS");
 }
 
 /* In the start screen's font: green where the menu is, pink where it can go, and the third
@@ -561,16 +561,7 @@ static bool same(const config *a, const config *b)
 }
 
 /* The Controls page's rows below the player's. */
-enum {
-    ROW_UP = 1,
-    ROW_DOWN,
-    ROW_LEFT,
-    ROW_RIGHT,
-    ROW_BUTTON1,
-    ROW_BUTTON2,
-    ROW_START,
-    ROW_DEFAULTS
-};
+enum { ROW_UP = 1, ROW_DOWN, ROW_LEFT, ROW_RIGHT, ROW_BUTTON1, ROW_BUTTON2, ROW_DEFAULTS };
 
 /* Picks a player's row on the Controls page, presses what, and closes the menu. */
 static void set_control(bool pad, int player, int row, press what)
@@ -607,7 +598,7 @@ static void test_a_button_held_from_the_menu_waits_for_its_release(void)
         key(Picks[i], false);
         expect(0xFFFF, 0xFF, 0xFE);
         key(Picks[i], true);
-        expect(0xFFFF, 0xFF, 0xEE);
+        expect(0xFFFD, 0xFF, 0xEE);
         key(Picks[i], false);
         key(SDL_SCANCODE_RIGHT, false);
         expect(0xFFFF, 0xFF, 0xFF);
@@ -617,23 +608,23 @@ static void test_a_button_held_from_the_menu_waits_for_its_release(void)
     SDL_Joystick *a = plug_in();
     expect(0xFFFF, 0xFF, 0xFF);
     push_page(true, MAIN);
-    button(a, SDL_GAMEPAD_BUTTON_START, true);
+    button(a, SDL_GAMEPAD_BUTTON_SOUTH, true);
     expect(0xFFFF, 0xFF, 0xFF);
     expect(0xFFFF, 0xFF, 0xFF);
-    button(a, SDL_GAMEPAD_BUTTON_START, false);
+    button(a, SDL_GAMEPAD_BUTTON_SOUTH, false);
     expect(0xFFFF, 0xFF, 0xFF);
-    button(a, SDL_GAMEPAD_BUTTON_START, true);
-    expect(0xFFFE, 0xFF, 0xFF);
-    button(a, SDL_GAMEPAD_BUTTON_START, false);
+    button(a, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    expect(0xFFFE, 0xEF, 0xFF);
+    button(a, SDL_GAMEPAD_BUTTON_SOUTH, false);
     expect(0xFFFF, 0xFF, 0xFF);
 
     push_page(true, MAIN); /* the same if it picks Reset */
     push(true, Down);
     push(true, Down);
-    button(a, SDL_GAMEPAD_BUTTON_START, true);
+    button(a, SDL_GAMEPAD_BUTTON_SOUTH, true);
     assert(leaves() == SHELL_RESET);
     expect(0xFFFF, 0xFF, 0xFF);
-    button(a, SDL_GAMEPAD_BUTTON_START, false);
+    button(a, SDL_GAMEPAD_BUTTON_SOUTH, false);
     unplug(a);
     expect(0xFFFF, 0xFF, 0xFF);
 }
@@ -656,23 +647,26 @@ static config saved(void)
 static void test_remapping_keys(void)
 {
     set_control(false, 2, ROW_BUTTON1, (press){.key = SDL_SCANCODE_K});
-    expect_key(SDL_SCANCODE_K, 0xFFFF, 0xFF, 0xEF);
+    expect_key(SDL_SCANCODE_K, 0xFFFD, 0xFF, 0xEF);
     expect_key(SDL_SCANCODE_Z, 0xFFFF, 0xFF, 0xFF);
     assert(saved().key[1][BUTTON1] == SDL_SCANCODE_K);
 
     set_control(false, 2, ROW_BUTTON2, (press){.key = SDL_SCANCODE_K}); /* they swap */
     expect_key(SDL_SCANCODE_K, 0xFFFF, 0xFF, 0xDF);
-    expect_key(SDL_SCANCODE_X, 0xFFFF, 0xFF, 0xEF);
+    expect_key(SDL_SCANCODE_X, 0xFFFD, 0xFF, 0xEF);
 
     set_control(false, 1, ROW_UP, (press){.key = SDL_SCANCODE_K}); /* across players */
     expect_key(SDL_SCANCODE_K, 0xFFFF, 0xF7, 0xFF);
     assert(saved().key[1][BUTTON2] == SDL_SCANCODE_UNKNOWN);
 
+    set_control(false, 2, ROW_BUTTON1, (press){.key = SDL_SCANCODE_2}); /* it's free */
+    expect_key(SDL_SCANCODE_2, 0xFFFD, 0xFF, 0xEF);
+
     set_control(false, 2, ROW_UP, (press){.key = SDL_SCANCODE_ESCAPE}); /* leaves it */
     expect_key(SDL_SCANCODE_UP, 0xFFFF, 0xFF, 0xF7);
 
     defaults(false);
-    expect_key(SDL_SCANCODE_Z, 0xFFFF, 0xFF, 0xEF);
+    expect_key(SDL_SCANCODE_Z, 0xFFFD, 0xFF, 0xEF);
     expect_key(SDL_SCANCODE_K, 0xFFFF, 0xFF, 0xFF);
     config c = saved();
     assert(same(&c, &ConfigDefaults));
@@ -691,17 +685,20 @@ static void test_remapping_buttons(void)
     SDL_Joystick *a = plug_in();
     expect(0xFFFF, 0xFF, 0xFF);
     set_control(true, 1, ROW_BUTTON1, (press){.button = SDL_GAMEPAD_BUTTON_WEST});
-    expect_button(a, SDL_GAMEPAD_BUTTON_WEST, 0xFFFF, 0xEF);
+    expect_button(a, SDL_GAMEPAD_BUTTON_WEST, 0xFFFE, 0xEF);
     expect_button(a, SDL_GAMEPAD_BUTTON_SOUTH, 0xFFFF, 0xFF);
     assert(saved().button[0][BUTTON1] == SDL_GAMEPAD_BUTTON_WEST);
     assert(saved().button[1][BUTTON1] == SDL_GAMEPAD_BUTTON_SOUTH);
+
+    set_control(true, 1, ROW_BUTTON2, (press){.button = SDL_GAMEPAD_BUTTON_START}); /* free */
+    expect_button(a, SDL_GAMEPAD_BUTTON_START, 0xFFFF, 0xDF);
 
     set_control(true, 1, ROW_UP, (press){.button = SDL_GAMEPAD_BUTTON_NORTH});
     expect_button(a, SDL_GAMEPAD_BUTTON_NORTH, 0xFFFF, 0xF7);
     expect_button(a, SDL_GAMEPAD_BUTTON_DPAD_UP, 0xFFFF, 0xF7); /* always moves */
 
-    set_control(true, 1, ROW_START, (press){.button = SDL_GAMEPAD_BUTTON_GUIDE}); /* leaves it */
-    expect_button(a, SDL_GAMEPAD_BUTTON_START, 0xFFFE, 0xFF);
+    set_control(true, 1, ROW_BUTTON1, (press){.button = SDL_GAMEPAD_BUTTON_GUIDE}); /* leaves it */
+    expect_button(a, SDL_GAMEPAD_BUTTON_WEST, 0xFFFE, 0xEF);
 
     /* the D-pad can't be a button: it waits for the next press */
     push_page(true, CONTROLS_PAGE);
@@ -721,13 +718,13 @@ static void test_remapping_buttons(void)
 /* Each of both players' controls, from the keyboard alone and from a gamepad alone. */
 static void test_every_control_can_be_set(void)
 {
-    static const int Control[] = {
-        [ROW_UP] = UP,           [ROW_DOWN] = DOWN,       [ROW_LEFT] = LEFT,  [ROW_RIGHT] = RIGHT,
-        [ROW_BUTTON1] = BUTTON1, [ROW_BUTTON2] = BUTTON2, [ROW_START] = START};
+    static const int Control[] = {[ROW_UP] = UP,           [ROW_DOWN] = DOWN,
+                                  [ROW_LEFT] = LEFT,       [ROW_RIGHT] = RIGHT,
+                                  [ROW_BUTTON1] = BUTTON1, [ROW_BUTTON2] = BUTTON2};
     static const press What = {SDL_SCANCODE_K, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER};
     for (int pad = 0; pad < 2; pad++) {
         for (int player = 1; player <= 2; player++)
-            for (int row = ROW_UP; row <= ROW_START; row++) {
+            for (int row = ROW_UP; row <= ROW_BUTTON2; row++) {
                 set_control(pad, player, row, What);
                 config c = saved();
                 assert(pad ? c.button[player - 1][Control[row]] == What.button
@@ -773,10 +770,10 @@ static void test_a_label_the_font_lacks_characters_for(void)
 /* The longest ones fill the line to the last column, a space between them. */
 static void test_the_longest_labels_fit(void)
 {
-    set_control(false, 1, ROW_START, (press){.key = SDL_SCANCODE_KP_ENTER});
-    set_control(true, 1, ROW_START, (press){.button = SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER});
+    set_control(false, 1, ROW_BUTTON1, (press){.key = SDL_SCANCODE_KP_ENTER});
+    set_control(true, 1, ROW_BUTTON1, (press){.button = SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER});
     LOOK_AFTER(CONTROLS_PAGE, Down, Pick, Down, Down, Pick);
-    assert(colour_of("START KEYPAD ENTER RIGHTSHOULDER") == PINK);
+    assert(colour_of("BTN 1 KEYPAD ENTER RIGHTSHOULDER") == PINK);
     defaults(false);
 }
 
@@ -960,6 +957,79 @@ static void test_reset_boots_the_game_again(void)
     assert(!differ);
 }
 
+/* A game on button 1 alone: one player starts it, the other joins, and once both are out, that
+   one continues. */
+enum { ATTRACT, START_SCREEN, JOINING, PLAYING, CONTINUE, CONTINUED };
+/* actors.h has its own look(), so not from there */
+#define LIVES(p) (0x0F413Au + 0x80u * (uint32_t)(p))
+#define SCORE(p) (P1_SCORE + 4u * (uint32_t)(p))
+static int Step, Starter;
+static SDL_Joystick *Pad;
+
+static bool in(int p) { return rd16(LIVES(p)); }
+
+static void press_button1(int p, bool down)
+{
+    if (p)
+        key(SDL_SCANCODE_Z, down);
+    else
+        button(Pad, SDL_GAMEPAD_BUTTON_SOUTH, down);
+}
+
+static void play_on_button1(void)
+{
+    int other = !Starter, was = Step;
+    bool booted = Frame > 200;                    /* before that, it's testing its RAM */
+    assert(Step == ATTRACT || rd16(GAME_ACTIVE)); /* the same game all the way */
+    if (Step == ATTRACT && booted && rd16(GAME_ACTIVE)) {
+        assert(!in(0) && !in(1)); /* it was a short press */
+        Step = START_SCREEN;
+    } else if (Step == START_SCREEN && in(Starter)) {
+        assert(!in(other));
+        Step = JOINING;
+    } else if (Step == JOINING && in(other)) {
+        assert(in(Starter) && rd16(ROUND) == 1);
+        wr16(LIVES(0), 1); /* so it isn't long */
+        wr16(LIVES(1), 1);
+        wr32(SCORE(other), 0x1000);
+        Step = PLAYING;
+    } else if (Step == PLAYING && !in(0) && !in(1))
+        Step = CONTINUE;
+    else if (Step == CONTINUE && in(other)) {
+        assert(!in(Starter) && rd16(ROUND) == 1);
+        assert(rd32(SCORE(other)) == 0);
+        Step = CONTINUED;
+    }
+    if (Step != was)
+        SDL_Log("frame %ld: step %d, lives %d and %d, round %d", Frame, Step, rd16(LIVES(0)),
+                rd16(LIVES(1)), rd16(ROUND));
+    bool down = booted && Frame % 64 < 5 && Step != PLAYING;
+    int who = Step < JOINING ? Starter : other;
+    press_button1(who, down);
+    press_button1(!who, false);
+    shell_line240();
+    if (Step == CONTINUED)
+        longjmp(ShellExit, SHELL_QUIT);
+}
+
+static void test_button_1_starts_joins_and_continues(void)
+{
+    shell_config("test_shell_data.txt"); /* there's none, so the defaults */
+    reopen("dummy", "0.1");              /* ten times as fast */
+    SDL_SetRenderVSync(SDL_GetRenderer(SDL_GetWindows(NULL)[0]), 0);
+    Pad = plug_in();
+    Frontend = play_on_button1;
+    for (Starter = 0; Starter < 2; Starter++) {
+        Step = ATTRACT;
+        host_init(&Rs, 0xB8FF);
+        if (setjmp(ShellExit) == 0)
+            host_run(4000);
+        assert(Step == CONTINUED);
+    }
+    unplug(Pad);
+    shell_close();
+}
+
 static void test_the_config_round_trips(void)
 {
     static const char File[] = "test_config.txt";
@@ -983,7 +1053,7 @@ static void test_the_config_round_trips(void)
     c.volume = 0;
     c.audio_frames = 10;
     c.button[1][LEFT] = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER;
-    c.button[0][START] = SDL_GAMEPAD_BUTTON_INVALID;
+    c.button[0][BUTTON2] = SDL_GAMEPAD_BUTTON_INVALID;
     /* every key it takes, = and # among them */
     int keys = 0;
     for (int k = 1; k < SDL_SCANCODE_COUNT; k++)
@@ -1025,10 +1095,14 @@ static void test_a_bad_config_line_is_skipped_and_logged(void)
                                  "volume = 101\n"
                                  "volume = 5O\n"
                                  "volume =\n"
-                                 "audio_frames = 0\n" /* line 15 */
+                                 "audio_frames = 0\n"    /* line 15 */
+                                 "p1_key_start = none\n" /* from when START was a control */
+                                 "p1_pad_start = start\n"
+                                 "p2_key_start = 2\n"
+                                 "p2_pad_start = start\n" /* line 19 */
                                  "volume = 35\n"
-                                 "p2_key_start = space\n"
-                                 "p2_pad_start = none";
+                                 "p2_key_button2 = space\n"
+                                 "p2_pad_button2 = none";
     assert(SDL_SaveFile(File, Edited, sizeof Edited - 1));
     SDL_LogOutputFunction log;
     void *userdata;
@@ -1040,14 +1114,14 @@ static void test_a_bad_config_line_is_skipped_and_logged(void)
 
     want.rom = "/this one";
     want.volume = 35;
-    want.key[1][START] = SDL_SCANCODE_SPACE;
-    want.button[1][START] = SDL_GAMEPAD_BUTTON_INVALID;
+    want.key[1][BUTTON2] = SDL_SCANCODE_SPACE;
+    want.button[1][BUTTON2] = SDL_GAMEPAD_BUTTON_INVALID;
     assert(same(&c, &want));
     SDL_free(c.rom);
-    for (int line = 1; line <= 18; line++) {
+    for (int line = 1; line <= 22; line++) {
         char text[16];
         SDL_snprintf(text, sizeof text, "line %d:", line);
-        assert(!!strstr(Logged, text) == (line >= 4 && line <= 15));
+        assert(!!strstr(Logged, text) == (line >= 4 && line <= 19));
     }
 }
 
@@ -1061,6 +1135,7 @@ int main(int argc, char **argv)
             return 77;
         assert(romset_load(dir, &Rs, err, sizeof err));
         test_reset_boots_the_game_again();
+        test_button_1_starts_joins_and_continues();
         return 0;
     }
     make_rom();

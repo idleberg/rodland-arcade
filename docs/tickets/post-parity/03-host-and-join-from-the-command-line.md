@@ -19,12 +19,12 @@ Status: ready-for-agent
 **Who plays whom**
 
 - The netplay host is player 1 and the joiner is player 2.
-- Every keyboard and gamepad on a machine drives that machine's player, START included. Opposite directions are still neither, also when they come from two devices.
+- Every keyboard and gamepad on a machine drives that machine's player. There's no START: button 1 starts, joins and continues ([ticket 08](08-button-1-starts-the-game.md)). Opposite directions are still neither, also when they come from two devices.
 
 **Connection**
 
 - **Start from the Amiga port's transport and its test** rather than writing them again. It's the same author's CC0 code: UDP over IPv4 and IPv6, port 7777, no new dependency. What changes:
-  - An input is one byte, the seven controls, with no key codes. Lockstep counts frames.
+  - An input is one byte, the six controls, with no key codes. Lockstep counts frames.
   - No high-score table is sent: the port doesn't keep one.
   - The joiner sends the build's name in place of the game data's hash: the version, and whether it's the dev build. Another one is turned away with the reason. Both World ROM sets decrypt to the same program, so the ROM isn't compared.
   - It has a magic number of its own, so the two ports don't answer each other.
