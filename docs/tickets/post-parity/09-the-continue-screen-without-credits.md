@@ -1,6 +1,6 @@
 # 09: The CONTINUE screen without credits
 
-Status: ready-for-agent
+Status: done
 
 **What to build:** The CONTINUE screen no longer says CREDIT 99. On free play the credits never run out, so the number means nothing.
 
@@ -12,12 +12,12 @@ Status: ready-for-agent
 
 **Blocked by:** 08 (Button 1 starts the game, in place of START). Before it, button 1 would do nothing on the CONTINUE screen.
 
-- [ ] In the release and dev builds, the CONTINUE screen shows CONTINUE and the countdown, and no CREDIT.
-- [ ] Button 2 takes the countdown down by one a press, for either player, and past 0 the game is over.
-- [ ] Button 1 continues, and the round goes on where it was.
-- [ ] Left alone, the countdown runs out in the same time as before.
-- [ ] A test with the ROM plays to the CONTINUE screen with the flag on, and checks the missing CREDIT, button 2 and continuing.
-- [ ] The differential tests and the release build's test pass unchanged, with the flag off.
-- [ ] Parity is untouched: `mise run parity` reports what it did before.
-- [ ] The README says that button 2 hurries the countdown.
-- [ ] `mise run test` passes.
+- [x] In the release and dev builds, the CONTINUE screen shows CONTINUE and the countdown, and no CREDIT.
+- [x] Button 2 takes the countdown down by one a press, for either player, and past 0 the game is over.
+- [x] Button 1 continues, and the round goes on where it was.
+- [x] Left alone, the countdown runs out in the same time as before.
+- [x] A test with the ROM plays to the CONTINUE screen with the flag on, and checks the missing CREDIT, button 2 and continuing.
+- [x] The differential tests and the release build's test pass unchanged, with the flag off.
+- [x] Parity is untouched: `mise run parity` reports what it did before.
+- [x] The README says that button 2 hurries the countdown.
+- [x] `mise run test` passes.

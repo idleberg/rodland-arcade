@@ -11,6 +11,11 @@ extern int64_t Clock;
    in charge() and, once it's translated, wait_vblank. */
 extern bool NoSlowdown;
 
+/* The CONTINUE screen for free play: no credits, and button 2 hurries the countdown, as the
+   shell has button 1 continue. Off, which is the original's, but in the two programs that are
+   played (main.c). */
+extern bool FreePlayContinue;
+
 /* Translated code calls this at the top of each basic block, with the
    block's original address and the cycles tools/charges gives it. */
 void charge(uint32_t block, unsigned cycles);

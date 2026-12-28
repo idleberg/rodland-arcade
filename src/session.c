@@ -165,16 +165,18 @@ static void draw_words(uint32_t blk, uint32_t dst, unsigned cols, unsigned rows,
     }
 }
 
-/* $7C3A: CONTINUE, its countdown and the credits. */
+/* $7C3A: CONTINUE, its countdown and, unless FreePlayContinue, the credits. */
 static void draw_continue(void)
 {
     charge(0x007C3A, 32);
     draw_words(0x007C4A, 0x0982D4, 2, 10, 0x007CCE);
     charge(0x007C6C, 4 + 248);
     side_digits(0x007CF6 + 8u * rd16(COUNTDOWN), 0);
-    draw_text_at(0x0079A6);
-    charge(0x007CB8, 88);
-    draw_number_at(0x0079BA);
+    if (!FreePlayContinue) {
+        draw_text_at(0x0079A6);
+        charge(0x007CB8, 88);
+        draw_number_at(0x0079BA);
+    }
     charge(0x007CCC, 16);
 }
 
@@ -1346,7 +1348,7 @@ static void game_won(void)
 }
 
 /* $7514: nobody's left in. Ten seconds to go on with a credit, which button 1 hurries
-   along, then the game is over: returns 0. */
+   along, or 2 with FreePlayContinue, then the game is over: returns 0. */
 static uint32_t all_out(void)
 {
     charge(ALL_OUT, 74);
@@ -1363,6 +1365,7 @@ static uint32_t all_out(void)
     }
     charge(0x00755E, 20);
     wr16(COUNTDOWN, 9);
+    uint16_t hurry = FreePlayContinue ? 0x20 : 0x10;
     unsigned extra;
     do {
         charge(0x007566, 8);
@@ -1387,10 +1390,10 @@ static uint32_t all_out(void)
             }
             extra = 0;
             charge(0x007716, 34);
-            if (rd16(P1_PRESSED) & 0x10)
+            if (rd16(P1_PRESSED) & hurry)
                 break;
             charge(0x007722, -2 + 34);
-            if (rd16(P2_PRESSED) & 0x10)
+            if (rd16(P2_PRESSED) & hurry)
                 break;
             charge(0x00772E, -2 + 10);
             extra = 4;

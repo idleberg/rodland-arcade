@@ -5,6 +5,7 @@
 
 #include <SDL3/SDL_main.h>
 
+#include "game.h"
 #include "host.h"
 #include "shell.h"
 
@@ -20,6 +21,7 @@ int main(int argc, char **argv)
     }
     host_init(&rs, DSW);
     Frontend = shell_line240;
+    FreePlayContinue = true;
     if (setjmp(ShellExit) != SHELL_QUIT) {
         host_reset(); /* after F3; at first it's done already */
         host_run(LONG_MAX);

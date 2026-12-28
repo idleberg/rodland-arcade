@@ -9,6 +9,7 @@ uint8_t mem[MEM_SIZE];
 
 int64_t Clock;
 bool NoSlowdown;
+bool FreePlayContinue;
 
 #define OBJ_LAYOUT 0x04B7DAu
 

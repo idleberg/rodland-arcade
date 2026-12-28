@@ -7,6 +7,7 @@
 
 #include "chips.h"
 #include "config.h"
+#include "game.h"
 #include "host.h"
 #include "mem.h"
 #include "shell.h"
@@ -957,30 +958,72 @@ static void test_reset_boots_the_game_again(void)
     assert(!differ);
 }
 
-/* A game on button 1 alone: one player starts it, the other joins, and once both are out, that
-   one continues. */
-enum { ATTRACT, START_SCREEN, JOINING, PLAYING, CONTINUE, CONTINUED };
+/* A game without START or coins: one player starts it with button 1, the other joins, and both
+   get to the CONTINUE screen. There that one continues, or the game is over. */
+enum { ATTRACT, START_SCREEN, JOINING, PLAYING, CONTINUE, CONTINUED, OVER };
 /* actors.h has its own look(), so not from there */
 #define LIVES(p) (0x0F413Au + 0x80u * (uint32_t)(p))
 #define SCORE(p) (P1_SCORE + 4u * (uint32_t)(p))
-static int Step, Starter;
+#define COUNTDOWN 0x0F307Cu
+/* the CONTINUE screen's first tile, where it draws it */
+#define ON_CONTINUE (rd16(0x0982D4) == 0x3402)
+static int Step, Starter, End; /* End: the step it's to stop at, CONTINUED or OVER */
+static long Since;             /* the CONTINUE screen's first frame */
 static SDL_Joystick *Pad;
 
 static bool in(int p) { return rd16(LIVES(p)); }
 
-static void press_button1(int p, bool down)
+static void press_button(int p, int n, bool down)
 {
     if (p)
-        key(SDL_SCANCODE_Z, down);
+        key(n == 1 ? SDL_SCANCODE_Z : SDL_SCANCODE_X, down);
     else
-        button(Pad, SDL_GAMEPAD_BUTTON_SOUTH, down);
+        button(Pad, n == 1 ? SDL_GAMEPAD_BUTTON_SOUTH : SDL_GAMEPAD_BUTTON_EAST, down);
 }
 
-static void play_on_button1(void)
+/* The picture's bottom line, as layer 3 has it: a column of the map for each character. */
+static const char *bottom_line(void)
+{
+    static char line[33];
+    for (uint32_t x = 0; x < 32; x++) {
+        int c = mem[SCROLL3_RAM + 0x40 * x + 2 * 28 + 1];
+        line[x] = (char)(c > ' ' && c < 0x7F ? c : ' ');
+    }
+    return line;
+}
+
+/* The countdown goes from 9 to 0 at these frames of the screen: at a press of button 2, which is
+   held for 5, or by itself after 60. The last press is button 1 or 2, for either end. */
+static void on_the_continue_screen(int other)
+{
+    enum { ALONE = -1, LAST = 260 };
+    static const struct {
+        int at, by;
+    } Drops[] = {{10, 0},  {30, 1},  {90, ALONE}, {150, ALONE}, {160, 0},
+                 {180, 1}, {200, 0}, {220, 1},    {240, 0}};
+    int t = (int)(Frame - Since), left = 9;
+    bool down[2] = {false, false};
+    for (int i = 0; i < (int)SDL_arraysize(Drops); i++) {
+        left -= t > Drops[i].at;
+        if (Drops[i].by != ALONE)
+            down[Drops[i].by] |= t >= Drops[i].at && t < Drops[i].at + 5;
+    }
+    if (rd16(COUNTDOWN) != left)
+        SDL_Log("frame %d of CONTINUE: %d, not %d", t, rd16(COUNTDOWN), left);
+    assert(t <= LAST && rd16(COUNTDOWN) == left);
+    assert(!strstr(bottom_line(), "CREDIT") && !strstr(bottom_line(), "99"));
+    press_button(0, 2, down[0]);
+    press_button(1, 2, down[1]);
+    if (t == LAST)
+        press_button(other, End == CONTINUED ? 1 : 2, true);
+}
+
+static void play_to_the_end(void)
 {
     int other = !Starter, was = Step;
-    bool booted = Frame > 200;                    /* before that, it's testing its RAM */
-    assert(Step == ATTRACT || rd16(GAME_ACTIVE)); /* the same game all the way */
+    bool booted = Frame > 200; /* before that, it's testing its RAM */
+    /* the same game all the way */
+    assert(Step == ATTRACT || Step == OVER || rd16(GAME_ACTIVE));
     if (Step == ATTRACT && booted && rd16(GAME_ACTIVE)) {
         assert(!in(0) && !in(1)); /* it was a short press */
         Step = START_SCREEN;
@@ -993,42 +1036,59 @@ static void play_on_button1(void)
         wr16(LIVES(1), 1);
         wr32(SCORE(other), 0x1000);
         Step = PLAYING;
-    } else if (Step == PLAYING && !in(0) && !in(1))
+    } else if (Step == PLAYING && ON_CONTINUE) {
+        assert(!in(0) && !in(1));
+        Since = Frame;
         Step = CONTINUE;
-    else if (Step == CONTINUE && in(other)) {
+    } else if (Step == CONTINUE && in(other)) {
         assert(!in(Starter) && rd16(ROUND) == 1);
         assert(rd32(SCORE(other)) == 0);
         Step = CONTINUED;
-    }
+    } else if (Step == CONTINUE && rd16(COUNTDOWN) == 0xFFFF)
+        Step = OVER;
     if (Step != was)
         SDL_Log("frame %ld: step %d, lives %d and %d, round %d", Frame, Step, rd16(LIVES(0)),
                 rd16(LIVES(1)), rd16(ROUND));
-    bool down = booted && Frame % 64 < 5 && Step != PLAYING;
-    int who = Step < JOINING ? Starter : other;
-    press_button1(who, down);
-    press_button1(!who, false);
+    press_button(0, 1, false);
+    press_button(1, 1, false);
+    press_button(0, 2, false);
+    press_button(1, 2, false);
+    if (Step < PLAYING)
+        press_button(Step < JOINING ? Starter : other, 1, booted && Frame % 64 < 5);
+    else if (Step == CONTINUE)
+        on_the_continue_screen(other);
     shell_line240();
-    if (Step == CONTINUED)
+    if (Step == CONTINUED || (Step == OVER && !rd16(GAME_ACTIVE)))
         longjmp(ShellExit, SHELL_QUIT);
 }
 
-static void test_button_1_starts_joins_and_continues(void)
+static void play(int starter, int end)
 {
     shell_config("test_shell_data.txt"); /* there's none, so the defaults */
     reopen("dummy", "0.1");              /* ten times as fast */
     SDL_SetRenderVSync(SDL_GetRenderer(SDL_GetWindows(NULL)[0]), 0);
     Pad = plug_in();
-    Frontend = play_on_button1;
-    for (Starter = 0; Starter < 2; Starter++) {
-        Step = ATTRACT;
-        host_init(&Rs, 0xB8FF);
-        if (setjmp(ShellExit) == 0)
-            host_run(4000);
-        assert(Step == CONTINUED);
-    }
+    FreePlayContinue = true; /* as main has it */
+    Frontend = play_to_the_end;
+    Step = ATTRACT;
+    Starter = starter;
+    End = end;
+    host_init(&Rs, 0xB8FF);
+    if (setjmp(ShellExit) == 0)
+        host_run(4000);
+    assert(Step == end && (end == CONTINUED || !rd16(GAME_ACTIVE)));
+    FreePlayContinue = false;
     unplug(Pad);
     shell_close();
 }
+
+static void test_button_1_starts_joins_and_continues(void)
+{
+    play(0, CONTINUED);
+    play(1, CONTINUED);
+}
+
+static void test_button_2_hurries_the_countdown_to_game_over(void) { play(0, OVER); }
 
 static void test_the_config_round_trips(void)
 {
@@ -1136,6 +1196,7 @@ int main(int argc, char **argv)
         assert(romset_load(dir, &Rs, err, sizeof err));
         test_reset_boots_the_game_again();
         test_button_1_starts_joins_and_continues();
+        test_button_2_hurries_the_countdown_to_game_over();
         return 0;
     }
     make_rom();
