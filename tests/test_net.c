@@ -673,6 +673,7 @@ static void test_an_address_splits_into_host_and_port(void)
     split("2001:db8::20", "2001:db8::20", "");
     split("fe80::1%en0", "fe80::1%en0", "");
     split("rodland.example", "rodland.example", "");
+    split("", "", "");
     assert(!net_split_address("[::1", h, p));
     assert(!net_split_address("[::1]7800", h, p));
 }
@@ -684,11 +685,32 @@ static void test_a_port_is_1_to_65535(void)
     assert(!net_port("12a") && !net_port("-1") && !net_port(" 1") && !net_port("4294967297"));
 }
 
+/* What the launch screen says of a field that cannot be right, before anything is opened. Whether
+   there is such an address is only known once it is looked up. */
+static void test_a_host_or_port_that_cannot_be_right_says_why(void)
+{
+    static const char *const Good[] = {"rodland.example", "zzz-1.example", "192.168.1.20",  "::1",
+                                       "2001:DB8::20",    "fe80::1%en0",   "fe80::1%br-lan"},
+                             *const Ports[] = {"", "0", "65536", "077777", "12a"};
+    for (size_t i = 0; i < sizeof Good / sizeof *Good; i++)
+        assert(!net_check_host(Good[i]));
+    assert(!strcmp(net_check_host(""), "the host address is missing"));
+    assert(!strcmp(net_check_host("rodland.example:7800"), "not a host name or IP address"));
+    assert(!strcmp(net_check_host("rod%land"), "not a host name or IP address"));
+    assert(!strcmp(net_check_host("fe80::1-2"), "not an IPv6 address"));
+    assert(!strcmp(net_check_host("fe80::1%en_0"), "not an IPv6 address"));
+    assert(!strcmp(net_check_host("rod:land:example"), "not an IPv6 address"));
+    assert(!net_check_port("1") && !net_check_port("7777") && !net_check_port("65535"));
+    for (size_t i = 0; i < sizeof Ports / sizeof *Ports; i++)
+        assert(!strcmp(net_check_port(Ports[i]), "the port has to be 1 to 65535"));
+}
+
 int main(void)
 {
     test_the_delay_comes_from_the_ping();
     test_an_address_splits_into_host_and_port();
     test_a_port_is_1_to_65535();
+    test_a_host_or_port_that_cannot_be_right_says_why();
     test_the_joiner_learns_a_set_delay();
     test_they_connect_over_ipv6();
     test_the_joiner_learns_the_measured_delay();

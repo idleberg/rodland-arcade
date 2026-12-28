@@ -32,9 +32,10 @@ void shell_close(void);
 void shell_net_host(uint16_t port, int delay);
 void shell_net_join(const char *address);
 
-/* Shows the launch screen until PLAY, or while a network game waits for its other player. Comes
-   before the host is initialised, which both machines need: a reset would keep the RAM. Quitting
-   doesn't come back: it longjmps to ShellExit with SHELL_QUIT. */
+/* Shows the launch screen until PLAY, or until a network game has its other player, whether it was
+   opened with these or on the launch screen itself. Comes before the host is initialised, which
+   both machines need: a reset would keep the RAM. Quitting doesn't come back: it longjmps to
+   ShellExit with SHELL_QUIT. */
 void shell_launch(void);
 
 /* The host's line-240 call: shows the frame, queues its audio, waits for the

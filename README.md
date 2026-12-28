@@ -55,9 +55,10 @@ JAVA_HOME = "/path/to/jdk"        # for Ghidra
 
 ## Launch screen
 
-The port opens on a launch screen, and the game starts only when you pick **Play**. The keys and buttons are the [menu's](#menu).
+The port opens on a launch screen, and no game starts until you pick one there. The keys and buttons are the [menu's](#menu).
 
 - **Play** starts the game.
+- **Netplay** hosts or joins a game [over the network](#netplay).
 - **Options** has the menu's settings: fullscreen, volume and controls.
 - **Quit** ends the program, and so does going back from the first page.
 
@@ -95,26 +96,35 @@ The menu rewrites the whole file, so comments added to it are lost.
 
 ## Netplay
 
-Two people can play one game over the network, each on their own machine. One of them hosts and is player 1, the other joins and is player 2. Start it from the command line, on the first machine with
+Two people can play one game over the network, each on their own machine. One of them hosts and is player 1, the other joins and is player 2. On the [launch screen](#launch-screen), pick **Netplay**, and then
+
+- on the first machine **Host a game** and **Start**,
+- on the second **Join a game**. Type or paste the first one's address, and press Return.
+
+The address is a name or an IP address. Pasting one with a port, such as `192.168.1.20:7800`, fills in both. If something is wrong, the reason is shown under the form. What you typed stays there until you quit the program.
+
+The same works from the command line. On the first machine:
 
 ```sh
 rodland --host
 ```
 
-and on the second with the first one's address:
+On the second:
 
 ```sh
 rodland --join 192.168.1.20
 ```
 
-On macOS the program is `Rod-Land.app/Contents/MacOS/Rod-Land`. macOS 15 and later ask the first time whether it may find devices on the local network: allow it.
+On macOS the program is `Rod-Land.app/Contents/MacOS/Rod-Land`.
+
+macOS 15 and later ask the first time whether it may find devices on the local network: allow it.
 
 Every keyboard and gamepad on a machine controls that machine's player: player 1's and player 2's controls both work, and button 1 starts and joins as always.
 
-- **The delay:** inputs are played a few frames late on both machines, so that they have time to arrive. The host measures the connection for 2 seconds and picks the delay. `--host --delay 5` sets it by hand, from 1 to 30 frames of 18 ms. Raise it if the game stutters.
-- **The port** is UDP 7777. For another one, give it to both: `--host 7800` and `--join 192.168.1.20:7800`.
+- **The delay:** inputs are played a few frames late on both machines, so that they have time to arrive. The host measures the connection for 2 seconds and picks the delay. **Delay** under **Host a game** sets it by hand, from 1 to 30 frames of 18 ms, and so does `--host --delay 5`. Raise it if the game stutters.
+- **The port** is UDP 7777. For another one, set it on both machines, on the launch screen or with `--host 7800` and `--join 192.168.1.20:7800`.
 - **Over the internet with IPv4,** the host has to forward the port in their router, or both use a VPN such as Tailscale.
-- **With IPv6** there's nothing to forward, but the host's firewall and router have to let the port in. An address with a port goes in brackets: `--join '[2001:db8::20]:7800'`. A machine often has several addresses and may answer from another one than you typed, so if there's no answer, try the host's others.
+- **With IPv6** there's nothing to forward, but the host's firewall and router have to let the port in. On the command line, an address with a port goes in brackets: `--join '[2001:db8::20]:7800'`. A machine often has several addresses and may answer from another one than you typed, so if there's no answer, try the host's others.
 - **Both need the same version** of the port. The host turns away any other, and the dev build and the release build can't play each other.
 
 Nothing pauses or resets a network game: it goes on behind the [menu](#menu). **Leave** in the menu ends it for both players, and so does closing the window. It also ends when nothing is heard from the other machine for 5 seconds, or if the two games are no longer the same.

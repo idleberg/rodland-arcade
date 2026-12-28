@@ -89,7 +89,7 @@ The program around the game that the player sees: the window, input, audio, the 
 _Avoid_: frontend
 
 **Launch screen**:
-What the shell shows on black before the game boots: PLAY, OPTIONS and QUIT. It looks and works like the menu and has the same settings pages, but there's no game behind it to pause or reset. A network game waits for its other player here, and ends here with the reason.
+What the shell shows on black before the game boots: PLAY, NETPLAY, OPTIONS and QUIT. It looks and works like the menu and has the same settings pages, but there's no game behind it to pause or reset. A network game is hosted or joined here, waits for its other player here, and ends here with the reason.
 _Avoid_: launcher, launch menu, main menu, title screen (the game has its own)
 
 **Menu**:
@@ -115,7 +115,7 @@ The machine that opens a network game and waits for the other one, the joiner. I
 _Avoid_: host alone (that's what the game runs on; only what players read says it, such as the launch screen and the README), server
 
 **Delay**:
-How many frames after it's read an input is played, on both machines, so that it has time to reach the other one. The netplay host picks it from the ping before the game starts, or `--delay` sets it, and it stays the same for the session.
+How many frames after it's read an input is played, on both machines, so that it has time to reach the other one. The netplay host picks it from the ping before the game starts, unless its player sets it, and it stays the same for the session.
 _Avoid_: lag, latency, input lag
 
 **Stall**:

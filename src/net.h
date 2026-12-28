@@ -71,6 +71,10 @@ void net_close(net *n);
 bool net_split_address(const char *address, char host[NET_ADDRESS_LEN], char port[NET_PORT_LEN]);
 /* A port's text as a number, or 0 if it isn't 1 to 65535. */
 uint16_t net_port(const char *text);
+/* Why a host, as net_split_address gives it, or a port's text can't be right, or NULL. Whether
+   there is such a host is only known once net_join looks it up. */
+const char *net_check_host(const char *host);
+const char *net_check_port(const char *port);
 
 /* Takes in all that has come and sends what's due. ms: a monotonic clock. */
 void net_pump(net *n, uint64_t ms);

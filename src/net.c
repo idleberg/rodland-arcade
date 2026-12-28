@@ -273,6 +273,26 @@ uint16_t net_port(const char *text)
     return port <= 65535 ? (uint16_t)port : 0;
 }
 
+const char *net_check_host(const char *host)
+{
+    static const char Name[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-";
+    const char *colon = strchr(host, ':');
+    if (!host[0])
+        return "the host address is missing";
+    if (colon && colon != strrchr(host, ':')) { /* fe80::1%en0 */
+        const char *end = host + strspn(host, "ABCDEFabcdef0123456789:.");
+        if (*end == '%')
+            end += 1 + strspn(end + 1, Name);
+        return *end ? "not an IPv6 address" : NULL;
+    }
+    return colon || host[strspn(host, Name)] ? "not a host name or IP address" : NULL;
+}
+
+const char *net_check_port(const char *port)
+{
+    return net_port(port) ? NULL : "the port has to be 1 to 65535";
+}
+
 /* ponytail: only the first address is tried, so a name with both families whose first has no way
    there ends in "no answer from the host". A literal address picks the family. */
 net *net_join(const char *address, const char *build, char err[NET_ERR_LEN])
@@ -281,8 +301,9 @@ net *net_join(const char *address, const char *build, char err[NET_ERR_LEN])
     bool ok = net_split_address(address, name, port);
     if (!port[0])
         snprintf(port, sizeof port, "%d", NET_PORT);
-    if (!net_port(port)) {
-        snprintf(err, NET_ERR_LEN, "the port has to be 1 to 65535");
+    const char *why = net_check_port(port);
+    if (why) {
+        snprintf(err, NET_ERR_LEN, "%s", why);
         return NULL;
     }
     struct sockaddr_storage peer;

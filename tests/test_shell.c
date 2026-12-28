@@ -440,18 +440,23 @@ static uint32_t colour_of(const char *want)
     return 0;
 }
 
+/* What a line says, up to its last character. */
+static void expect_line(int line, const char *want)
+{
+    char *seen = Seen.text[line];
+    for (int end = 32; end && seen[end - 1] == ' ';)
+        seen[--end] = 0;
+    if (strcmp(seen, want) != 0)
+        SDL_Log("line %d is \"%s\", not \"%s\"", line, seen, want);
+    assert(strcmp(seen, want) == 0);
+}
+
 /* The whole picture: these lines, every other one from the first, and nothing else. */
 static void expect_page(int first, int n, const char *const *lines)
 {
     for (int line = 0; line < 28; line++) {
         int i = line - first;
-        const char *want = i >= 0 && i < 2 * n && i % 2 == 0 ? lines[i / 2] : "";
-        char *seen = Seen.text[line];
-        for (int end = 32; end && seen[end - 1] == ' ';)
-            seen[--end] = 0;
-        if (strcmp(seen, want) != 0)
-            SDL_Log("line %d is \"%s\", not \"%s\"", line, seen, want);
-        assert(strcmp(seen, want) == 0);
+        expect_line(line, i >= 0 && i < 2 * n && i % 2 == 0 ? lines[i / 2] : "");
     }
 }
 
@@ -573,20 +578,20 @@ static int launches(void)
     return SHELL_RESET;
 }
 
-/* Play, Options, Quit, and Back quits. */
+/* Play, Netplay, Options, Quit, and Back quits. Netplay and Options have their own tests below. */
 static void test_the_launch_screens_list_works_from_either_device(void)
 {
     for (int pad = 0; pad < 2; pad++) {
         push_pick(pad, 0);
         assert(launches() == 0);
-        push_pick(pad, 2);
+        push_pick(pad, 3);
         assert(launches() == SHELL_QUIT);
         push(pad, Back);
         assert(launches() == SHELL_QUIT);
         push(pad, Up); /* round the top to Quit */
         push_pick(pad, 0);
         assert(launches() == SHELL_QUIT);
-        push_pick(pad, 3); /* round the bottom to Play */
+        push_pick(pad, 4); /* round the bottom to Play */
         assert(launches() == 0);
     }
     assert(SDL_PushEvent(&(SDL_Event){.type = SDL_EVENT_QUIT}));
@@ -601,6 +606,19 @@ static void look_at_launch(void)
     assert(launches() == SHELL_QUIT);
 }
 
+static void expect_launch_list(void)
+{
+    EXPECT_PAGE(11, "             PLAY", "             NETPLAY", "             OPTIONS",
+                "             QUIT");
+}
+
+/* From the launch screen's list to a line of the Netplay page: 0 hosts, 1 joins. */
+static void push_netplay(bool pad, int line)
+{
+    push_pick(pad, 1);
+    push_pick(pad, line);
+}
+
 /* Like the menu, but with nothing behind it, whatever the game showed last. */
 static void test_the_launch_screen_is_on_black(void)
 {
@@ -612,11 +630,11 @@ static void test_the_launch_screen_is_on_black(void)
     assert(Seen.colour[0][0] == WHITE);
 
     look_at_launch();
-    EXPECT_PAGE(12, "             PLAY", "             OPTIONS", "             QUIT");
+    expect_launch_list();
     assert(colour_of("PLAY") == GREEN);
     assert(colour_of("OPTIONS") == PINK);
     assert(colour_of("QUIT") == PINK);
-    push_pick(false, 1);
+    push_pick(false, 2);
     look_at_launch();
     EXPECT_PAGE(12, "        FULLSCREEN <OFF>", "        VOLUME     <100>", "        CONTROLS");
 
@@ -877,19 +895,273 @@ static void test_fullscreen_is_saved(void)
 static void test_back_goes_to_the_launch_screens_list(void)
 {
     for (int pad = 0; pad < 2; pad++) {
-        push_pick(pad, 1);
+        push_pick(pad, 2);
         push_pick(pad, 2);
         push(pad, Back);
         look_at_launch();
         assert(colour_of("CONTROLS") == GREEN);
-        push_pick(pad, 1);
+        push_pick(pad, 2);
         push_pick(pad, 2);
         push(pad, Back);
         push(pad, Back);
         look_at_launch();
-        EXPECT_PAGE(12, "             PLAY", "             OPTIONS", "             QUIT");
+        expect_launch_list();
         assert(colour_of("OPTIONS") == GREEN);
     }
+}
+
+/* One of the two forms, and what's under it, if anything: a hint or a reason, each on one line. */
+static void expect_form(const char *first, const char *second, const char *third, const char *below)
+{
+    for (int line = 0; line < 28; line++)
+        expect_line(line, line == 12   ? first
+                          : line == 14 ? second
+                          : line == 16 ? third
+                          : line == 19 ? below
+                                       : "");
+}
+
+/* Hosting opens on Start, joining on the address. The cursor is from SDL's font. */
+static void test_the_netplay_forms_are_laid_out(void)
+{
+    for (int pad = 0; pad < 2; pad++) {
+        push_netplay(pad, 0);
+        look_at_launch();
+        expect_form("          PORT  7777", "          DELAY <AUTO>", "          START", "");
+        assert(colour_of("START") == GREEN);
+        assert(colour_of("PORT  7777") == PINK && colour_of("DELAY <AUTO>") == PINK);
+        push_netplay(pad, 1);
+        look_at_launch();
+        expect_form("    HOST ~", "    PORT 7777", "    START", " NAME OR IP ADDRESS OF THE HOST");
+        assert(Seen.colour[12][4] == GREEN);
+        assert(colour_of("PORT 7777") == PINK && colour_of("START") == PINK);
+        assert(colour_of("NAME OR IP ADDRESS OF THE HOST") == BLUE);
+    }
+}
+
+/* What the picked field holds, and the delay in milliseconds: a frame is 17.8. */
+static void test_hints_stand_under_the_forms(void)
+{
+    push_netplay(false, 0);
+    push(false, Down);
+    look_at_launch();
+    expect_form("          PORT  7777~", "          DELAY <AUTO>", "          START",
+                "      THE PORT TO WAIT ON");
+    push_netplay(false, 1);
+    push(false, Down);
+    look_at_launch();
+    expect_form("    HOST", "    PORT 7777~", "    START", "        PORT OF THE HOST");
+    for (int pad = 0; pad < 2; pad++) {
+        push_netplay(pad, 0);
+        push(pad, Up);
+        look_at_launch();
+        assert(colour_of("DELAY <AUTO>") == GREEN);
+        assert(colour_of("AUTO DELAY: PICKED FROM THE PING") == BLUE);
+        push_netplay(pad, 0);
+        push(pad, Up);
+        push(pad, Left); /* round to the longest */
+        look_at_launch();
+        assert(colour_of("DELAY <  30>") == GREEN);
+        assert(colour_of("INPUT DELAY: 533 MS") == BLUE);
+        push_netplay(pad, 0);
+        push(pad, Up);
+        push(pad, Pick); /* round to AUTO */
+        push(pad, Right);
+        push(pad, Pick);
+        look_at_launch();
+        assert(colour_of("DELAY <   2>") == GREEN);
+        assert(colour_of("INPUT DELAY: 35 MS") == BLUE);
+        push_netplay(pad, 0);
+        push(pad, Up);
+        push(pad, Left);
+        push(pad, Left);
+        look_at_launch();
+        assert(colour_of("DELAY <AUTO>") == GREEN);
+    }
+}
+
+/* These pages branch, and each goes back to the line it came from. */
+static void test_back_finds_its_way_from_the_netplay_pages(void)
+{
+    for (int pad = 0; pad < 2; pad++)
+        for (int line = 0; line < 2; line++) {
+            push_netplay(pad, line);
+            push(pad, Back);
+            look_at_launch();
+            EXPECT_PAGE(13, "          HOST A GAME", "          JOIN A GAME");
+            assert(colour_of("HOST A GAME") == (line ? PINK : GREEN));
+            assert(colour_of("JOIN A GAME") == (line ? GREEN : PINK));
+            push_netplay(pad, line);
+            push(pad, Back);
+            push(pad, Back);
+            look_at_launch();
+            expect_launch_list();
+            assert(colour_of("NETPLAY") == GREEN);
+        }
+}
+
+/* As a keyboard sends it: each key, and the text it makes. */
+static void type(const char *s)
+{
+    static char text[128][2];
+    for (; *s; s++) {
+        SDL_Keycode k = (SDL_Keycode)*s;
+        text[k][0] = *s;
+        push(false, (press){.key = SDL_GetScancodeFromKey(k, NULL)});
+        assert(
+            SDL_PushEvent(&(SDL_Event){.text = {.type = SDL_EVENT_TEXT_INPUT, .text = text[k]}}));
+    }
+}
+
+/* Held down, for a field that may be as long as they get. */
+static void erase_all(void)
+{
+    SDL_Event e = {
+        .key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_BACKSPACE, .down = true}};
+    for (int i = 0; i < NET_ADDRESS_LEN; i++, e.key.repeat = true)
+        assert(SDL_PushEvent(&e));
+}
+
+/* One at a time: it's the clipboard as it is when the event is handled. */
+static void paste(const char *s, SDL_Keymod mod)
+{
+    assert(SDL_SetClipboardText(s));
+    assert(SDL_PushEvent(&(SDL_Event){.key = {.type = SDL_EVENT_KEY_DOWN,
+                                              .scancode = SDL_SCANCODE_V,
+                                              .key = SDLK_V,
+                                              .mod = mod,
+                                              .down = true}}));
+}
+
+/* From the launch screen to the address field, with this address and port in the form. */
+static void push_join(const char *host, const char *port)
+{
+    push_netplay(false, 1);
+    push(false, Down);
+    erase_all();
+    type(port);
+    push(false, Up);
+    erase_all();
+    type(host);
+}
+
+/* Z and Space pick elsewhere. In a field one is a letter and the other nothing: no field holds it.
+ */
+static void test_a_field_takes_what_it_can_hold(void)
+{
+    push_join("zZ-9 .:%_/[]\"", "78a:z -00123");
+    look_at_launch();
+    expect_form("    HOST ZZ-9.:~~", "    PORT 78001", "    START",
+                " NAME OR IP ADDRESS OF THE HOST");
+    push_netplay(false, 1);
+    push(false, (press){.key = SDL_SCANCODE_BACKSPACE});
+    push(false, (press){.key = SDL_SCANCODE_BACKSPACE});
+    push(false, Down);
+    push(false, (press){.key = SDL_SCANCODE_BACKSPACE});
+    push(false, Down);
+    type("123"); /* there's no field here */
+    push(false, (press){.key = SDL_SCANCODE_BACKSPACE});
+    look_at_launch();
+    expect_form("    HOST ZZ-9.", "    PORT 7800", "    START", "");
+    assert(colour_of("START") == GREEN);
+    push_join("", "7777");
+    look_at_launch();
+    expect_form("    HOST ~", "    PORT 7777", "    START", " NAME OR IP ADDRESS OF THE HOST");
+}
+
+/* Into the address, a port with it goes to its own field. What was there goes. */
+static void test_a_field_takes_a_paste(void)
+{
+    static const struct {
+        const char *text, *host, *port;
+    } Pastes[] = {
+        {"127.0.0.1:7800", "    HOST 127.0.0.1", "    PORT 7800"},
+        {"[::1]:7801", "    HOST ::1", "    PORT 7801"},
+        {"[2001:db8::20]", "    HOST 2001:DB8::20", "    PORT 7777"},
+        {"2001:db8::20", "    HOST 2001:DB8::20", "    PORT 7777"},
+        {" \trodland.example\r\nhosts\n", "    HOST RODLAND.EXAMPLE", "    PORT 7777"},
+        {" \n", "    HOST OLD", "    PORT 7777"},
+    };
+    /* not half taken, as that could be another address or port that's as good */
+    static const struct {
+        const char *text, *why;
+    } Bad[] = {
+        {"[::1]7800", " NOT A HOST NAME OR IP ADDRESS"},
+        {"rod_land", " NOT A HOST NAME OR IP ADDRESS"},
+        {"fe80::1%en_0", "      NOT AN IPV6 ADDRESS"},
+        {"host:65536", " THE PORT HAS TO BE 1 TO 65535"},
+        {"host:100000", " THE PORT HAS TO BE 1 TO 65535"},
+        {"127.0.0.1:-1", " THE PORT HAS TO BE 1 TO 65535"},
+        {"http://192.168.1.20", " THE PORT HAS TO BE 1 TO 65535"},
+    };
+    static const SDL_Keymod Mods[] = {SDL_KMOD_LCTRL, SDL_KMOD_RGUI};
+    for (int i = 0; i < (int)SDL_arraysize(Pastes); i++)
+        for (int m = 0; m < 2; m++) {
+            push_join("old", "7777");
+            paste(Pastes[i].text, Mods[m]);
+            push(false, Up); /* to Start */
+            look_at_launch();
+            expect_form(Pastes[i].host, Pastes[i].port, "    START", "");
+        }
+    for (int i = 0; i < (int)SDL_arraysize(Bad); i++) {
+        push_join("old", "7777");
+        paste(Bad[i].text, SDL_KMOD_LCTRL);
+        look_at_launch();
+        expect_form("    HOST OLD~", "    PORT 7777", "    START", Bad[i].why);
+    }
+    push_join("old", "7777");
+    push(false, Down);
+    paste("100000", SDL_KMOD_LCTRL);
+    look_at_launch();
+    expect_form("    HOST OLD", "    PORT 7777~", "    START", " THE PORT HAS TO BE 1 TO 65535");
+    push_join("old", "7777");
+    push(false, Down);
+    paste("7802", SDL_KMOD_LCTRL);
+    look_at_launch();
+    expect_form("    HOST OLD", "    PORT 7802~", "    START", "        PORT OF THE HOST");
+    push_netplay(false, 1);
+    push(false, Up);
+    paste("7803", SDL_KMOD_LCTRL); /* there's no field here */
+    look_at_launch();
+    expect_form("    HOST OLD", "    PORT 7802", "    START", "");
+    push_join("", "7777");
+    look_at_launch();
+}
+
+/* It's in capitals like all text, and its last 18 characters are the ones in the picture. */
+static void test_a_long_address_shows_its_end(void)
+{
+    char address[300];
+    memset(address, 'x', sizeof address);
+    SDL_strlcpy(address + 240, "0123456789abcdefghi", 60);
+    push_join(address, "65535"); /* too long by 12 */
+    look_at_launch();
+    expect_form("    HOST XXXXXXXXXXX0123456~", "    PORT 65535", "    START",
+                " NAME OR IP ADDRESS OF THE HOST");
+    push_join("", "7777");
+    look_at_launch();
+}
+
+/* SDL sends text only while it's asked for, which is while a field is picked. But the Z that picked
+   the page may still be down, and its repeats aren't meant for the field. */
+static void test_text_is_only_for_the_fields(void)
+{
+    SDL_Window *window = SDL_GetWindows(NULL)[0];
+    push_netplay(false, 0);
+    look_at_launch();
+    assert(!SDL_TextInputActive(window));
+    key(SDL_SCANCODE_Z, true);
+    push_netplay(false, 1);
+    look_at_launch();
+    assert(!SDL_TextInputActive(window));
+    key(SDL_SCANCODE_Z, false);
+    push_netplay(false, 1);
+    look_at_launch();
+    assert(SDL_TextInputActive(window));
+    push_netplay(false, 1);
+    push(false, Back);
+    look_at_launch();
+    assert(!SDL_TextInputActive(window));
 }
 
 /* There's no game to reset or to pause. */
@@ -904,8 +1176,8 @@ static void test_f3_and_losing_focus_do_nothing_on_the_launch_screen(void)
         push(false, Down);
         assert(SDL_PushEvent(&e));
         look_at_launch();
-        EXPECT_PAGE(12, "             PLAY", "             OPTIONS", "             QUIT");
-        assert(colour_of("OPTIONS") == GREEN);
+        expect_launch_list();
+        assert(colour_of("NETPLAY") == GREEN);
     }
 }
 
@@ -920,7 +1192,7 @@ static void test_fullscreen_keys_work_on_the_launch_screen(void)
     };
     for (int i = 0; i < 2; i++) {
         assert(SDL_PushEvent(&keys[i]));
-        push_pick(false, 1); /* Alt+Enter hasn't picked Play */
+        push_pick(false, 2); /* Alt+Enter hasn't picked Play */
         look_at_launch();
         assert(colour_of(i ? "FULLSCREEN <OFF>" : "FULLSCREEN <ON >") == GREEN);
         assert(saved().fullscreen == !i);
@@ -933,6 +1205,7 @@ static void push_play(bool pad)
     push(pad, Back);
     push(pad, Back);
     push(pad, Up);
+    push(pad, Up);
     push_pick(pad, 0);
 }
 
@@ -943,7 +1216,7 @@ static void test_settings_from_the_launch_screen_hold(void)
     SDL_Joystick *a = plug_in(), *b = plug_in();
     expect(0xFFFF, 0xFF, 0xFF);
     for (int pad = 0; pad < 2; pad++) {
-        push_pick(pad, 1);
+        push_pick(pad, 2);
         push_pick(pad, 0); /* fullscreen */
         push(pad, Down);
         push(pad, Left); /* volume */
@@ -963,7 +1236,7 @@ static void test_settings_from_the_launch_screen_hold(void)
         pad ? button(b, What.button, false) : key(What.key, false);
         expect(0xFFFF, 0xFF, 0xFF);
 
-        push_pick(pad, 1); /* and all of it back */
+        push_pick(pad, 2); /* and all of it back */
         push_pick(pad, 0);
         push(pad, Down);
         push(pad, Right);
@@ -1076,25 +1349,32 @@ static const char *peer_ends(bool leaves)
     return Peer.ended;
 }
 
-/* Opens a network game with the shell on one side and the peer on the other, and waits in the
-   launch screen for it to start. holds: the peer's controls, or NULL for none. */
-static int connects(bool shell_hosts, const char *build, const uint8_t *holds)
+/* The peer plays its session on its thread, and the launch screen goes on until the game starts.
+   holds: the peer's controls, or NULL for none. */
+static int plays(net *n, const uint8_t *holds)
 {
-    char err[NET_ERR_LEN];
+    assert(n);
     memset(&Peer, 0, sizeof Peer);
     if (holds)
         memcpy(Peer.holds, holds, sizeof Peer.holds);
+    Peer.net = n;
     Peer.frame = 1, Peer.last = PEER_FRAMES - 1;
-    if (shell_hosts)
-        shell_net_host(PORT, 2);
-    Peer.net = shell_hosts ? net_join(ADDRESS, build, err) : net_host(PORT, 2, build, err);
-    assert(Peer.net);
-    if (!shell_hosts)
-        shell_net_join(ADDRESS);
     assert((Peer.lock = SDL_CreateMutex()));
     assert((Peer.thread = SDL_CreateThread(peer_plays, "peer", NULL)));
     Frame = 0;
     return launches();
+}
+
+/* Opens a network game as the flags do, with the shell on one side and the peer on the other. */
+static int connects(bool shell_hosts, const char *build, const uint8_t *holds)
+{
+    char err[NET_ERR_LEN];
+    if (shell_hosts)
+        shell_net_host(PORT, 2);
+    net *n = shell_hosts ? net_join(ADDRESS, build, err) : net_host(PORT, 2, build, err);
+    if (!shell_hosts)
+        shell_net_join(ADDRESS);
+    return plays(n, holds);
 }
 
 /* The ports after the next frame of a network game. */
@@ -1350,7 +1630,7 @@ static void test_the_network_games_menu_works_from_either_device(void)
         assert(leaves_next() == SHELL_LAUNCH);
         assert(strcmp(peer_ends(false), "the other player left") == 0);
         look_at_launch(); /* the one who leaves needs no reason */
-        EXPECT_PAGE(12, "             PLAY", "             OPTIONS", "             QUIT");
+        expect_launch_list();
     }
     unplug(a);
 }
@@ -1439,7 +1719,7 @@ static void test_the_menu_works_while_a_network_game_is_stalled(void)
             shell_line240(); /* past the end mark, as in leaves() */
             assert(strcmp(peer_ends(false), "the other player left") == 0);
             look_at_launch();
-            EXPECT_PAGE(12, "             PLAY", "             OPTIONS", "             QUIT");
+            expect_launch_list();
         }
     }
 }
@@ -1497,8 +1777,8 @@ static void test_waiting_is_a_page_of_the_launch_screen(void)
             push(pad, Back);
             push(pad, Down);
             look_at_launch();
-            EXPECT_PAGE(12, "             PLAY", "             OPTIONS", "             QUIT");
-            assert(colour_of("OPTIONS") == GREEN);
+            expect_launch_list();
+            assert(colour_of("NETPLAY") == GREEN);
         }
     }
 }
@@ -1530,6 +1810,199 @@ static void test_the_launch_screen_says_why_there_is_no_network_game(void)
         for (int col = 0; col < 32; col++)
             xs += Seen.text[line][col] == 'X';
     assert(xs == NET_ERR_LEN - 1 - (int)strlen("no address found for ["));
+}
+
+/* From the launch screen to Start on the form that hosts, with this port and delay in it. */
+static void push_host(const char *port, int delay)
+{
+    push_netplay(false, 0);
+    push(false, Down);
+    erase_all();
+    type(port);
+    push(false, Down);
+    while (delay--)
+        push(false, Right);
+    push(false, Down);
+}
+
+/* Without any flags. Two presses host with what's in the form, which stays there. */
+static void test_a_form_hosts_a_game(void)
+{
+    static const uint8_t Holds[PEER_FRAMES] = {[1] = 0x01};
+    char err[NET_ERR_LEN];
+    push_host("47779", 2);
+    look_at_launch();
+    for (int pad = 0; pad < 2; pad++) {
+        push_netplay(pad, 0);
+        push(pad, Pick);
+        assert(plays(net_join(ADDRESS, RODLAND_VERSION, err), Holds) == 0);
+        EXPECT_PAGE(14, "      WAITING FOR A PLAYER");
+        /* the delay of 2 */
+        expect_next(0xFFFF, 0xFF, 0xFF);
+        expect_next(0xFFFF, 0xFF, 0xFF);
+        expect_next(0xFFFF, 0xFF, 0xFE);
+        peer_ends(true);
+        expect_end("THE OTHER PLAYER LEFT"); /* on the first list */
+        push_netplay(pad, 0);
+        look_at_launch();
+        expect_form("          PORT  47779", "          DELAY <   2>", "          START", "");
+    }
+    push_host("7777", NET_MAX_DELAY - 1); /* round to AUTO */
+    look_at_launch();
+}
+
+/* Picking a field is Start too, and text goes on no longer than the form. */
+static void test_a_form_joins_a_game(void)
+{
+    static const char *const Addresses[] = {"127.0.0.1:47779", "[::1]:47779"};
+    char err[NET_ERR_LEN];
+    for (int i = 0; i < 2; i++) {
+        push_join("old", "7777");
+        paste(Addresses[i], SDL_KMOD_LGUI);
+        push(false, (press){.key = SDL_SCANCODE_RETURN});
+        assert(plays(net_host(PORT, 2, RODLAND_VERSION, err), NULL) == 0);
+        EXPECT_PAGE(14, "     CONNECTING TO THE HOST");
+        assert(!SDL_TextInputActive(SDL_GetWindows(NULL)[0]));
+        go_on();
+        peer_ends(true);
+        expect_end("THE OTHER PLAYER LEFT");
+        push_netplay(false, 1);
+        push(false, Up);
+        look_at_launch();
+        expect_form(i ? "    HOST ::1" : "    HOST 127.0.0.1", "    PORT 47779", "    START", "");
+    }
+}
+
+/* It's still the form, with why under it until that's typed over. */
+static void test_a_form_that_cannot_be_right_starts_nothing(void)
+{
+    static const struct {
+        const char *host, *port, *why; /* host: NULL on the form that hosts */
+    } Forms[] = {
+        {"", "7777", "THE HOST ADDRESS IS MISSING"},
+        {"127.0.0.1:7777", "7777", "NOT A HOST NAME OR IP ADDRESS"},
+        {"fe80::xyz", "7777", "NOT AN IPV6 ADDRESS"},
+        {"127.0.0.1", "", "THE PORT HAS TO BE 1 TO 65535"},
+        {"127.0.0.1", "0", "THE PORT HAS TO BE 1 TO 65535"},
+        {"127.0.0.1", "65536", "THE PORT HAS TO BE 1 TO 65535"},
+        {NULL, "", "THE PORT HAS TO BE 1 TO 65535"},
+        {NULL, "0", "THE PORT HAS TO BE 1 TO 65535"},
+        {NULL, "65536", "THE PORT HAS TO BE 1 TO 65535"},
+    };
+    for (int i = 0; i < (int)SDL_arraysize(Forms); i++) {
+        if (Forms[i].host) {
+            push_join(Forms[i].host, Forms[i].port);
+            push(false, Up);
+        } else
+            push_host(Forms[i].port, 0);
+        push(false, Pick);
+        look_at_launch();
+        assert(colour_of("START") == GREEN);
+        assert(colour_of(Forms[i].why) == BLUE);
+    }
+    push_host("0", 0);
+    push(false, Pick);
+    push(false, Up);
+    push(false, Up);
+    type("1");
+    look_at_launch();
+    assert(colour_of("THE PORT TO WAIT ON") == BLUE);
+    push_host("0", 0);
+    push(false, Pick);
+    push(false, Back);
+    look_at_launch();
+    EXPECT_PAGE(13, "          HOST A GAME", "          JOIN A GAME");
+}
+
+/* What fails before the game starts is said on the form, with what was typed still there. */
+static void test_a_failed_connection_comes_back_to_its_form(void)
+{
+    char err[NET_ERR_LEN], address[248];
+    net *taken = net_host(PORT, 2, RODLAND_VERSION, err);
+    assert(taken);
+    push_host("47779", 0);
+    push(false, Pick);
+    look_at_launch();
+    expect_form("          PORT  47779", "          DELAY <AUTO>", "          START",
+                "    UDP PORT 47779 IS TAKEN");
+    assert(colour_of("START") == GREEN);
+    push_host("47779", 0);
+    push(false, Pick);
+    push(false, Up);
+    push(false, Right); /* the reason makes way for the delay's hint */
+    look_at_launch();
+    assert(colour_of("INPUT DELAY: 17 MS") == BLUE);
+    push_netplay(false, 0);
+    push(false, Up);
+    push(false, Left);
+    look_at_launch();
+    net_close(taken);
+
+    push_join("127.0.0.1", "47779");
+    push(false, Up);
+    push(false, Pick);
+    Uint64 t0 = SDL_GetTicks();
+    assert(SDL_AddTimer(NET_LEFT_MS + 1000, quit_later, NULL)); /* from the form */
+    assert(launches() == SHELL_QUIT);
+    assert(SDL_GetTicks() - t0 >= NET_LEFT_MS);
+    expect_form("    HOST 127.0.0.1", "    PORT 47779", "    START", "    NO ANSWER FROM THE HOST");
+    assert(colour_of("START") == GREEN);
+
+    memset(address, 'x', sizeof address - 1); /* the longest, and the longest reason */
+    address[sizeof address - 1] = 0;
+    push_join(address, "65535");
+    push(false, Up);
+    push(false, Pick);
+    look_at_launch();
+    assert(colour_of("HOST XXXXXXXXXXXXXXXXXX") == PINK && colour_of("PORT 65535") == PINK);
+    assert(colour_of("START") == GREEN && colour_of("NO ADDRESS FOUND FOR") == BLUE);
+    int xs = 0;
+    for (int line = 19; line < 28; line++)
+        for (int col = 0; col < 32; col++)
+            xs += Seen.text[line][col] == 'X';
+    assert(xs == NET_ERR_LEN - 1 - (int)strlen("no address found for "));
+}
+
+/* To the line it was started from, on either form. */
+static void test_back_from_waiting_goes_to_the_form(void)
+{
+    push_join("127.0.0.1", "47779");
+    look_at_launch();
+    for (int pad = 0; pad < 2; pad++) {
+        push_netplay(pad, 0);
+        push(pad, Pick);
+        push(pad, Back);
+        look_at_launch();
+        expect_form("          PORT  47779", "          DELAY <AUTO>", "          START", "");
+        assert(colour_of("START") == GREEN);
+        push_netplay(pad, 1);
+        push(pad, (press){SDL_SCANCODE_RETURN, SDL_GAMEPAD_BUTTON_START});
+        push(pad, Back);
+        look_at_launch();
+        expect_form("    HOST 127.0.0.1~", "    PORT 47779", "    START",
+                    " NAME OR IP ADDRESS OF THE HOST");
+    }
+}
+
+/* The reason that a session ended is the first list's alone. It's still there after Options. */
+static void test_the_forms_do_not_say_why_the_last_game_ended(void)
+{
+    assert(connects(true, RODLAND_VERSION, NULL) == 0);
+    peer_ends(true);
+    int how = 0;
+    for (int i = 0; !how && i < 100; i++)
+        how = leaves_next();
+    assert(how == SHELL_LAUNCH);
+    push_pick(false, 2);
+    look_at_launch();
+    assert(colour_of("CONTROLS") == PINK && colour_of("THE OTHER PLAYER LEFT") == 0);
+    push_pick(false, 2);
+    push(false, Back);
+    look_at_launch();
+    assert(colour_of("OPTIONS") == GREEN && colour_of("THE OTHER PLAYER LEFT") == BLUE);
+    push_netplay(false, 0);
+    look_at_launch();
+    assert(colour_of("START") == GREEN && colour_of("THE OTHER PLAYER LEFT") == 0);
 }
 
 /* The one with the other build hears why, and the other one waits on. */
@@ -1975,7 +2448,8 @@ static char *logged_inputs(const char *file, const char **text)
 }
 
 /* The first session ends as a desync, both play by themselves, and then there's a second one, with
-   packets lost, from a different past on each machine, until the netplay host leaves. */
+   packets lost, from a different past on each machine, until the netplay host leaves. That
+   one is from the launch screen's forms. */
 static void play_netplay(const char *self, bool hosts)
 {
     SDL_Process *joiner = NULL;
@@ -1987,12 +2461,16 @@ static void play_netplay(const char *self, bool hosts)
     Pad = plug_in();
     for (Session = 1; Session <= 2; Session++) {
         SDL_setenv_unsafe("RODLAND_NET_DROP", Session == 2 ? "20" : "0", 1);
-        if (hosts)
-            shell_net_host(NETPLAY_PORT, 3);
-        else {
-            if (Session == 2)
-                SDL_Delay(1000); /* until the netplay host is there again */
-            shell_net_join(NETPLAY_ADDRESS);
+        if (Session == 1) /* as the flags do */
+            hosts ? shell_net_host(NETPLAY_PORT, 3) : shell_net_join(NETPLAY_ADDRESS);
+        else if (hosts) {
+            push_host("47780", 3);
+            push(false, Pick);
+        } else {
+            SDL_Delay(1000); /* until the netplay host is there again */
+            push_join("", "");
+            paste(NETPLAY_ADDRESS, SDL_KMOD_LCTRL);
+            push(false, (press){.key = SDL_SCANCODE_RETURN});
         }
         if (hosts && Session == 1)
             assert((joiner = SDL_CreateProcess((const char *[]){self, "join", NULL}, false)));
@@ -2156,6 +2634,13 @@ int main(int argc, char **argv)
     test_the_launch_screens_list_works_from_either_device();
     test_the_launch_screen_is_on_black();
     test_back_goes_to_the_launch_screens_list();
+    test_the_netplay_forms_are_laid_out();
+    test_hints_stand_under_the_forms();
+    test_back_finds_its_way_from_the_netplay_pages();
+    test_a_field_takes_what_it_can_hold();
+    test_a_field_takes_a_paste();
+    test_a_long_address_shows_its_end();
+    test_text_is_only_for_the_fields();
     test_f3_and_losing_focus_do_nothing_on_the_launch_screen();
     test_fullscreen_keys_work_on_the_launch_screen();
     test_settings_from_the_launch_screen_hold();
@@ -2177,6 +2662,12 @@ int main(int argc, char **argv)
     test_a_button_held_from_the_waiting_page_waits_for_its_release();
     test_waiting_is_a_page_of_the_launch_screen();
     test_the_launch_screen_says_why_there_is_no_network_game();
+    test_a_form_hosts_a_game();
+    test_a_form_joins_a_game();
+    test_a_form_that_cannot_be_right_starts_nothing();
+    test_a_failed_connection_comes_back_to_its_form();
+    test_back_from_waiting_goes_to_the_form();
+    test_the_forms_do_not_say_why_the_last_game_ended();
     test_another_build_is_turned_away();
     test_other_ram_ends_the_session_with_the_frame();
     test_closing_the_window_tells_the_other_player();

@@ -315,21 +315,35 @@ static int nav(const SDL_Event *e)
 
 /* The menu's pages, and their rows. It opens on one of the first three, its main list: the launch
    screen's, the one over the paused game, or the one over a network game. All go on to Options, and
-   from there to Controls. */
-enum { LAUNCH, PAUSED, NET_GAME, OPTIONS_PAGE, CONTROLS_PAGE };
-enum { PLAY, LAUNCH_OPTIONS, LAUNCH_QUIT, RESUME, OPTIONS, RESET, QUIT };
-enum { NET_RESUME = QUIT + 1, NET_OPTIONS, LEAVE };
-enum { FULLSCREEN = LEAVE + 1, VOLUME, TO_CONTROLS };
+   from there to Controls. The launch screen's goes on to Netplay too, and from there to a form for
+   either side. */
+enum { LAUNCH, PAUSED, NET_GAME, NETPLAY_PAGE, HOST_PAGE, JOIN_PAGE, OPTIONS_PAGE, CONTROLS_PAGE };
+enum { PLAY, NETPLAY, LAUNCH_OPTIONS, LAUNCH_QUIT, RESUME, OPTIONS, RESET, QUIT };
+enum { NET_RESUME = QUIT + 1, NET_OPTIONS, LEAVE, HOST, JOIN };
+enum { HOST_PORT = JOIN + 1, DELAY, HOST_START, ADDRESS, JOIN_PORT, JOIN_START };
+enum { FULLSCREEN = JOIN_START + 1, VOLUME, TO_CONTROLS };
 enum { PLAYER = TO_CONTROLS + 1, CONTROL, DEFAULTS = CONTROL + CONTROLS, ROWS };
-static const int First[] = {PLAY, RESUME, NET_RESUME, FULLSCREEN, PLAYER, ROWS}; /* each page's */
+static const int First[] = {/* each page's */
+                            PLAY,    RESUME,     NET_RESUME, HOST, HOST_PORT,
+                            ADDRESS, FULLSCREEN, PLAYER,     ROWS};
 
 static struct {
     int list; /* the main list it opened on */
     int page;
-    int at[CONTROLS_PAGE + 1]; /* where it is on each page, from the page's first row */
-    int player;                /* whose controls the Controls page shows */
-    bool binding;              /* the next press is what the control at the row gets */
+    int from[CONTROLS_PAGE + 1]; /* the page that each was picked on */
+    int at[CONTROLS_PAGE + 1];   /* where it is on each page, from the page's first row */
+    int player;                  /* whose controls the Controls page shows */
+    bool binding;                /* the next press is what the control at the row gets */
 } Menu;
+
+#define TEXT_OF(number) SDL_STRINGIFY_ARG(number)
+
+/* What the netplay forms hold, from one game to the next, but not from one run to the next. The
+   address leaves room for the brackets and the port that net_join takes with it. */
+static struct {
+    char host[NET_ADDRESS_LEN - sizeof "[]:65535" + 1], port[sizeof "65535"];
+    int delay;
+} Form = {.port = TEXT_OF(NET_PORT), .delay = NET_AUTO_DELAY};
 
 /* The control on a row of the Controls page: up, down, left, right, the rest. */
 static int control_at(int row)
@@ -386,6 +400,41 @@ static void change(int row, int by)
         turn_volume(10 * by);
     else if (row == PLAYER)
         Menu.player = !Menu.player;
+    else if (row == DELAY) { /* round from the longest to AUTO, which is 0 */
+        Form.delay = (Form.delay + by + NET_MAX_DELAY + 1) % (NET_MAX_DELAY + 1);
+        Why[0] = 0;
+    }
+}
+
+/* To a page picked on this one. */
+static void go(int page)
+{
+    Menu.from[page] = Menu.page;
+    Menu.page = page;
+}
+
+static bool wait_for_player(void);
+
+/* What a netplay form's Start does. True once the game can start, on both machines; if not, the
+   form is still there, and Why says why unless the player went back. */
+static bool start(void)
+{
+    bool joins = Menu.page == JOIN_PAGE;
+    const char *why = joins ? net_check_host(Form.host) : NULL;
+    if (!why)
+        why = net_check_port(Form.port);
+    if (why) {
+        SDL_strlcpy(Why, why, sizeof Why);
+        return false;
+    }
+    if (joins) {
+        char address[NET_ADDRESS_LEN];
+        SDL_snprintf(address, sizeof address, SDL_strchr(Form.host, ':') ? "[%s]:%s" : "%s:%s",
+                     Form.host, Form.port);
+        shell_net_join(address);
+    } else
+        shell_net_host(net_port(Form.port), Form.delay);
+    return Net && wait_for_player();
 }
 
 /* False if that closes the menu. */
@@ -408,14 +457,33 @@ static bool pick(int row)
     case LAUNCH_OPTIONS:
     case OPTIONS:
     case NET_OPTIONS:
-        Menu.page = OPTIONS_PAGE;
+        go(OPTIONS_PAGE);
         break;
     case TO_CONTROLS:
-        Menu.page = CONTROLS_PAGE;
+        go(CONTROLS_PAGE);
         break;
+    case NETPLAY:
+        go(NETPLAY_PAGE);
+        Why[0] = 0; /* the last game's, and the forms have their own */
+        break;
+    case HOST:
+        go(HOST_PAGE);
+        Menu.at[HOST_PAGE] = HOST_START - HOST_PORT; /* two presses host with the defaults */
+        break;
+    case JOIN:
+        go(JOIN_PAGE);
+        Menu.at[JOIN_PAGE] = 0; /* from the address on */
+        break;
+    case HOST_PORT: /* a field too */
+    case HOST_START:
+    case ADDRESS:
+    case JOIN_PORT:
+    case JOIN_START:
+        return !start();
     case FULLSCREEN:
     case VOLUME:
     case PLAYER:
+    case DELAY:
         change(row, 1);
         break;
     case DEFAULTS:
@@ -434,20 +502,102 @@ static bool back(void)
 {
     if (Menu.page == LAUNCH)
         longjmp(ShellExit, SHELL_QUIT);
-    bool closes = Menu.page == Menu.list;
-    Menu.page = Menu.page == CONTROLS_PAGE ? OPTIONS_PAGE : Menu.list;
-    return !closes;
+    if (Menu.page == Menu.list)
+        return false;
+    if (Menu.page < OPTIONS_PAGE) /* a form's own */
+        Why[0] = 0;
+    Menu.page = Menu.from[Menu.page];
+    return true;
 }
+
+/* The text of a row that's a field, or NULL. */
+static char *field(int row)
+{
+    return row == ADDRESS ? Form.host : row == HOST_PORT || row == JOIN_PORT ? Form.port : NULL;
+}
+
+/* Adds what a field can hold of s, as far as it fits. */
+static void type_into(int row, const char *s)
+{
+    char *to = field(row);
+    size_t n = SDL_strlen(to), size = row == ADDRESS ? sizeof Form.host : sizeof Form.port;
+    for (; *s && n + 1 < size; s++)
+        if (SDL_isdigit(*s) || (row == ADDRESS && (SDL_isalpha(*s) || SDL_strchr(".-:%", *s))))
+            to[n++] = *s;
+    to[n] = 0;
+    Why[0] = 0;
+}
+
+/* The clipboard's first word, in place of what was there. An address can bring its port. One that
+   can't be right isn't taken: what the fields can't hold would go, and leave another that could. */
+static void paste(int row)
+{
+    char host[NET_ADDRESS_LEN], port[NET_PORT_LEN] = "";
+    char *clip = SDL_GetClipboardText(), *rest, *word = SDL_strtok_r(clip, " \t\r\n", &rest);
+    const char *why = NULL;
+    if (word && row != ADDRESS)
+        why = net_check_port(word);
+    else if (word) {
+        why = net_split_address(word, host, port) ? net_check_host(host)
+                                                  : "not a host name or IP address";
+        if (!why && port[0])
+            why = net_check_port(port);
+    }
+    if (why)
+        SDL_strlcpy(Why, why, sizeof Why);
+    else if (word) {
+        *field(row) = 0;
+        type_into(row, row == ADDRESS ? host : word);
+        if (port[0]) {
+            Form.port[0] = 0;
+            type_into(JOIN_PORT, port);
+        }
+    }
+    SDL_free(clip);
+}
+
+/* What only a field does with an event. True if that's all it's for: Z and Space are text here,
+   and Backspace goes on while it's held. */
+static bool field_event(int row, const SDL_Event *e)
+{
+    char *s = field(row);
+    if (s && e->type == SDL_EVENT_TEXT_INPUT)
+        type_into(row, e->text.text);
+    else if (!s || e->type != SDL_EVENT_KEY_DOWN)
+        return false;
+    else if (e->key.scancode == SDL_SCANCODE_BACKSPACE) {
+        if (*s)
+            s[SDL_strlen(s) - 1] = 0;
+        Why[0] = 0;
+    } else if (e->key.key == SDLK_V && e->key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))
+        paste(row);
+    else
+        return e->key.scancode == SDL_SCANCODE_Z || e->key.scancode == SDL_SCANCODE_SPACE;
+    return true;
+}
+
+/* Text comes in only while a field is picked, and not before the Z that picked its page is up: its
+   repeats would be typed. */
+static void take_text(bool wanted)
+{
+    if (!wanted)
+        SDL_StopTextInput(Window);
+    else if (!SDL_TextInputActive(Window) && !SDL_GetKeyboardState(NULL)[SDL_SCANCODE_Z])
+        SDL_StartTextInput(Window);
+}
+
+/* The row it's at. */
+static int menu_row(void) { return First[Menu.page] + Menu.at[Menu.page]; }
 
 /* False once the menu closes. */
 static bool menu_event(const SDL_Event *e)
 {
     if (Menu.list == LAUNCH && e->type == SDL_EVENT_KEY_DOWN && e->key.scancode == SDL_SCANCODE_F3)
         return true; /* there's no game to reset yet */
-    if (shell_event(e))
-        return true;
     int *at = &Menu.at[Menu.page], rows = First[Menu.page + 1] - First[Menu.page];
-    int row = First[Menu.page] + *at;
+    int row = menu_row();
+    if (field_event(row, e) || shell_event(e))
+        return true;
     if (Menu.binding) {
         Menu.binding = !bind(Menu.player, control_at(row), e);
         return true;
@@ -564,14 +714,70 @@ static void draw_control(int control, int line, bool selected)
     text(19, line, colour, button_label(Menu.player, Config.button[Menu.player][control]));
 }
 
+/* What's under the list: why there's no network game, or else what the row holds. The settings'
+   pages have neither. */
+static const char *below(int row)
+{
+    static char hint[33];
+    if (Why[0] && Menu.page < OPTIONS_PAGE)
+        return Why;
+    switch (row) {
+    case HOST_PORT:
+        return "The port to wait on";
+    case JOIN_PORT:
+        return "Port of the host";
+    case ADDRESS:
+        return "Name or IP address of the host";
+    case DELAY:
+        if (Form.delay == NET_AUTO_DELAY)
+            return "Auto delay: picked from the ping";
+        SDL_snprintf(hint, sizeof hint, "Input delay: %d ms", Form.delay * NET_FRAME_US / 1000);
+        return hint;
+    default:
+        return "";
+    }
+}
+
 static void draw_row(int row, int line, bool selected)
 {
-    static const char *const Main[] = {"Play",  "Options", "Quit",   "Resume",  "Options",
-                                       "Reset", "Quit",    "Resume", "Options", "Leave"};
+    static const char *const Main[] = {"Play",    "Netplay",     "Options",    "Quit",   "Resume",
+                                       "Options", "Reset",       "Quit",       "Resume", "Options",
+                                       "Leave",   "Host a game", "Join a game"};
     int colour = selected ? GREEN : PINK;
-    char value[33];
+    const char *cursor = selected ? "_" : ""; /* in a field */
+    char value[33], delay[12];
     switch (row) {
+    case HOST:
+    case JOIN:
+        text(10, line, colour, Main[row]);
+        break;
+    case HOST_PORT:
+        SDL_snprintf(value, sizeof value, "Port  %s%s", Form.port, cursor);
+        text(10, line, colour, value);
+        break;
+    case DELAY:
+        SDL_snprintf(delay, sizeof delay, "%d", Form.delay);
+        SDL_snprintf(value, sizeof value, "Delay <%4s>",
+                     Form.delay == NET_AUTO_DELAY ? "Auto" : delay);
+        text(10, line, colour, value);
+        break;
+    case HOST_START:
+        text(10, line, colour, "Start");
+        break;
+    case ADDRESS:
+        SDL_snprintf(value, sizeof value, "Host %s%s",
+                     Form.host + SDL_max((int)SDL_strlen(Form.host) - 18, 0), cursor);
+        text(4, line, colour, value);
+        break;
+    case JOIN_PORT:
+        SDL_snprintf(value, sizeof value, "Port %s%s", Form.port, cursor);
+        text(4, line, colour, value);
+        break;
+    case JOIN_START:
+        text(4, line, colour, "Start");
+        break;
     case PLAY:
+    case NETPLAY:
     case LAUNCH_OPTIONS:
     case LAUNCH_QUIT:
     case RESUME:
@@ -619,8 +825,7 @@ static void draw_menu(void)
         draw_row(first + i, 15 - rows + 2 * i, i == Menu.at[Menu.page]);
     if (Menu.binding)
         text(0, 15 + rows, GREY, "Esc or Guide leaves it as it was");
-    if (Menu.page == LAUNCH)
-        paragraph(16 + rows, GREY, Why);
+    paragraph(16 + rows, GREY, below(menu_row()));
     SDL_RenderPresent(Renderer);
 }
 
@@ -638,11 +843,13 @@ static void menu(int list)
     bool open = true;
     open_menu(list);
     while (open) {
+        take_text(field(menu_row()));
         draw_menu();
         open = SDL_WaitEvent(&e) && menu_event(&e);
         while (open && SDL_PollEvent(&e)) /* all that's there, for one redraw */
             open = menu_event(&e);
     }
+    take_text(false);
     hold_back();
     Due = SDL_GetTicksNS();
 }
@@ -654,15 +861,26 @@ void shell_net_host(uint16_t port, int delay)
     Net = net_host(port, delay, BUILD, Why);
 }
 
+static void draw_waiting(void)
+{
+    SDL_SetRenderDrawColor(Renderer, 0, 0, 0, 255);
+    SDL_RenderClear(Renderer);
+    paragraph(14, GREEN, Joining ? "Connecting to the host" : "Waiting for a player");
+    SDL_RenderPresent(Renderer);
+}
+
 void shell_net_join(const char *address)
 {
     Why[0] = 0;
     Joining = true;
+    /* ponytail: looking up a name blocks the window, for seconds if the DNS is slow, so this is
+       drawn first. A thread for it if that gets in the way. */
+    draw_waiting();
     Net = net_join(address, BUILD, Why);
 }
 
-/* The launch screen's page while the other machine isn't there yet. True once the game can start,
-   on both; false if there's none after all. */
+/* The launch screen's page while the other machine isn't there yet, whether a flag or a form opened
+   the network game. True once the game can start, on both; false if there's none after all. */
 static bool wait_for_player(void)
 {
     SDL_Event e;
@@ -675,12 +893,8 @@ static bool wait_for_player(void)
             }
             draw |= e.type == SDL_EVENT_WINDOW_EXPOSED;
         }
-        if (draw) {
-            SDL_SetRenderDrawColor(Renderer, 0, 0, 0, 255);
-            SDL_RenderClear(Renderer);
-            paragraph(14, GREEN, Joining ? "Connecting to the host" : "Waiting for a player");
-            SDL_RenderPresent(Renderer);
-        }
+        if (draw)
+            draw_waiting();
         net_pump(Net, SDL_GetTicks());
         if (net_stopped(Net)) {
             net_end();
