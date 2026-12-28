@@ -1,5 +1,6 @@
-/* What episode 2's special rounds have in place of the flowers, so far the first one's: a tank,
-   its shells, and the bugs that drop in. Charges as in game.c. */
+/* What episode 2's special rounds have in place of the flowers, so far the first two: a tank, its
+   shells, and the bugs that drop in; then the alarms, and the planes they call. Charges as in
+   game.c. */
 #include "actors.h"
 #include "game.h"
 
@@ -979,4 +980,621 @@ void tank_step(void)
         }
     }
     charge(0x018350, 16);
+}
+
+/* The second round's: eight alarms on the walls, four a side, which are the first of the round's
+   objects. They go off in turn, and each calls in a plane, which is one of the last two. A rod
+   takes 1 off an alarm's life, and a plane it brings down takes 3 off the life of the alarm that
+   called it. The round is over once all eight are wrecked. */
+#define ALARMS_ON 0x0F5CBCu
+#define ALARM_COUNT 8u
+#define ALARM_LIFE 0x0F5CD4u   /* a word an alarm */
+#define ALARM_WAIT 0x0F5D3Au   /* ticks till the next one goes off */
+#define ALARM_TURN 0x0F5D4Au   /* how far they are along their order, of 32 */
+#define ALARMS_OUT 0x0F5D16u   /* 1: the time was up, which wrecks them all */
+#define ALARM_CLOCK 0x0F5C78u  /* ticks, for the blow's colours to blink by */
+#define PLANE_LIST 0x0F5D18u   /* which of four says where each alarm's plane comes from */
+#define PLANE_ANGLES 0x0F5EBEu /* 16.16, for the waves of each of the two */
+#define PLANE_ANGLE 0x0F5E78u
+#define PLANE_HEIGHT 0x0F5EBAu /* 16.16 */
+#define ROD_HIT 0x0F5942u      /* 1: a rod has touched this one */
+
+/* What they do, by O_STEP. For an alarm, O_N is the ticks left in the blow's colours, O_TICKS how
+   long it still rings, and O_WHO is WRECK at the end. For a plane, O_N is its alarm, O_TICKS the
+   blows it has had, once it has counted up to 0 from the wait before it comes, and O_WHO, after a
+   blow, the ticks till the next one counts. */
+#define ALARM_QUIET 0x05E310u
+#define ALARM_RINGS 0x05E3E8u
+#define ALARM_STOPS 0x05E536u
+#define ALARM_WRECKED 0x05E69Eu
+#define PLANE_RIGHT 0x05EED8u
+#define PLANE_LEFT 0x05ED12u
+#define PLANE_UP 0x05EB88u
+#define PLANE_DOWN 0x05ECCAu
+#define PLANE_CRASHES 0x05EFB2u
+#define WRECK 0x88
+
+#define FIRST_PLANE 18u
+
+static bool on_left(uint32_t a) { return a < object(4); }
+
+static void object_does(uint32_t a, uint32_t step)
+{
+    wr32(a + O_STEP, step);
+    start_over(a);
+}
+
+static void alarms_start(void)
+{
+    charge(0x05E116, 2 + 20);
+    objects_hide_1();
+    charge(0x05E11C, 20);
+    objects_hide_2();
+    charge(0x05E122, 20);
+    uint16_t limit = boss_limit();
+    charge(0x05E128, 288);
+    for (uint32_t i = 0; i < ALARM_COUNT; i++)
+        wr16(ALARM_LIFE + 2 * i, limit);
+    wr16(ALARM_WAIT, 0x3C);
+    wr16(ALARM_TURN, 0);
+    wr32(PLANE_ANGLES, 0);
+    wr32(PLANE_ANGLES + 4, 0);
+    wr16(0x0F5CD0, 0); /* nothing in this round reads it */
+    wr16(ALARMS_OUT, 0);
+    wr16(PLANE_LIST, 0);
+    for (uint32_t i = 0; i < ALARM_COUNT; i++) {
+        uint32_t a = object(i);
+        bool left = on_left(a);
+        charge(0x05E196, 60);
+        wr16(a, 0xFFFF);
+        wr32(a + O_STEP, ALARM_QUIET);
+        charge(left ? 0x05E1AC : 0x05E1B8, left ? 2 + 34 : 24);
+        wr32(a + O_X, left ? 0x100000 : 0xF00000);
+        charge(0x05E1C0, 48);
+        wr16(a + O_Y, rd16(0x05E1CE + 2 * i));
+        charge(0x05E1DE, 16);
+        if (i < ALARM_COUNT - 1)
+            charge(0x05E1E4, 2 + 30);
+    }
+    charge(0x05E1EE, 20);
+    add16(ALARMS_ON, 1);
+}
+
+/* A plane over a player, or below one: the first for every other alarm and the second for the
+   rest, unless only the other is there. The original looks at each in turn till it finds one, and
+   it always does: a player with a life left has a tile, and the round stops when both are out. */
+static void plane_at_player(uint32_t blk, uint32_t a, uint32_t alarm)
+{
+    bool first = !(alarm & 1);
+    uint32_t p = first ? !rd16(PLAYER_SPRITES + TILE) : rd16(PLAYER_SPRITES + 16 + TILE) != 0;
+    if (first)
+        charge(blk, 2 + 34);
+    if (!first || p)
+        charge(blk + 0x1C, 34);
+    if (!first && !p)
+        charge(blk, 34);
+    charge(p ? blk + 0x28 : blk + 0x0E, p ? -2 + 36 : 2 + 48);
+    wr16(a + O_X, (uint16_t)(rd16(PLAYER_SPRITES + 16 * p + X) + (p ? 0 : 0x10)));
+}
+
+/* A plane for that alarm, from one of the four sides. */
+static void plane_comes(uint32_t a, uint32_t alarm)
+{
+    static const struct {
+        uint32_t blk, step, dx, dy;
+    } From[4] = {{0x05EA16, PLANE_RIGHT, 0x10000, 0},
+                 {0x05EA64, PLANE_LEFT, 0xFFFF0000, 0},
+                 {0x05EAA2, PLANE_UP, 0, 0xFFFF0000},
+                 {0x05EB14, PLANE_DOWN, 0, 0x10000}};
+    charge(0x05E992, 104);
+    uint32_t from = rd16(0x05E9B4 + 16u * rd16(PLANE_LIST) + 2 * alarm), blk = From[from].blk;
+    charge(0x05E9F4, 56);
+    charge(blk, 56);
+    wr16(a, 0xFFFF);
+    wr32(a + O_STEP, From[from].step);
+    object_clear(a);
+    charge(blk + 0x12, from < 2 ? 146 : 130);
+    wr32(a + O_DX, From[from].dx);
+    wr32(a + O_DY, From[from].dy);
+    wr16(a + O_N, (uint16_t)alarm);
+    if (from < 2) {
+        wr32(a + O_X, from ? 0x1100000 : 0xFFE00000);
+        wr16(a + O_Y, rd16(0x05EA54 + 2 * alarm));
+    } else {
+        wr32(a + O_Y, from == 2 ? 0x1080000 : 0x180000);
+        wr16(a + O_TICKS, (uint16_t)-0x30);
+        plane_at_player(blk + 0x42, a, alarm);
+    }
+    charge(0x05EA02, 10);
+    charge(0x05EB86, 16);
+}
+
+/* $5E74A: the next alarm goes off, unless it's wrecked, and calls a plane if one of the two isn't
+   out. */
+static void alarm_next(void)
+{
+    charge(0x05E74A, 26);
+    if (rd16(ALARM_WAIT)) {
+        charge(0x05E754, 2 + 36);
+        add16(ALARM_WAIT, 0xFFFF);
+        return;
+    }
+    charge(0x05E75C, 18);
+    charge(0x05E7B6, 50);
+    add16(ALARM_TURN, 1);
+    if ((int16_t)rd16(ALARM_TURN) >= 32) {
+        charge(0x05E7C8, 2 + 20);
+        wr16(ALARM_TURN, 0);
+    }
+    charge(0x05E7CE, 16);
+    charge(0x05E760, 60);
+    uint32_t turn = rd16(ALARM_TURN), alarm = rd16(0x05E776 + 2 * turn) - 1u, a = object(alarm);
+    charge(0x05E7D0, 64);
+    charge(alarm ? 0x05E808 + 12 * alarm : 0x05E80A, alarm ? 40 : 36);
+    charge(0x05E7E2, 14);
+    if (!rd16(ALARM_LIFE + 2 * alarm)) {
+        charge(0x05E7E8, 2 + 16);
+        return;
+    }
+    charge(0x05E868, 72);
+    wr16(ALARM_WAIT, rd16(0x05E882 + 2 * turn));
+    charge(0x05E8C2, 64);
+    charge(alarm ? 0x05E910 + 8 * alarm : 0x05E8F8, alarm ? 22 : 12);
+    charge(0x05E8FE, 96);
+    wr32(a + O_STEP, ALARM_RINGS);
+    wr16(a + O_CLOCK, 0);
+    wr16(a + O_FRAME, 0);
+    wr16(a + O_TICKS, rd16(ALARM_WAIT));
+    charge(0x05E8D4, 10);
+
+    charge(0x05E950, 8);
+    for (uint32_t i = FIRST_PLANE;; i++) {
+        charge(0x05E954, 58);
+        if (!rd16(object(i))) {
+            charge(0x05E970, 26);
+            if (!rd16(PLANE_LIST)) { /* and again the next time, if it's the first */
+                charge(0x05E97A, 2 + 34);
+                uint16_t list = game_random(4);
+                charge(0x05E986, 32);
+                wr16(PLANE_LIST, list);
+            }
+            plane_comes(object(i), alarm);
+            return;
+        }
+        charge(0x05E966, 2 + 22);
+        if (i == OBJECT_COUNT - 1)
+            break;
+    }
+    charge(0x05E96E, -2 + 16);
+}
+
+/* $5E218: whether they're all wrecked, or the time is up, which wrecks them. The original looks
+   for each player here, and then does the same either way. */
+static void alarms_left(void)
+{
+    charge(0x05E218, 26);
+    if (!rd16(SPECIAL_TIME)) {
+        charge(0x05E222, 2 + 18);
+        charge(0x05E286, 26);
+        if (!rd16(ALARMS_OUT)) {
+            charge(0x05E290, 2 + 18);
+            for (uint32_t i = 0; i < ALARM_COUNT; i++) {
+                charge(0x05E298, 34);
+                if (rd32(object(i) + O_STEP) != ALARM_WRECKED) {
+                    charge(0x05E2A4, 2 + 88);
+                    object_does(object(i), ALARM_WRECKED);
+                }
+                charge(0x05E2C4, 38);
+            }
+            charge(0x05E2D2, -2 + 156);
+            for (uint32_t i = 0; i < ALARM_COUNT; i++)
+                wr16(ALARM_LIFE + 2 * i, 0);
+            add16(ALARMS_OUT, 1);
+        }
+        charge(0x05E30C, 16);
+    }
+    charge(0x05E226, 26);
+    if (!rd16(SPECIAL_OVER)) {
+        uint16_t all = WRECK;
+        charge(0x05E230, 2 + 24);
+        for (uint32_t i = 0; i < ALARM_COUNT; i++) {
+            charge(0x05E23C, 50);
+            all &= rd16(object(i) + O_WHO);
+        }
+        charge(0x05E24E, -2 + 18);
+        if (all == WRECK) {
+            unsigned extra = 0;
+            charge(0x05E256, 2 + 26);
+            if (!rd16(ALARMS_OUT)) {
+                charge(0x05E260, 2 + 34);
+                charge(0x05E26E, (rd16(PLAYER_SPRITES + TILE) ? 2 : 0) + 34);
+                extra = rd16(PLAYER_SPRITES + 16 + TILE) ? 2 : 0;
+            }
+            charge(0x05E27C, extra + 20);
+            wr16(SPECIAL_OVER, 1);
+        }
+    }
+    charge(0x05E284, 16);
+}
+
+/* $5E108 */
+void alarms_step(void)
+{
+    charge(0x05E108, 122);
+    if (!rd16(ALARMS_ON))
+        alarms_start();
+    charge(0x05E1F4, 18);
+    alarm_next();
+    charge(0x05E1F8, 18);
+    charge(0x05E30E, 16);
+    charge(0x05E1FC, 18);
+    alarms_left();
+    charge(0x05E200, 176);
+    add16(ALARM_CLOCK, 1);
+    add16(0x0F5C7A, 1); /* these two only count */
+    add16(0x0F5C8E, 1);
+}
+
+/* O_WHO for whose rod's type hit is. */
+static void rod_whose(uint32_t test, uint32_t first, uint32_t second, uint32_t a, uint16_t hit)
+{
+    uint16_t by = hit & 0xF0;
+    if (by != 0x20)
+        charge(test, 2 + 18);
+    charge(by == 0x40 ? second : first, by == 0x40 ? 16 : by == 0x20 ? 26 : 2 + 26);
+    wr16(a + O_WHO, by == 0x40 ? 0x20 : 0x10);
+}
+
+/* $5F084: ROD_HIT for an alarm, but not in the blow's colours. Only the last sprite of a rod
+   before its end counts, the second player's first. The original's check that it's there at all
+   is left out. */
+static void alarm_touched(uint32_t a)
+{
+    static const struct {
+        uint32_t blk, hit;
+    } Rod[2] = {{0x05F0AC, 0x05F17E}, {0x05F084, 0x05F124}};
+    for (uint32_t p = 2; p--;) {
+        uint32_t rod = ROD_SPRITES + 0x40 * p + 0x20, blk = Rod[p].blk;
+        bool right = rd16(rod + FLAGS) & FACING;
+        charge(blk, p ? 134 : 38);
+        charge(right ? 0x05F0BC - 0x24 * p : 0x05F0C8 - 0x24 * p, right ? 2 + 34 : 24);
+        wr32(rod + BOXES, right ? 0x02080C : 0x020816);
+    }
+    charge(0x05F0D0, 42);
+    wr16(ROD_HIT, 0);
+    if (!rd16(a + O_N)) {
+        charge(0x05F0E0, 2 + 18);
+        charge(0x05F0EA, 22);
+        if (rd16(a) != 0xFFFF) {
+            uint32_t was = SPRITES_WERE + (uint32_t)(int16_t)((rd16(a) - 1) << 4);
+            charge(0x05F0F2, 2 + 114);
+            for (uint32_t p = 2; p--;) {
+                sprites_collide(was, ROD_SPRITES + 0x40 * p + 0x20);
+                charge(p ? 0x05F116 : 0x05F172, 38);
+                uint16_t hit = rd16(was + HIT);
+                if (hit) {
+                    uint32_t blk = Rod[p].hit;
+                    charge(blk, (p ? 2 : -2) + 58);
+                    wr16(ROD_HIT, 1);
+                    rod_whose(blk + 0x18, blk + 0x20, blk + 0x2A, a, hit);
+                    charge(blk + 0x30, p ? 16 : 26);
+                    wr16(was + HIT, 0);
+                    break;
+                }
+                if (p)
+                    charge(0x05F15E, 64);
+            }
+        }
+    }
+    charge(0x05F158, 116);
+}
+
+/* $5E668: 1 off its life. True if that was the last. */
+static bool alarm_struck(uint32_t a)
+{
+    uint32_t life = ALARM_LIFE + (a - OBJECTS) / 0x10;
+    bool last = false;
+    charge(0x05E668, 168);
+    if (rd16(life)) {
+        charge(0x05E688, 2 + 32);
+        add16(life, 0xFFFF);
+        last = !rd16(life);
+        if (last)
+            charge(0x05E694, 2 + 8);
+    }
+    charge(0x05E698, 116);
+    return last;
+}
+
+/* An alarm that's quiet, rings or stops. */
+static uint32_t alarm_step(uint32_t step, uint32_t a, uint32_t s)
+{
+    bool left = on_left(a);
+    uint32_t hit;
+    charge(step, 38);
+    add16(OBJECTS_DRAWN, 1);
+    alarm_touched(a);
+    charge(step + 0x0A, 118);
+    look(s, 0x020916, 8);
+    place(a, s);
+    if (rd16(a + O_N)) {
+        charge(step + 0x32, 2 + 34);
+        if (rd16(ALARM_CLOCK) & 1) {
+            charge(step + 0x40, 2 + 32);
+            wr16(s + FLAGS, 9);
+            add16(a + O_N, 0xFFFF);
+        }
+    }
+    if (step == ALARM_QUIET) {
+        hit = 0x05E38A;
+        charge(0x05E35A, 24);
+        charge(left ? 0x05E364 : 0x05E36E, left ? 2 + 26 : 16);
+        wr16(s + TILE, left ? 0xC41 : 0xC55);
+        charge(0x05E374, 62);
+        s = drawn(a, s, 0);
+    } else if (step == ALARM_RINGS) {
+        hit = 0x05E4D8;
+        charge(0x05E432, 62);
+        add16(a + O_TICKS, 0xFFFF);
+        if (animate_on(0x05E446, a, 8, 4)) {
+            charge(0x05E45A, 2 + 16);
+            wr16(a + O_FRAME, 2);
+        }
+        charge(0x05E460, 24);
+        charge(left ? 0x05E46A : 0x05E488, (left ? 2 : 0) + 64);
+        wr16(s + TILE, frame_tile(left ? 0x05E480 : 0x05E49E, a));
+        charge(0x05E4A6, 58);
+        s = drawn(a, s, 0);
+        if (!rd16(a + O_TICKS)) {
+            charge(0x05E4BA, 2 + 72);
+            wr32(a + O_STEP, ALARM_STOPS);
+            wr16(a + O_CLOCK, 0);
+            wr16(a + O_FRAME, 0);
+        }
+        charge(0x05E4CE, 26);
+    } else {
+        hit = 0x05E60A;
+        charge(0x05E580, 62);
+        add16(a + O_TICKS, 1);
+        if (animate_on(0x05E594, a, 8, 4)) {
+            charge(0x05E5A8, 2 + 16);
+            wr16(a + O_FRAME, 3);
+        }
+        charge(0x05E5AE, 24);
+        charge(left ? 0x05E5B8 : 0x05E5D6, (left ? 2 : 0) + 64);
+        wr16(s + TILE, frame_tile(left ? 0x05E5CE : 0x05E5EC, a));
+        charge(0x05E5F4, 62);
+        s = drawn(a, s, 0);
+    }
+    if (rd16(ROD_HIT)) {
+        charge(hit, 2 + 20);
+        charge(0x04D882, 22);
+        object_points(a, 0x100);
+        charge(hit + 0x06, 18);
+        bool last = alarm_struck(a);
+        charge(hit + 0x0A, 14);
+        if (!last) {
+            charge(hit + 0x10, 2 + 52);
+            wr16(SOUND_REQUEST, 0x342);
+            wr16(a + O_N, 8);
+            return s;
+        }
+        charge(hit + 0x20, 146);
+        wr16(SOUND_REQUEST, 0x230);
+        object_does(a, ALARM_WRECKED);
+    }
+    charge(hit + 0x5C, 16);
+    return s;
+}
+
+/* $5E69E: it blows up, and the wreck stays. */
+static uint32_t alarm_wrecked_step(uint32_t a, uint32_t s)
+{
+    bool left = on_left(a);
+    charge(0x05E69E, 138);
+    add16(OBJECTS_DRAWN, 1);
+    place(a, s);
+    wr16(s + FLAGS, 8);
+    add16(a + O_TICKS, 1);
+    if (animate_on(0x05E6CA, a, 8, 7)) {
+        charge(0x05E6DE, 2 + 32);
+        wr16(a + O_FRAME, 6);
+        wr16(a + O_WHO, WRECK);
+    }
+    charge(0x05E6EA, 24);
+    charge(left ? 0x05E6F4 : 0x05E718, (left ? 2 : 0) + 64);
+    wr16(s + TILE, frame_tile(left ? 0x05E70A : 0x05E72E, a));
+    charge(0x05E73C, 52);
+    return drawn(a, s, 0);
+}
+
+/* $5F1B4: the same for a plane, by what the collisions found, but not for a while after a blow.
+   The first blow is always put down to player 1. A slip of the original's: each slot has a sprite
+   here, but the planes are drawn at the first ones free, so the second slot's can't be hit while
+   it's the only one. */
+static void plane_touched(uint32_t a)
+{
+    charge(0x05F1B4, 138);
+    wr16(ROD_HIT, 0);
+    if (rd16(a + O_WHO)) {
+        charge(0x05F1C8, 2 + 26);
+        add16(a + O_WHO, 0xFFFF);
+    } else if (charge(0x05F1D0, 18), charge(0x05F1DA, 22), rd16(a) != 0xFFFF) {
+        bool second = a != object(FIRST_PLANE);
+        uint32_t was = PLANE_SPRITES + (second ? 16 : 0);
+        charge(0x05F1E2, 2 + 24);
+        charge(second ? 0x05F1F6 : 0x05F1EC, second ? 12 : 2 + 22);
+        charge(0x05F1FC, 22);
+        if (rd16(was + HIT)) {
+            charge(0x05F204, 2 + 46);
+            wr16(ROD_HIT, 1);
+            if (!rd16(a + O_TICKS)) {
+                charge(0x05F216, 2 + 26);
+                wr16(a + O_WHO, 0x10);
+            } else {
+                charge(0x05F220, 38);
+                rod_whose(0x05F230, 0x05F238, 0x05F242, a, rd16(was + HIT));
+            }
+            charge(0x05F248, 16);
+            wr16(was + HIT, 0);
+        }
+    }
+    charge(0x05F24C, 116);
+}
+
+/* $5EF20: a plane comes down, and so may the alarm that called it. */
+static void plane_downed(uint32_t a)
+{
+    uint32_t alarm = rd16(a + O_N), life = ALARM_LIFE + 2 * alarm, b = object(alarm);
+    charge(0x05EF20, 242);
+    wr16(b + O_N, 8);
+    add16(life, (uint16_t)-3);
+    if ((int16_t)rd16(life) <= 0) {
+        charge(0x05EF54, 2 + 46);
+        wr16(life, 0);
+        if (rd32(b + O_STEP) != ALARM_WRECKED) {
+            charge(0x05EF64, 2 + 108);
+            wr16(SOUND_REQUEST, 0x230);
+            object_does(b, ALARM_WRECKED);
+        }
+    }
+    charge(0x05EF8C, 116);
+}
+
+/* A plane goes straight up or down once its wait is over, or across in waves. The second blow
+   brings it down. */
+static void plane_step(uint32_t step, uint32_t a)
+{
+    bool across = step == PLANE_RIGHT || step == PLANE_LEFT;
+    uint32_t s = rd32(PLANE_NEXT), end = across ? 0x05EE4A : 0x05EC3C;
+    uint16_t way = step == PLANE_RIGHT ? 0x40 : step == PLANE_DOWN ? 0x80 : 0;
+    charge(step, 154);
+    add16(OBJECTS_DRAWN, 1);
+    plane_touched(a);
+    charge(step + 0x14, 82);
+    look(s, 0x020916, way | 0xA);
+    if (rd16(a + O_TICKS) == 1) { /* it blinks after the first */
+        charge(step + 0x32, 2 + 30);
+        if (rd16(a + O_WHO) & 1) {
+            charge(step + 0x3E, 2 + 16);
+            wr16(s + FLAGS, way | 4);
+        }
+    }
+    if (way)
+        charge(step + 0x44, 10);
+    charge(across ? 0x05ED56 : 0x05EBCC, across ? 84 : 86);
+    add32(a + O_X, rd32(a + O_DX));
+    wr16(s + X, rd16(a + O_X));
+    if (across) {
+        bool second = a != object(FIRST_PLANE);
+        uint32_t angle = PLANE_ANGLES + (second ? 4 : 0);
+        charge(second ? 0x05ED88 : 0x05ED6E, second ? 68 : 2 + 78);
+        add32(angle, 0x18000);
+        wr16(PLANE_ANGLE, rd16(angle));
+        charge(0x05ED9E, 102);
+        uint32_t off = sine(0x05EDC0, rd16(PLANE_ANGLE));
+        charge(0x05EDD0, 94);
+        charge(0x05EDE6, (off & 0xF0000000 ? 2 : 0) + 28);
+        off = swing_times(off, 24);
+        charge(0x05EDF0, 136);
+        wr32(PLANE_HEIGHT, ((uint32_t)rd16(a + O_Y) << 16) - off);
+        wr16(s + Y, rd16(PLANE_HEIGHT));
+        animate(0x05EE1E, a, 4, 2);
+        charge(0x05EE38, 62);
+        wr16(s + TILE, frame_tile(0x05EE7C, a));
+    } else {
+        if (rd16(a + O_TICKS) & 0x8000) {
+            charge(0x05EBE4, 2 + 26);
+            add16(a + O_TICKS, 1);
+        } else {
+            charge(0x05EBEC, 40);
+            add32(a + O_Y, rd32(a + O_DY));
+        }
+        charge(0x05EBF4, 66);
+        wr16(s + Y, rd16(a + O_Y));
+        animate(0x05EC0A, a, 4, 2);
+        charge(0x05EC24, 82);
+        wr16(s + TILE, frame_tile(0x05EC6E, a));
+        wr16(a, rd16(OBJECTS_DRAWN));
+    }
+    touch_sides(a);
+    charge(end, 26);
+    if (rd16(TOUCHED)) {
+        charge(end + 0x0A, 2 + 96);
+        wr16(a, 0);
+        start_over(a);
+        add16(PLANES_GONE, 1);
+    } else {
+        charge(end + 0x36, 82);
+        add32(PLANE_NEXT, 16);
+        wr16(a, rd16(OBJECTS_DRAWN));
+        if (rd16(ROD_HIT)) {
+            charge(end + 0x4E, -2 + 42);
+            add16(a + O_TICKS, 1);
+            if (rd16(a + O_TICKS) == 2) {
+                charge(end + 0x5A, -2 + 20);
+                charge(0x04D882, 22);
+                object_points(a, 0x100);
+                charge(end + 0x60, 38);
+                wr16(SOUND_REQUEST, 0x230);
+                plane_downed(a);
+                charge(end + 0x6C, 98);
+                object_does(a, PLANE_CRASHES);
+            }
+        }
+    }
+    charge(end + 0x2C, 116);
+}
+
+/* $5EFB2: the blast it goes in. What the original has for one that leaves a fruit is left out:
+   O_WHO never says so. */
+static void plane_crash_step(uint32_t a)
+{
+    uint32_t s = rd32(PLANE_NEXT);
+    charge(0x05EFB2, 298);
+    add16(OBJECTS_DRAWN, 1);
+    look(s, 0, 0xA);
+    place(a, s);
+    if (animate_on(0x05EFFA, a, 8, 3)) {
+        charge(0x05F00E, 2 + 38);
+        charge(0x05F01E, 2 + 20);
+        object_leave(a, s);
+        charge(0x05F024, 50);
+        add16(PLANES_GONE, 1);
+        wr16(SPECIAL_HIT, 0);
+    } else {
+        charge(0x05F05C, 42);
+        wr16(s + TILE, frame_tile(0x05F07E, a));
+        charge(0x05F068, 56);
+        add32(PLANE_NEXT, 16);
+        wr16(a, rd16(OBJECTS_DRAWN));
+    }
+    charge(0x05F078, 116);
+}
+
+/* The second round's objects: false if what this one's doing isn't one of these. *s is where its
+   sprite goes, and then the next one's, but the planes have their own. */
+bool alarm_object_step(uint32_t step, uint32_t a, uint32_t *s)
+{
+    switch (step) {
+    case ALARM_QUIET:
+    case ALARM_RINGS:
+    case ALARM_STOPS:
+        *s = alarm_step(step, a, *s);
+        return true;
+    case ALARM_WRECKED:
+        *s = alarm_wrecked_step(a, *s);
+        return true;
+    case PLANE_RIGHT:
+    case PLANE_LEFT:
+    case PLANE_UP:
+    case PLANE_DOWN:
+        plane_step(step, a);
+        return true;
+    case PLANE_CRASHES:
+        plane_crash_step(a);
+        return true;
+    default:
+        return false;
+    }
 }

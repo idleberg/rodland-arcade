@@ -1,6 +1,5 @@
 /* The round's enemies, once a tick, in a round and in the demo: what each is up to,
-   where that takes it, its animation and kinds 1, 6, 7, $11 and $15's shots. Charges as in
-   game.c. */
+   where that takes it, its animation and its shots, but kind $16's. Charges as in game.c. */
 #include "actors.h"
 #include "game.h"
 
@@ -1404,12 +1403,13 @@ go:
     charge(0x013B6E, 16);
 }
 
-/* $14DF8, $14FAC, $154F8 and $15CA4, at fn: the enemy throws its shot at one frame of its
+/* $14DF8, $14FAC, $154F8, $15AEA and $15CA4, at fn: the enemy throws its shot at one frame of its
    animation, into the first free slot of the five. The sixth kind's and kind $15's go up, the
    others' ahead. The seventh's, with its player turned the way it goes, is thrown to loop. */
 static void shot_throw(uint32_t fn, uint32_t a)
 {
-    bool kind15 = fn == 0x015CA4, up = fn == 0x014FAC || kind15, comes_back = fn == 0x0154F8;
+    bool kind10 = fn == 0x015AEA, kind15 = fn == 0x015CA4;
+    bool up = fn == 0x014FAC || kind15, comes_back = fn == 0x0154F8;
     uint32_t busy = fn + (up ? 0x94 : comes_back ? 0xCE : 0xA0);
     unsigned extra = 0;
     charge(fn, comes_back ? 90 : 82);
@@ -1456,14 +1456,16 @@ static void shot_throw(uint32_t fn, uint32_t a)
         wr32(shot + S_Y_PART, 0);
         int dx = -8;
         if (!up) {
-            uint32_t blk = comes_back ? 0x01559A : 0x014E6C;
+            uint32_t blk = comes_back ? 0x01559A : fn + 0x74;
             if (!(flags & FACING))
                 charge(blk, -2 + 8);
             charge(blk + 4, 114);
             dx = flags & FACING ? 8 : -0x18;
+            if (kind10)
+                dx += flags & FACING ? 4 : -4;
         }
         wr16(b + X, (uint16_t)(rd16(a + X) + dx));
-        wr16(b + Y, (uint16_t)(rd16(a + Y) - (kind15 ? 0x14 : up ? 0x1C : 10)));
+        wr16(b + Y, (uint16_t)(rd16(a + Y) - (kind15 ? 0x14 : up ? 0x1C : kind10 ? 0x10 : 10)));
         wr16(b + FLAGS, flags & 0xF0);
         wr16(b + TYPE, 0x8061);
         wr32(b + BOXES, 0x02082A);
@@ -1473,47 +1475,56 @@ done:
     charge(busy + 0x10, extra + (comes_back ? 84 : 76));
 }
 
-/* $15EC4: kind $11's shot, a row of three sprites. The original gives each slot
-   48 bytes of sprites, so all but the first's run past the shots' own and into the parts'. */
-static void shot11_throw(uint32_t a)
+/* $15EC4 and $16128: kind $11's shot is a row of three sprites, and kind $14's a column. The
+   original gives each slot 48 bytes of sprites, so all but the first's run past the shots' own
+   and into the parts'. */
+static void row_throw(uint32_t fn, uint32_t a)
 {
+    bool column = fn == 0x016128;
+    uint32_t busy = fn + (column ? 0xE2 : 0xEA);
     unsigned extra = 0;
-    charge(0x015EC4, 98);
+    charge(fn, 98);
     if (rd32(a + E_SHOT))
         goto done;
-    charge(0x015ED0, 2 + 26);
+    charge(fn + 0x0C, 2 + 26);
     if (rd16(a + E_FRAME) != 8)
         goto done;
-    charge(0x015EDA, 2 + 32);
+    charge(fn + 0x16, 2 + 32);
     for (uint32_t i = 0; i < SHOT_COUNT; i++) {
         uint32_t shot = SHOTS + SHOT_SIZE * i, b = SHOT_SPRITES + 48 * i;
-        charge(0x015EEA, 18);
+        charge(fn + 0x26, 18);
         if (rd16(shot)) {
-            charge(0x015FAE, 42);
+            charge(busy, 42);
             extra = 4;
             continue;
         }
         extra = 0;
-        uint16_t flags = rd16(a + FLAGS), dx = flags & FACING ? 0x10 : (uint16_t)-0x10;
-        charge(0x015EF0, 2 + 304);
+        uint16_t flags = rd16(a + FLAGS);
+        bool right = flags & FACING;
+        charge(fn + 0x2C, 2 + (column ? 284 : 304));
         wr16(shot + S_KIND, rd16(a + E_KIND) >> 8);
         wr32(a + E_SHOT, shot);
         wr16(shot + S_FRAME, 0);
         wr32(shot + S_CLOCK, 0x10000);
-        wr16(shot + S_ANGLE, 0xC0);
+        wr16(shot + S_ANGLE, column ? 0x40 : 0xC0);
         wr16(shot + S_OVER, 0);
-        wr16(SOUND_REQUEST, 0x33E);
+        if (!column)
+            wr16(SOUND_REQUEST, 0x33E);
         wr16(shot + S_RESULT, 2);
         wr32(shot + S_SPRITE, b);
         wr32(shot + S_X_PART, 0);
         wr32(shot + S_Y_PART, 0);
-        if (!(flags & FACING))
-            charge(0x015F4A, -2 + 16);
-        charge(0x015F52, 266);
-        uint16_t x = (uint16_t)(rd16(a + X) - (flags & FACING ? 0 : 0x10));
-        for (uint32_t s = b; s < b + 48; s += 16, x += dx) {
-            wr16(s + X, x);
-            wr16(s + Y, (uint16_t)(rd16(a + Y) - 7));
+        if (!right)
+            charge(fn + (column ? 0x7E : 0x86), -2 + 16);
+        charge(fn + (column ? 0x86 : 0x8E), 266);
+        int x = rd16(a + X), y = rd16(a + Y), dx = 0, dy = 0;
+        if (column)
+            x += right ? 2 : -0x12, y += 10, dy = 0x10;
+        else
+            x -= right ? 0 : 0x10, y -= 7, dx = right ? 0x10 : -0x10;
+        for (uint32_t s = b; s < b + 48; s += 16, x += dx, y += dy) {
+            wr16(s + X, (uint16_t)x);
+            wr16(s + Y, (uint16_t)y);
             wr16(s + FLAGS, flags & 0xF0);
             wr16(s + TYPE, 0x8061);
             wr32(s + BOXES, 0x02082A);
@@ -1521,24 +1532,25 @@ static void shot11_throw(uint32_t a)
         break;
     }
 done:
-    charge(0x015FBE, extra + 92);
+    charge(busy + 0x10, extra + 92);
 }
 
-/* $155DC and $1570C, for the kinds that shoot with a row of parts: this frame's, from the
-   enemy on the way it's facing. tiles has their colours, how many they are, and four tiles
-   for each frame. One without a tile is off the screen, and so are those after it. */
-static void parts_draw(uint32_t a, uint32_t s, uint32_t tiles)
+/* $155DC, $1570C and $1671E, at fn, for the kinds that shoot with a row of parts: this frame's,
+   from the enemy on the way it's facing. tiles has their colours, how many they are, and four
+   tiles for each frame, and up is how far above the enemy they are. One without a tile is off the
+   screen, and so are those after it. */
+static void parts_draw(uint32_t fn, uint32_t tiles, uint16_t up, uint32_t a, uint32_t s)
 {
-    bool high = tiles == 0x01578C;
-    uint32_t blk = high ? 0x01574A : 0x015616, part = rd32(a + E_SHOT);
-    charge(high ? 0x01570C : 0x0155DC, 118);
+    uint32_t blk = fn + (up ? 0x3E : 0x3A); /* it's only taken off where there is any */
+    uint32_t part = rd32(a + E_SHOT);
+    charge(fn, 118);
     if (!part) {
         charge(blk + 0x3C, 100);
         return;
     }
-    charge(high ? 0x01571E : 0x0155EE, 2 + (high ? 136 : 128));
+    charge(fn + 0x12, 2 + (up ? 136 : 128));
     uint16_t flags = rd16(tiles) | (rd16(s + FLAGS) & 0xC0), n = rd16(tiles + 2);
-    uint16_t x = rd16(s + X), y = (uint16_t)(rd16(s + Y) - (high ? 8 : 0));
+    uint16_t x = rd16(s + X), y = (uint16_t)(rd16(s + Y) - up);
     bool right = flags & FACING;
     charge(right ? blk + 0x0A : blk, right ? 8 : -2 + 26);
     if (!right)
@@ -1702,21 +1714,23 @@ static void enemy_frame(uint32_t a, uint32_t s, uint32_t frames, uint32_t fn)
     wr16(s + FLAGS, flags);
     if (fn == 0x0467FA || fn == 0x0158B0 || fn == 0x0158B2) /* a bare rts, as most have */
         charge(fn, 16);
-    else if (fn == 0x014DF8 || fn == 0x014FAC || fn == 0x0154F8 || fn == 0x015CA4)
+    else if (fn == 0x014DF8 || fn == 0x014FAC || fn == 0x0154F8 || fn == 0x015AEA || fn == 0x015CA4)
         shot_throw(fn, a);
-    else if (fn == 0x015EC4)
-        shot11_throw(a);
+    else if (fn == 0x015EC4 || fn == 0x016128)
+        row_throw(fn, a);
     else if (fn == 0x0155DC)
-        parts_draw(a, s, 0x015658);
+        parts_draw(fn, 0x015658, 0, a, s);
     else if (fn == 0x01570C)
-        parts_draw(a, s, 0x01578C);
+        parts_draw(fn, 0x01578C, 8, a, s);
+    else if (fn == 0x01671E)
+        parts_draw(fn, 0x01679E, 6, a, s);
     else if (fn == 0x015820)
         fly_at_player(a, s);
     else if (fn == 0x0158A0)
         fly_over(a);
     else if (fn == 0x016852)
         parts_hide(a);
-    else { /* what the other kinds have, $15AEA on */
+    else { /* kind $16's, $16486 and $165D2 */
         uint32_t d[5] = {frame & 0xFFF, flags, colours, frame & 0xF000, 2u * at};
         /* left out: episode 2 */
         call_original_enemy(fn, 0x014B14, 112, d, (uint32_t[4]){a, s, frames, fn});
@@ -1865,41 +1879,42 @@ static uint32_t shot_along(uint32_t blk, uint16_t angle, uint32_t s, bool back)
     return d;
 }
 
-/* $14BC2: the first kind's shot goes up a little and over, then straight down. */
-static void shot1_step(uint32_t shot, uint32_t s)
+/* $14BC2: the first kind's shot goes up a little and over, then straight down. So does kind $10's,
+   $158B4, laid out alike: at is how far on that is. */
+static void shot1_step(uint32_t at, uint32_t shot, uint32_t s)
 {
-    shot_tile(0x014BC2, shot, s, 0x014DF0);
-    charge(0x014C08, 26);
+    shot_tile(at + 0x014BC2, shot, s, at + 0x014DF0);
+    charge(at + 0x014C08, 26);
     int16_t angle = (int16_t)rd16(shot + S_ANGLE);
     if (angle < 0x24) {
-        charge(0x014C8A, 98);
-        uint32_t d = shot_along(0x014CAA, (uint16_t)angle, s, false);
-        charge(0x014CCE, 122);
+        charge(at + 0x014C8A, 98);
+        uint32_t d = shot_along(at + 0x014CAA, (uint16_t)angle, s, false);
+        charge(at + 0x014CCE, 122);
         add32(shot + S_X_PART, d);
-        d = sine(0x014CF2, (uint16_t)angle);
-        charge(0x014D02, 124);
+        d = sine(at + 0x014CF2, (uint16_t)angle);
+        charge(at + 0x014D02, 124);
         add32(shot + S_Y_PART, 0u - d);
         add16(shot + S_ANGLE, 1);
     } else {
-        charge(0x014C12, 2 + 26);
+        charge(at + 0x014C12, 2 + 26);
         if (angle < 0x80) {
-            charge(0x014D1C, 98);
-            uint32_t d = shot_along(0x014D3C, (uint16_t)angle, s, false);
-            charge(0x014D60, 118);
+            charge(at + 0x014D1C, 98);
+            uint32_t d = shot_along(at + 0x014D3C, (uint16_t)angle, s, false);
+            charge(at + 0x014D60, 118);
             add32(shot + S_X_PART, d);
-            charge(0x014D8A, 124);
+            charge(at + 0x014D8A, 124);
             add32(shot + S_Y_PART, 0u - cosine((unsigned)angle));
             add16(shot + S_ANGLE, 4);
         } else {
-            charge(0x014C1C, 2 + 10);
-            charge(0x014DA4, 122);
+            charge(at + 0x014C1C, 2 + 10);
+            charge(at + 0x014DA4, 122);
             wr16(shot + S_ANGLE, 0x80);
-            charge(0x014DD0, 18);
-            charge(0x014DDE, 98);
+            charge(at + 0x014DD0, 18);
+            charge(at + 0x014DDE, 98);
             add32(shot + S_Y_PART, cosine(0));
         }
     }
-    shot_go(0x014C20, shot, s);
+    shot_go(at + 0x014C20, shot, s);
 }
 
 /* $14EAE: the sixth kind's goes straight up, as its angle never changes. */
@@ -2015,65 +2030,73 @@ static void shot15_step(uint32_t shot, uint32_t s)
     shot_go(0x015BEA, shot, s);
 }
 
-/* $15D4E: kind $11's, a row of three, goes ahead as fast, and stays at its last frame. It's over
-   once the first of them has left the screen, whatever it has struck. The original's check that
-   there's a shot at all is left out, and so is what it would do if this ever went up or down. */
-static void shot11_step(uint32_t shot, uint32_t s)
+/* $15D4E and $15FC4: kind $11's, a row of three, goes ahead as fast, and kind $14's, a column,
+   straight down. Either stays at its last frame, and is over once the first of the three has left
+   the screen, whatever it has struck. The original's check that there's a shot at all is left out,
+   and so is what it would do if a row ever went up or down, or a column sideways. */
+static void row_step(bool column, uint32_t shot, uint32_t s)
 {
-    charge(0x015D4E, 90);
-    charge(0x015D58, 2 + 54);
+    uint32_t at = column ? 0x276 : 0, colours = column ? 0x01610C : 0x015EA0; /* laid out alike */
+    uint32_t part = shot + (column ? S_Y_PART : S_X_PART), axis = column ? Y : X;
+    charge(at + 0x015D4E, 90);
+    charge(at + 0x015D58, 2 + 54);
     add32(shot + S_CLOCK, 0x4CCC);
     if (rd16(shot + S_CLOCK)) {
-        uint32_t tiles = 0x015EA2 + (uint32_t)(int16_t)(rd16(shot + S_FRAME) << 3);
-        charge(0x015D66, -2 + 132);
+        uint32_t tiles = colours + 2 + (uint32_t)(int16_t)(rd16(shot + S_FRAME) << 3);
+        charge(at + 0x015D66, -2 + 132);
         wr16(shot + S_CLOCK, 0);
         if (rd16(tiles) & 0x8000) {
-            charge(0x015D8A, -2 + 54);
+            charge(at + 0x015D8A, -2 + 54);
             add16(shot + S_FRAME, 0xFFFF);
-            tiles = 0x015EA2 + (uint32_t)(int16_t)(rd16(shot + S_FRAME) << 3);
+            tiles = colours + 2 + (uint32_t)(int16_t)(rd16(shot + S_FRAME) << 3);
         }
-        charge(0x015D98, 72);
+        charge(at + 0x015D98, 72);
         for (uint32_t i = 0; i < 3; i++) {
-            wr16(s + 16 * i + FLAGS, rd16(s + 16 * i + FLAGS) | rd16(0x015EA0));
+            wr16(s + 16 * i + FLAGS, rd16(s + 16 * i + FLAGS) | rd16(colours));
             wr16(s + 16 * i + TILE, rd16(tiles + 2 * i));
         }
         add16(shot + S_FRAME, 1);
     }
-    charge(0x015DAC, 10);
+    charge(at + 0x015DAC, 10);
 
-    charge(0x015E4E, 98);
-    uint32_t d = half_more(sine(0x015E6E, rd16(shot + S_ANGLE)));
-    charge(0x015E7E, 112);
-    if (rd16(s + FLAGS) & FACING) {
-        charge(0x015E96, -2 + 6);
-        d = 0u - d;
+    charge(at + 0x015E4E, 98);
+    uint32_t d = half_more(sine(at + 0x015E6E, rd16(shot + S_ANGLE)));
+    charge(at + 0x015E7E, column ? 120 : 112);
+    if (!column) {
+        if (rd16(s + FLAGS) & FACING) {
+            charge(0x015E96, -2 + 6);
+            d = 0u - d;
+        }
+        charge(0x015E98, 34);
     }
-    charge(0x015E98, 34);
-    add32(shot + S_X_PART, d);
+    add32(part, d);
 
-    charge(0x015DB0, 22);
-    if (rd16(shot + S_X_PART)) {
-        charge(0x015DB6, -2 + 64);
+    charge(at + 0x015DB0, 22);
+    if (column)
+        charge(0x01603C, 22);
+    if (rd16(part)) {
+        charge(column ? 0x016042 : 0x015DB6, -2 + 64);
         for (uint32_t i = 0; i < 3; i++)
-            add16(s + 16 * i + X, rd16(shot + S_X_PART));
-        wr16(shot + S_X_PART, 0);
+            add16(s + 16 * i + axis, rd16(part));
+        wr16(part, 0);
     }
-    charge(0x015DC6, 22);
+    if (!column)
+        charge(0x015DC6, 22);
     bool in = true;
     for (uint32_t i = 0; i < 2 && in; i++) {
-        int16_t at = (int16_t)rd16(s + X + 2 * i);
-        charge(0x015DDC + 0x10 * i, (i ? -2 : 0) + 30);
-        in = at > -0x10;
+        int16_t place = (int16_t)rd16(s + X + 2 * i);
+        charge(at + 0x015DDC + 0x10 * i, (i ? -2 : 0) + 30);
+        in = place > -0x10;
         if (in) {
-            charge(0x015DE6 + 0x10 * i, -2 + 18);
-            in = at < 0x100;
+            charge(at + 0x015DE6 + 0x10 * i, -2 + 18);
+            in = place < 0x100;
         }
     }
     if (in)
-        charge(0x015DFC, -2 + 22);
+        charge(at + 0x015DFC, -2 + 22);
     else
-        shot_clear(0x015E02, shot, s, 3);
-    charge(0x015E48, 92);
+        shot_clear(at + 0x015E02, shot, s, 3);
+    charge(at + 0x015E48, 92);
 }
 
 /* $14B2E */
@@ -2090,17 +2113,17 @@ static void shots_step(void)
             if (kind <= 0x16) {
                 charge(0x014B4E, -2 + 44);
                 uint32_t fn = rd32(0x014B66 + 4u * kind);
-                if (fn == 0x014BC2)
-                    shot1_step(shot, s);
+                if (fn == 0x014BC2 || fn == 0x0158B4)
+                    shot1_step(fn - 0x014BC2, shot, s);
                 else if (fn == 0x014EAE)
                     shot6_step(shot, s);
                 else if (fn == 0x015056)
                     shot7_step(shot, s);
-                else if (fn == 0x015D4E)
-                    shot11_step(shot, s);
+                else if (fn == 0x015D4E || fn == 0x015FC4)
+                    row_step(fn == 0x015FC4, shot, s);
                 else if (fn == 0x015BA0)
                     shot15_step(shot, s);
-                else /* the other kinds', $158B4, $15FC4 and $16220 */
+                else /* kind $16's, $16220 */
                     /* left out: episode 2 */
                     call_original_enemy(fn, 0x014B56, 80, (uint32_t[5]){4 - i, 4u * kind},
                                         (uint32_t[4]){0, 0, shot, s});

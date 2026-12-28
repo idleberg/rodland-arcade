@@ -859,11 +859,91 @@ static void pieces_boss(void)
     charge(0x012C9A, 4 + 92);
 }
 
-/* A bsr.w at blk to a routine that only some special rounds have, on the original. */
-static void special(uint32_t blk, uint32_t addr, unsigned cycles)
+/* What special rounds $11 and $12 have at PLANE_SPRITES. */
+#define PLANE_COUNT 2u
+#define PLANE_BOXES 0x020852u
+
+/* $12CA0: the first of them that touches each player. */
+static void players_planes(void)
 {
-    charge(blk, cycles);
-    call_original(addr, blk + 4); /* left out: episode 2 */
+    charge(0x012CA0, 68);
+    for (uint32_t p = 0; p < 2; p++) {
+        uint32_t a = player(p);
+        unsigned extra = 0;
+        charge(0x012CAE, 22);
+        if (!rd16(a + P_IMMUNE)) {
+            charge(0x012CB6, 2 + 22);
+            if (rd16(a + TILE)) {
+                charge(0x012CBE, 2 + 20);
+                extra = 4;
+                for (uint32_t b = PLANE_SPRITES; b < PLANE_SPRITES + 16 * PLANE_COUNT; b += 16) {
+                    charge(0x012CC8, 22);
+                    if (rd16(b + TILE)) {
+                        charge(0x012CD0, 2 + 92);
+                        bool hit = touch(a, 0x020802, b, PLANE_BOXES);
+                        charge(0x012CEA, 38);
+                        if (hit) {
+                            charge(0x012CF6, -2 + 66);
+                            keep_hits(a + P_HURT, a, b);
+                            wr16(b + HIT, 0);
+                            extra = 0;
+                            break;
+                        }
+                    }
+                    charge(0x012D08, 26);
+                }
+            }
+        }
+        charge(0x012D12, extra + 26);
+    }
+    charge(0x012D1C, 4 + 68);
+}
+
+/* The first of player a's rod's three sprites before its end that touches b. */
+static bool rod_plane(uint32_t a, uint32_t b)
+{
+    uint32_t rod = rd32(a + P_ROD);
+    charge(0x012D4A, 2 + 40);
+    for (int n = 0; n < 3; n++) {
+        bool there = rd16((rod -= 16) + TILE);
+        charge(0x012D58, 22);
+        if (there) {
+            charge(0x012D5E, -2 + 116);
+            wr16(rod + TYPE, (uint16_t)(rd16(a + TYPE) + 0x10));
+            bool hit = touch(rod, 0x02085C, b, PLANE_BOXES);
+            charge(0x012D80, 38);
+            if (hit)
+                return true;
+        }
+        charge(0x012D8C, (there ? -2 : 0) + 26);
+    }
+    return false;
+}
+
+/* $12D22: the first of them that each player's rod touches, which learns of it from its HIT. */
+static void rods_planes(void)
+{
+    charge(0x012D22, 84);
+    for (uint32_t p = 0; p < 2; p++) {
+        uint32_t a = player(p);
+        unsigned extra = 0;
+        charge(0x012D30, 22);
+        if (rd16(a + TILE)) {
+            bool hit = false;
+            charge(0x012D38, 2 + 20);
+            for (uint32_t b = PLANE_SPRITES; b < PLANE_SPRITES + 16 * PLANE_COUNT; b += 16) {
+                bool there = rd16(b + TILE);
+                charge(0x012D42, 22);
+                hit = there && rod_plane(a, b);
+                if (hit)
+                    break;
+                charge(0x012D96, (there ? 4 : 0) + 26);
+            }
+            extra = hit ? 0 : 4;
+        }
+        charge(0x012DA0, extra + 26);
+    }
+    charge(0x012DAA, 4 + 84);
 }
 
 /* The rest of a tick in a special round, in place of the rod, the enemies'
@@ -912,8 +992,10 @@ static void special_collisions(uint16_t round)
     if (round != 0x11)
         charge(0x011398, -2 + 30);
     if (round == 0x11 || round == 0x12) {
-        special(0x0113A4, 0x012CA0, 18);
-        special(0x0113A8, 0x012D22, 18);
+        charge(0x0113A4, 18);
+        players_planes();
+        charge(0x0113A8, 18);
+        rods_planes();
         charge(0x0113AC, 10);
         return;
     }

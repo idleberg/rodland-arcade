@@ -2353,6 +2353,17 @@ static uint16_t swing_angle(void)
     return angle & 0xFF;
 }
 
+/* $4FD46: n times d, n from 2 on. */
+uint32_t swing_times(uint32_t d, uint32_t n)
+{
+    charge(0x04FD46, 14);
+    charge(0x04FD50, 22);
+    for (uint32_t i = 1; i < n; i++)
+        charge(0x04FD5C, 26);
+    charge(0x04FD64, -2 + 16);
+    return d * n;
+}
+
 /* $4FD66: a tick along the circle. */
 static void swing_step(void)
 {
@@ -2380,14 +2391,9 @@ static void swing_step(void)
     if (fourth && leg == 2) {
         uint32_t n = rd16(0x04FE28 + 2u * (rd16(LEAP_SIZE) - 1u));
         charge(0x04FE02, 2 + 108);
-        charge(0x04FD46, 14); /* $4FD46: times n */
-        charge(0x04FD50, 22);
-        for (uint32_t i = 1; i < n; i++)
-            charge(0x04FD5C, 26);
-        charge(0x04FD64, -2 + 16);
+        off = swing_times(off, n);
         charge(0x04FE20, 46);
         charge(0x04FE38, 46);
-        off *= n;
     } else {
         charge(0x04FE36, 54 + 2 * size);
         off <<= size;

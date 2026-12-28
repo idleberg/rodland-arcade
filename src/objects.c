@@ -270,6 +270,23 @@ static void strike_all(uint32_t a, uint32_t blk)
     strike_sprites(a, 0x04F3DC, PART_SPRITES, 20);
 }
 
+/* TOUCHED for out of sight, which is what episode 2's second special round has instead: 1 for any
+   side. */
+static uint16_t touch_out(int16_t x, int16_t y)
+{
+    for (uint32_t i = 0; i < 4; i++) {
+        int16_t at = i < 2 ? x : y;
+        charge(0x04EFDE + 10 * i, (i ? 2 : 0) + 26);
+        if (i & 1 ? at >= 0x130 : at == -0x20) {
+            charge(0x04F00A + 12 * i, 34);
+            return 1;
+        }
+    }
+    charge(0x04F006, 2 + 10);
+    charge(0x04EF56, 10);
+    return 0;
+}
+
 /* $4EF0A: TOUCHED for the sides of the screen. */
 void touch_sides(uint32_t a)
 {
@@ -277,6 +294,11 @@ void touch_sides(uint32_t a)
     unsigned at = 0;
     charge(0x04EF0A, 114);
     charge(0x04EF22, 2 + 30);
+    if (rd16(SPECIAL_ROUND) == 0x11) {
+        wr16(TOUCHED, touch_out(x, y));
+        charge(0x04EF6E, 84);
+        return;
+    }
     charge(0x04EF2E, 2 + 26);
     if (x < 0x10)
         at = 1;
@@ -328,17 +350,23 @@ static void touch_far(uint32_t a)
     charge(0x04F094, 84);
 }
 
-/* A tick of the animation: the next frame, from blk, where the clock has a bit of
-   mask. */
-void animate(uint32_t blk, uint32_t a, uint16_t mask, uint16_t frames)
+/* A tick of the animation: the next frame, from blk, where the clock has a bit of mask. True
+   where that's past the last one. */
+bool animate_on(uint32_t blk, uint32_t a, uint16_t mask, uint16_t frames)
 {
     add16(a + O_CLOCK, 1);
     if (!(rd16(a + O_CLOCK) & mask))
-        return;
+        return false;
     charge(blk, 2 + 58);
     wr16(a + O_CLOCK, 0);
     add16(a + O_FRAME, 1);
-    if ((int16_t)rd16(a + O_FRAME) >= (int16_t)frames) {
+    return (int16_t)rd16(a + O_FRAME) >= (int16_t)frames;
+}
+
+/* The same, but round and round. */
+void animate(uint32_t blk, uint32_t a, uint16_t mask, uint16_t frames)
+{
+    if (animate_on(blk, a, mask, frames)) {
         charge(blk + 0x14, 2 + 16);
         wr16(a + O_FRAME, 0);
     }
@@ -1128,12 +1156,15 @@ static uint32_t split_step(enum split k, uint32_t a, uint32_t s)
 /* $4BDB2's call through O_STEP, for the i'th object: what it's doing. Returns where
    the next sprite goes. Those of the bosses in episode 1 are in bosses.c, and of the others the
    first's round has only the ball, the second's the ricochet, and the third's and the sixth's the
-   rocket. The other episode's go to the original, whose branches for them aren't here. */
+   rocket. Of the other episode's, those in bosses2.c are the second round's, and the rest go to
+   the original, whose branches for them aren't here. */
 static uint32_t object_step(uint32_t i, uint32_t a, uint32_t s)
 {
     uint32_t step = rd32(a + O_STEP);
     uint16_t special = rd16(SPECIAL_ROUND);
     if (special && special <= 7 && boss_object_step(step, a, &s))
+        return s;
+    if (special == 0x11 && alarm_object_step(step, a, &s))
         return s;
     bool ball = step == 0x04C5A4 || step == 0x04C608 || step == 0x04CA54;
     bool ricochet = step == 0x04CB16 || step == 0x04CC18 || step == 0x04CD7C;
@@ -1487,13 +1518,10 @@ static void copy_longs(uint32_t entry, uint32_t from, uint32_t to, uint32_t n)
     charge(entry + 0x18, -2 + 16);
 }
 
-/* SPECIAL_NEXT's and two more lists of sprites, for special rounds' objects of their own. */
-#define SPECIAL_NEXT_2 0x0F6000u
-#define SPECIAL_GONE_2 0x0F6004u
 #define SPECIAL_SHARE 0x0F5ECAu /* round $13's: how many fives of the slots aren't in use */
 
-/* What a special round has in place of the flowers: episode 1's bosses, and episode 2's tank. The
-   others' are on the original. */
+/* What a special round has in place of the flowers: episode 1's bosses, and episode 2's tank and
+   alarms. The others' are on the original. */
 static void special_step(uint16_t special)
 {
     charge(0x04B972, 2 + 54);
@@ -1501,6 +1529,8 @@ static void special_step(uint16_t special)
         charge(0x04B9B6, 80);
         if (special == 0x10)
             tank_step();
+        else if (special == 0x11)
+            alarms_step();
         else
             /* left out: episode 2 */
             call_original_cleared(rd32(0x04B9EE + 4u * (special & 15)), 0x04B9CE);
@@ -1543,7 +1573,7 @@ void objects_step(void)
 
     charge(0x04BB9C, 106);
     wr32(SPECIAL_NEXT, PART_SPRITES);
-    wr32(SPECIAL_NEXT_2, 0x0F8460);
+    wr32(PLANE_NEXT, PLANE_SPRITES);
     uint32_t i = 0, s = OBJECT_SPRITES;
     unsigned extra = 2;
     if (special == 0x13) { /* its own objects have the last slots' sprites */
@@ -1604,13 +1634,13 @@ void objects_step(void)
     charge(0x04BD28, 4);
     hide(0x04BD2A, s, SPECIAL_GONE);
     charge(0x04BD54, 58);
-    s = rd32(SPECIAL_NEXT_2);
+    s = rd32(PLANE_NEXT);
     if (s >= 0x0F8480) {
         charge(0x04BD68, 2 + 12);
         s = 0x0F8470;
     }
     charge(0x04BD6E, 4);
-    hide(0x04BD70, s, SPECIAL_GONE_2);
+    hide(0x04BD70, s, PLANES_GONE);
     charge(0x04BD9A, 18);
     copy_longs(0x04F578, OBJECT_SPRITES, SPRITES_WERE, 80);
     charge(0x04BD9E, 18);

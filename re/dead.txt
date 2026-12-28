@@ -5,7 +5,6 @@
 
 main $232C: left out: the test mode, ticket 09
 main $465C $46A0 $46CA $4778: left out: episode 2's ending and the way between the episodes, ticket 44
-main $12CA0 $12D22 $4EFDE: left out: episode 2's special round $11, ticket 41
 main $4FD4C $4FD5A $5672A: left out: episode 2's special round $13, ticket 43
 main $1AC44 $4EF74 $58D8C: left out: special round $14, ticket 44
 
@@ -25,9 +24,9 @@ main $4D7B0 $4D820 $5034A $503BA $51182 $511FA $514F0 $51568 $51886 $518FE $5449
 main $616C $622C $62EE $63B8 $6480: player 1's letters turn from 0 to $68
 main $6FE2 $70A4 $716C $7232 $72F6: player 2's letters turn from $80 on
 main $1486E $148B0 $1493C $1497E: the angle is masked with $7F
-main $14CB2 $14CFA: the angle stays below $24
-main $14D44 $14D82: the angle stays below $80
-main $14DCE $14DD6: the angle is always $80
+main $14CB2 $14CFA $159A4 $159EC: the angle stays below $24
+main $14D44 $14D82 $15A36 $15A74: the angle stays below $80
+main $14DCE $14DD6 $15AC0 $15AC8: the angle is always $80
 main $1518C $151E6 $151EE $15248 $15250 $1529C $152E8 $15332 $1537A: each of the seventh kind's shots has a fixed angle
 main $15382 $153C6 $153CE $15416 $1541E $15460 $15468 $154C0 $154C8: each of the seventh kind's shots has a fixed angle
 main $4C688: a ball's angle never gets past $81
@@ -43,14 +42,15 @@ main $11820 $118EA $17AFE $17B58: no round has drifters, in either table ($17C02
 main $14EFE $15BF0: the sixth kind's shot and kind $15's never move sideways
 main $1588E: the word it tests is a colour, which is never above 15
 main $15DCC: kind $11's shot never moves up or down
+main $1602C: kind $14's shot never moves sideways
 main $18CE2 $18EF6 $18F7A $18FAA: nothing makes a bug one that leaves something
 main $18DA2: a bug's bounce ends at $80
 main $215F6: D6 is always 0 at power-on
 main $25D84: it's only called with the hold on
-main $4C026 $51BE4: a value masked with $F0 is never 1
+main $4C026 $51BE4 $5E3E2 $5E530 $5E662: a value masked with $F0 is never 1
 main $4C712 $4C76A: nothing turns into a ball in the second special round
 main $4E2DC: every round of flowers has all 16
-main $4F11A $4F1F4 $4F2C6 $4F366 $4F3E6 $51B1E $580C6 $58360: never called for an object that isn't there
+main $4F11A $4F1F4 $4F2C6 $4F366 $4F3E6 $51B1E $580C6 $58360 $5F0E6 $5F1D6: never called for an object that isn't there
 main $500E0: the clock was just set back to less than $10
 main $50114: BOSS_ACTS is always 0 here in the third special round
 main $5096C: a rock breaks into pieces 1 to 4 only
@@ -64,6 +64,7 @@ main $55D10: the boss dives from three legs of its way only
 main $56A88 $57980 $57AFE $57CA0: BOSS_DOING is never 0 while these parts are drawn
 main $576D4: the last form's look is 0 to 2 only
 main $57DA8: rocks are due at the stages 0, $C, $18 and $24 only
+main $5F034: nothing makes a plane one that leaves something
 
 # The sound program (docs/research/sound-program.md, section 7)
 sound $12C8 $155E $163C: an unsigned value is never below 0
