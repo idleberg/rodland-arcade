@@ -53,6 +53,7 @@ With tickets (added 2026-12-28), like the Amiga port's:
 
 - **A launch screen** before the game boots: [post-parity 02](../post-parity/02-launch-screen.md). It comes before netplay after all, since a network game starts from it and ends on it.
 - **Netplay**: post-parity [03](../post-parity/03-host-and-join-from-the-command-line.md), [04](../post-parity/04-the-menu-during-a-network-game.md), [05](../post-parity/05-netplay-on-the-launch-screen.md) and [06](../post-parity/06-network-games-across-systems.md). It doesn't wait for episode 2.
+- **High scores that last** through a reset and between runs: [post-parity 07](../post-parity/07-high-scores-that-last.md).
 
 Wanted, but with no tickets yet:
 

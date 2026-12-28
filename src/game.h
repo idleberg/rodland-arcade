@@ -196,6 +196,8 @@ void boss4_step(void);
 void boss5_step(void);
 void boss6_step(void);
 void boss7_step(void);
+void tank_step(void);
+uint16_t boss_limit(void);
 void ball_strikes_part(void);
 void ricochet_strikes_boss(void);
 void rocket_strikes_boss(uint32_t a);

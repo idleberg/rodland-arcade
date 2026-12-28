@@ -1286,15 +1286,15 @@ static void setup_touching(uint32_t seed)
     wr16(0x0F3050, 0);
 }
 
-/* What only some of the special rounds have, but episode 1's, is still on the original: bare
-   rts's here. */
+/* What only some of the special rounds have, but episode 1's and the tank, is still on the
+   original: bare rts's here. */
 static void stub_special(void)
 {
     static const uint32_t Stub[] = {0x012CA0, 0x012D22, 0x058D8C};
     for (int i = 0; i < 3; i++)
         wr16(Stub[i], 0x4E75);
-    for (uint32_t i = 7; i < 12; i++) /* the steps of episode 2's five */
-        wr16(rd32(0x04B9D2 + 4 * i), 0x4E75);
+    for (uint32_t i = 1; i < 5; i++) /* the steps of episode 2's five, but the first */
+        wr16(rd32(0x04B9EE + 4 * i), 0x4E75);
 }
 
 /* The same in a special round, with its enemy on layer 2, and with its own objects' sprites
@@ -1655,8 +1655,8 @@ static bool board_special(bool port, uint32_t at)
     return false;
 }
 
-/* The round's objects over a few ticks, in many layouts; then in each special round but episode
-   1's, which have their own below. What only those have is a bare rts, and so is every object. */
+/* The round's objects over a few ticks, in many layouts; then in each special round but those
+   that have their own test below. What only those have is a bare rts, and so is every object. */
 static bool test_objects(void)
 {
     bool ok = true;
@@ -1673,7 +1673,7 @@ static bool test_objects(void)
             ok &= run(name, 0x04B968, objects_step, OBJECTS_CLOBBER, false);
         }
     }
-    for (uint32_t special = 0x10; special <= 0x14 && ok; special++)
+    for (uint32_t special = 0x11; special <= 0x14 && ok; special++)
         for (uint32_t seed = 0; seed < 20 && ok; seed++) {
             setup_objects(seed);
             uint32_t step = special == 0x14 ? 0x058D8C : rd32(0x04B9EE + 4 * (special & 15));
@@ -2277,14 +2277,120 @@ static bool test_boss5(void) { return test_last_boss("fifth boss", setup_boss5);
 static bool test_boss6(void) { return test_last_boss("sixth boss", setup_boss6); }
 static bool test_boss7(void) { return test_last_boss("seventh boss", setup_boss7); }
 
+/* Episode 2's first special round in any state: the tank coming, firing, going or blowing up, its
+   shells, and a wave of bugs. Nothing in it puts any of the round's objects there. */
+static void setup_tank(uint32_t seed)
+{
+    static const uint16_t Life[] = {1, 2, 8, 20, 20, 20, 0xFFFF, 0xFFFF, 0xFFFE};
+    static const uint16_t Lit[] = {0, 0, 0, 1, 2, 3, 0x1E};
+    static const uint16_t Hit[] = {0, 0, 0xFFFF, 0x0101, 0x0103, 0x0201, 0x0203, 0x0001, 0x0301};
+    static const uint16_t Time[] = {0, 0xFFFF, 0xFFFF, 0xFFFF, 0x100, 0x100, 0x100, 0x100};
+    static const uint16_t Wait[] = {0, 1, 2, 0x78};
+    static const uint16_t WaveWait[] = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0, 1, 0x3C};
+    static const uint16_t By[] = {0, 0, 0, 0, 0, 0, 0x8021, 0x8041, 0x8011};
+    static const uint16_t Frames[] = {1, 3, 3, 5, 2}; /* of a bug's animation in each doing */
+    static const uint16_t EdgeX[] = {0xFFF0, 0xFFF1, 0xFFEF, 0xFF, 0x100, 0x101};
+    setup_objects(seed);
+    for (int r = 0; r < 8; r++) /* special_step clears them */
+        In[r] = 0;
+    for (uint32_t i = 0; i < 20; i++)
+        wr16(object(i), 0);
+    wr16(EPISODE, 2);
+    wr16(SPECIAL_ROUND, 0x10);
+    wr16(0x0F3052, dice(4) ? 0 : 1);
+    wr16(0x0F3056, Hit[dice(9)]);
+    wr16(0x0F3068, Time[dice(8)]);
+    wr16(DROP_BY, 0);
+    wr16(PLAYERS_ON, dice(4));
+    wr16(FADE_ON, !dice(6));
+    wr16(FADE_OUT, !dice(6));
+    for (uint32_t p = 0; p < 2; p++)
+        wr16(player(p) + X, dice(0x100));
+
+    uint32_t range = dice(3), doing = dice(4);
+    wr16(0x0F528E, dice(40) ? 1 : 0);
+    wr16(0x0F5290, dice(2));
+    wr16(0x0F5292, (uint16_t)range);
+    wr16(0x0F5296, 1 + dice(3)); /* the shells left */
+    wr16(0x0F5298, (uint16_t)doing);
+    wr16(0x0F529A, Wait[dice(4)]);
+    wr16(0x0F529C, dice(16 + range)); /* the gun: how far on, up to the word that ends it */
+    wr32(0x0F529E, dice(3) ? 0xF0A4 + dice(0xF5C) : dice(0x10000));
+    wr16(0x0F52A2, dice(doing & 1 ? 17 : 2));
+    wr32(0x0F52A4, dice(0x10000));
+    wr16(0x0F52A8, dice(10)); /* which place it's at, and there */
+    wr16(0x0F52AA, rd16(0x0190C8 + 8u * dice(9)));
+    wr16(0x0F52AC, dice(2));
+    wr16(0x0F52AE, dice(6));
+    wr32(0x0F52B0, dice(0x10000));
+    wr16(0x0F52B4, dice(2));
+    wr16(0x0F52B8, Life[dice(9)]);
+    wr16(0x0F52BA, Lit[dice(7)]);
+    wr16(0x0F52BC, dice(2) ? 0xF000 : 0xE000);
+    wr16(0x0F52BE, dice(14)); /* the blasts */
+    wr16(0x0F52C0, dice(2) ? 12 : dice(13));
+    wr32(0x0F52C2, dice(0x10000));
+
+    for (uint32_t i = 0; i < 3; i++) { /* the shells */
+        uint32_t a = 0x0F52C6 + 0x20 * i, s = PART_SPRITES + 0x10 * i;
+        uint16_t is = (uint16_t)(dice(4) % 3);
+        wr16(a, is);
+        wr16(a + 2, dice(is == 2 ? 12 : 3));
+        wr32(a + 4, dice(0x10000));
+        wr16(a + 8, 0xE8 + dice(0x60));
+        wr32(a + 10, dice(0x10000));
+        wr32(a + 14, dice(0x10000));
+        wr16(s + X, dice(0x100));
+        wr16(s + Y, dice(2) ? 0xC8 + dice(10) : dice(0xD0));
+    }
+
+    /* the bugs: how far the wave is, and all of them gone in one of six */
+    bool gone = !dice(6);
+    wr16(0x0F5326, dice(6));
+    wr16(0x0F5328, gone ? 0xFFFF : WaveWait[dice(7)]);
+    wr16(0x0F532A, gone ? 5 : dice(6));
+    wr16(0x0F532C, dice(3));
+    for (uint32_t i = 0; i < 5; i++) {
+        uint32_t a = 0x0F532E + 0x20 * i, s = PART_SPRITES + 0x30 + 0x10 * i;
+        uint16_t is = (uint16_t)(gone || !dice(8) ? 0xFFFF : dice(5));
+        bool right = dice(2);
+        memset(mem + a, 0, 0x20);
+        wr16(a, is);
+        wr16(a + 2, is < 5 ? dice(Frames[is]) : 0);
+        wr32(a + 4, dice(0x10000));
+        wr32(a + 8, dice(0x10000));
+        wr16(a + 12, dice(0x100));
+        wr16(a + 14, is == 4 ? 1 + dice(3) : 8 * dice(16));
+        wr32(a + 16, is == 3 ? (right ? 0xCCCC : 0xFFFF3334) : dice(2) ? 0xCCCC : 0x16666);
+        wr16(s + FLAGS, right ? 0x46 : 6);
+        wr16(s + X, dice(2) ? EdgeX[dice(6)] : dice(0x100));
+        wr16(s + Y, dice(2) ? 0xC8 + dice(10) : dice(0xD0));
+        wr16(PART_SPRITES_WERE + 0x30 + 0x10 * i + HIT, By[dice(9)]);
+    }
+}
+
+/* That over a few ticks, likewise. A6 is where the original has a wave's order. */
+static bool test_tank(void)
+{
+    bool ok = true;
+    char name[64];
+    for (uint32_t seed = 0; seed < 4000 && ok; seed++) {
+        setup_tank(seed);
+        for (int t = 0; t < 3 && ok; t++) {
+            snprintf(name, sizeof name, "objects_step, tank, layout %d, tick %d", (int)seed, t);
+            ok &= run(name, 0x04B968, objects_step, OBJECTS_CLOBBER | 1 << 14, false);
+        }
+    }
+    return ok;
+}
+
 /* What's still on the original below the enemies: the kinds' own routines for a frame
    of their animation and for their shots, but those of the kinds in C. Here they only
    store what they're handed: movem.w and movem.l to ENEMY_REGS, then rts. */
 static void stub_shooters(void)
 {
-    static const uint32_t Frame[] = {0x015AEA, 0x015CA4, 0x015EC4, 0x016128,
-                                     0x016486, 0x0165D2, 0x01671E};
-    static const uint32_t Shot[] = {0x0158B4, 0x015D4E, 0x015FC4, 0x015BA0, 0x016220};
+    static const uint32_t Frame[] = {0x015AEA, 0x016128, 0x016486, 0x0165D2, 0x01671E};
+    static const uint32_t Shot[] = {0x0158B4, 0x015FC4, 0x016220};
     size_t frames = sizeof Frame / sizeof *Frame, shots = sizeof Shot / sizeof *Shot;
     for (size_t i = 0; i < frames + shots; i++) {
         bool shot = i >= frames;
@@ -2326,11 +2432,11 @@ static void setup_enemies(uint32_t seed)
     static const uint32_t Hits[] = {0x80210000, 0x80410000};
     Dice = 0x9E3779B9u * (seed + 1);
     /* rounds of the kinds that shoot each their own way, and with doors: 0 for either episode */
-    static const uint8_t Round[][2] = {{1, 4},  {1, 7},  {1, 12}, {1, 14}, {1, 24},
-                                       {2, 31}, {0, 15}, {0, 17}, {0, 20}};
-    uint32_t pick = dice(2) ? dice(9) : 9;
-    uint16_t round = pick < 9 ? Round[pick][1] : 1 + dice(31);
-    uint16_t episode = pick < 9 && Round[pick][0] ? Round[pick][0] : 1 + dice(2);
+    static const uint8_t Round[][2] = {{1, 4}, {1, 7},  {1, 12}, {1, 14}, {1, 24}, {2, 5},
+                                       {2, 7}, {2, 12}, {2, 31}, {0, 15}, {0, 17}, {0, 20}};
+    uint32_t pick = dice(2) ? dice(12) : 12;
+    uint16_t round = pick < 12 ? Round[pick][1] : 1 + dice(31);
+    uint16_t episode = pick < 12 && Round[pick][0] ? Round[pick][0] : 1 + dice(2);
     setup_round(episode, round);
     setup_ground();
     stub_shooters();
@@ -2378,14 +2484,17 @@ static void setup_enemies(uint32_t seed)
     }
     for (uint32_t i = 0; i < 5; i++) { /* the shots */
         uint32_t shot = 0x0F48C2 + 34 * i, s = 0x0F8210 + 16 * i;
-        static const uint16_t Kind[] = {1, 1, 0x8001, 6, 7, 7, 0x8007, 0x8007, 0x10, 0x17, 0, 0};
+        static const uint16_t Kind[] = {1,    1,    0x8001, 6,    7,    7, 0x8007, 0x8007,
+                                        0x10, 0x17, 0x11,   0x11, 0x15, 0, 0};
         static const uint16_t Angle[] = {0,    0x23, 0x24, 0x33, 0x34, 0x3F, 0x40,
                                          0x57, 0x58, 0x7C, 0x7F, 0x80, 0x84, 0xC0};
         static const uint16_t Over[] = {0, 0x1D, 0x1E, 0x1E, 0xFFFF};
         static const uint16_t Edge[] = {0xFFF0, 0xFFF1, 0xFF, 0x100};
         for (uint32_t w = 0; w < 34; w += 2)
             wr16(shot + w, 0);
-        wr16(shot, Kind[dice(12)]);
+        wr16(shot, Kind[dice(15)]);
+        if (rd16(shot) == 0x11) /* a row of three, each slot after the last */
+            s = 0x0F8210 + 48 * i;
         wr16(shot + 2, dice(5)); /* the longest list has four */
         wr32(shot + 4, (dice(2) ? 0xC000u : 0) + dice(0x1000));
         wr32(shot + 8, dice(2) ? 0 : dice(0x10000));
@@ -2463,7 +2572,9 @@ static void setup_enemies(uint32_t seed)
         uint32_t does = rd32(rec + 8) + 4; /* what each thing it can be doing has for a frame */
         uint32_t shoots = rd32(does + 8 * 5);
         bool parts = rd32(does + 8) == 0x016852, flies = shoots == 0x015820;
-        bool throws = shoots == 0x014DF8 || shoots == 0x014FAC || shoots == 0x0154F8;
+        bool throws = shoots == 0x014DF8 || shoots == 0x014FAC || shoots == 0x0154F8 ||
+                      shoots == 0x015CA4 || shoots == 0x015EC4;
+        uint16_t at = shoots == 0x014FAC ? 9 : shoots == 0x015CA4 ? 12 : 8;
         if (parts)
             wr32(a + E_SHOT, dice(4) ? PART_SPRITES + 0x40 * e : 0);
         wr16(a + E_PARTS, 1 + dice(4));
@@ -2472,7 +2583,7 @@ static void setup_enemies(uint32_t seed)
             bool now = dice(2);
             wr16(a + 0x54, 5);
             wr32(a + 0x3C, 0x10000);
-            wr16(a + 0x5A, now ? (shoots == 0x014FAC ? 9 : 8) : frames);
+            wr16(a + 0x5A, now ? at : frames);
             wr32(a + 0x5C, 0x10000);
             if (!parts)
                 wr32(a + E_SHOT,
@@ -3218,6 +3329,7 @@ static const struct {
     {"boss5", test_boss5},
     {"boss6", test_boss6},
     {"boss7", test_boss7},
+    {"tank", test_tank},
     {"enemies", test_enemies},
     {"round", test_demo},
     {"session", test_hiscore_place},

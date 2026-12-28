@@ -4,8 +4,10 @@
 # can be reached, but that milestone 1 does without.
 
 main $232C: left out: the test mode, ticket 09
-main $465C $46A0 $46CA $4778: left out: episode 2's ending and the way between the episodes, ticket 25
-main $12CA0 $12D22 $1AC44 $1AC5E $4EF74 $4EFDE $4FD4C $4FD5A $5672A $58D8C: left out: episode 2's special rounds, ticket 25
+main $465C $46A0 $46CA $4778: left out: episode 2's ending and the way between the episodes, ticket 44
+main $12CA0 $12D22 $4EFDE: left out: episode 2's special round $11, ticket 41
+main $4FD4C $4FD5A $5672A: left out: episode 2's special round $13, ticket 43
+main $1AC44 $4EF74 $58D8C: left out: special round $14, ticket 44
 
 # The flags of the game's other versions, each written once at boot
 main $271A $2C14 $3DD8 $21C5C $25D14: $F0D7A is always 1
@@ -16,7 +18,7 @@ main $1F4BA: the letter $9E is only in the other versions' texts
 main $20698 $206DC $20720 $20760: the story's hand has no spaces to skip in this version's texts
 
 # The score, two digits at a time from the last two
-main $4F02 $4F7A $6594 $7414 $11CD4 $11F02 $13DFC $13E7E: a carry out of the last two digits, but these points end in 00
+main $4F02 $4F7A $6594 $7414 $11CD4 $11F02 $13DFC $13E7E $1842A $1849E $18EA2 $18F26: a carry out of the last two digits, but these points end in 00
 main $4D7B0 $4D820 $5034A $503BA $51182 $511FA $514F0 $51568 $51886 $518FE $54494 $5450C: a carry out of the last two digits, but these points end in 00
 
 # Corrections for a quarter of the sine table that the angle never comes to
@@ -38,8 +40,11 @@ main $2DEC: the demo's rounds are never negative
 main $42C6 $437C: no normal round comes after 31
 main $10F98: a signed word is never above $7FFF
 main $11820 $118EA $17AFE $17B58: no round has drifters, in either table ($17C02, $17C84)
-main $14EFE: the sixth kind's shot never moves sideways
+main $14EFE $15BF0: the sixth kind's shot and kind $15's never move sideways
 main $1588E: the word it tests is a colour, which is never above 15
+main $15DCC: kind $11's shot never moves up or down
+main $18CE2 $18EF6 $18F7A $18FAA: nothing makes a bug one that leaves something
+main $18DA2: a bug's bounce ends at $80
 main $215F6: D6 is always 0 at power-on
 main $25D84: it's only called with the hold on
 main $4C026 $51BE4: a value masked with $F0 is never 1

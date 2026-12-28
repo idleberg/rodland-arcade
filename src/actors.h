@@ -8,7 +8,8 @@
 #define TYPE 0x0 /* negative while it can be touched, and what it is in the low byte */
 #define HIT 0x2  /* the other's type, and a bit from $8000 down for each own box it's in */
 #define BOXES 0x4
-#define FLAGS 0x8 /* bit 6: facing right; the low 4 its colours */
+#define FLAGS 0x8   /* the low 4 its colours */
+#define FACING 0x40 /* of FLAGS: right */
 #define X 0xA
 #define Y 0xC
 #define TILE 0xE /* 0: it isn't there */

@@ -1492,15 +1492,18 @@ static void copy_longs(uint32_t entry, uint32_t from, uint32_t to, uint32_t n)
 #define SPECIAL_GONE_2 0x0F6004u
 #define SPECIAL_SHARE 0x0F5ECAu /* round $13's: how many fives of the slots aren't in use */
 
-/* What a special round has in place of the flowers: episode 1's bosses. The others' are on the
-   original. */
+/* What a special round has in place of the flowers: episode 1's bosses, and episode 2's tank. The
+   others' are on the original. */
 static void special_step(uint16_t special)
 {
     charge(0x04B972, 2 + 54);
     if (rd16(EPISODE) == 2) {
         charge(0x04B9B6, 80);
-        /* left out: episode 2 */
-        call_original_cleared(rd32(0x04B9EE + 4u * (special & 15)), 0x04B9CE);
+        if (special == 0x10)
+            tank_step();
+        else
+            /* left out: episode 2 */
+            call_original_cleared(rd32(0x04B9EE + 4u * (special & 15)), 0x04B9CE);
         charge(0x04B9CE, 10);
         return;
     }

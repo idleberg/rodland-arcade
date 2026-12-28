@@ -1,5 +1,5 @@
-/* What the special rounds have in place of the flowers, so far episode 1's: their
-   bosses and what comes out of them. Charges as in game.c. */
+/* What episode 1's special rounds have in place of the flowers: their bosses and what comes out
+   of them. Episode 2's are in bosses2.c. Charges as in game.c. */
 #include "actors.h"
 #include "game.h"
 
@@ -1450,14 +1450,19 @@ void boss1_step(void)
 /* What there is to draw besides its spout. */
 enum boss2_doing { AT_REST, SPOUTS, STRUCK, DAZED, BEATEN, RECOVERS };
 
-/* $1AC34: how many blows it takes, by the difficulty. Round $14's and the other episode's
-   tests aren't here yet. */
-static uint16_t boss_limit(void)
+/* $1AC34: how many blows it takes, by the difficulty. Round $14's test isn't here yet. */
+uint16_t boss_limit(void)
 {
+    uint32_t round = rd16(SPECIAL_ROUND), limits = 0x01AC7E;
     charge(0x01AC34, 66);
     charge(0x01AC4E, 42);
+    if (rd16(EPISODE) != 1) {
+        charge(0x01AC5E, -2 + 20);
+        limits = 0x01ACBE;
+        round -= 0x10;
+    }
     charge(0x01AC68, 106);
-    return rd16(0x01AC7E + 8u * rd16(SPECIAL_ROUND) + 2u * rd16(DIFFICULTY));
+    return rd16(limits + 8 * round + 2u * rd16(DIFFICULTY));
 }
 
 /* $53F70: a blow, or the time is up. */
