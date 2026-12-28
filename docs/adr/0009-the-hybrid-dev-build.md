@@ -5,3 +5,5 @@ The dev build and the parity runner boot the original from reset on Musashi, ove
 We rejected the Amiga port's approach, stopping at the first untranslated call with the oracle as a separate tool. The top-down order along the master runs would then leave nothing runnable until boot was fully translated. Ticket 03's prototype showed the hybrid's costs. C runs in no time, so it needs cycle charges from the first routine (ADR 0008). C doesn't push or pop, so parity masks the dead stack below each stack pointer. It needs small board stubs: idle inputs, dropped ROM writes, and the sound echo.
 
 Superseded in part by ADR 0011: the sound program runs on a second Musashi in place of the echo stub.
+
+With episode 2 in C (ticket 44), only the test mode is still on Musashi. It calls none of the translated routines, so the hybrid now hands over only the reset and the three interrupts by address, and C calls everything else itself.

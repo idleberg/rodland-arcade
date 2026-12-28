@@ -4,14 +4,12 @@
 # can be reached, but that milestone 1 does without.
 
 main $232C: left out: the test mode, ticket 09
-main $465C $46A0 $46CA $4778: left out: episode 2's ending and the way between the episodes, ticket 44
-main $1AC44 $4EF74 $58D8C: left out: special round $14, ticket 44
 
 # The flags of the game's other versions, each written once at boot
 main $271A $2C14 $3DD8 $21C5C $25D14: $F0D7A is always 1
 main $2732 $3DF0 $173FA: $F3016 is always 0
 main $2814: $F3014 is always 0
-main $458C $4CCE $4CF4 $4D1A $5446 $548C $54B2 $5C6E $6AE8 $21E30: $F3012 is always 0
+main $458C $466A $46D8 $4CCE $4CF4 $4D1A $5446 $548C $54B2 $5C6E $6AE8 $21E30: $F3012 is always 0
 main $1F4BA: the letter $9E is only in the other versions' texts
 main $20698 $206DC $20720 $20760: the story's hand has no spaces to skip in this version's texts
 
@@ -65,6 +63,9 @@ main $55D10: the boss dives from three legs of its way only
 main $56A88 $57980 $57AFE $57CA0: BOSS_DOING is never 0 while these parts are drawn
 main $576D4: the last form's look is 0 to 2 only
 main $57DA8: rocks are due at the stages 0, $C, $18 and $24 only
+main $59118: the last special round has four orbs only
+main $594CC: an orb goes one of four ways only
+main $59616: the angle was just set to $FF if it was 0
 main $5D750: $F5D3A is never 0 while the arms fly
 main $5F034: nothing makes a plane one that leaves something
 

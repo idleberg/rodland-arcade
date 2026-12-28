@@ -121,6 +121,7 @@
 
 #define SPECIAL_ROUND 0x0F3050u
 #define SPECIAL_OVER 0x0F3052u
+#define BOSS_BEATEN_TOO 0x0F3054u /* set with it, once its enemy is beaten */
 /* What the next blow takes off a special round's enemy, with $100 or $200 for whose it is.
    Six words, one each for a boss's parts. */
 #define SPECIAL_HIT 0x0F3056u
@@ -131,6 +132,7 @@
 #define SPECIAL_TIME 0x0F3068u /* ticks left for its bonus, or -1 for no limit */
 /* 1 by a player. Or 1 past a side of the screen, and 2 past the top or the bottom. */
 #define TOUCHED 0x0F593Au
+#define ROCK_HIT 0x0F593Eu /* a rod has touched this rock, or this orb of round $14 */
 /* The words from here to OBJECTS_GONE are 0 at the start of a tick. The first are counts
    of each kind of object, which the original only keeps. */
 #define OBJECT_COUNTS 0x0F58D2u

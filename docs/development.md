@@ -16,7 +16,7 @@ These need MAME (`brew install mame`; set `MAME_BIN` if it's somewhere other tha
 
 `mise run parity <run>` replays the input log on the hybrid dev build, from reset, and compares it with the reference (`tools/parity.c`). At each `SHOT` frame it also draws the picture and compares it with MAME's screenshot, pixel for pixel.
 
-`mise run test` runs parity on `attract` when that reference is there. It also plays the input logs of episode 1, and a whole game to the ending, on the release build and the hybrid, and checks that they're the same at every frame, but for episode 2's code, which only the hybrid's ending shows (`tests/test_release.c`).
+`mise run test` runs parity on `attract` when that reference is there. It also plays the input logs of episode 1, and a whole game to the ending, on the release build and the hybrid, and checks that they're the same at every frame, but for the password for episode 2, which only the hybrid's ending shows, as the release build has that episode switched off (`tests/test_release.c`).
 
 `mise run coverage` replays every run, runs the differential tests, and lists what the port still lacks (`tools/coverage.c`): calls into the emulator, blocks of the original that nothing has run, and those that no input can reach. The reasons for the last are in `re/dead.txt`.
 

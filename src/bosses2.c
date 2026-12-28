@@ -1,6 +1,7 @@
-/* What episode 2's special rounds have in place of the flowers, so far the first four: a tank, its
-   shells, and the bugs that drop in; the alarms, and the planes they call; two robots with their
-   globes; and a brain with two arms of beads. Charges as in game.c. */
+/* What episode 2's special rounds have in place of the flowers: a tank, its shells, and the bugs
+   that drop in; the alarms, and the planes they call; two robots with their globes; a brain with
+   two arms of beads; and the orbs of the last one, which comes after episode 1's ending too.
+   Charges as in game.c. */
 #include "actors.h"
 #include "game.h"
 
@@ -3915,4 +3916,515 @@ void bead_step(uint32_t step, uint32_t a)
         bead_off_arm(a);
     else /* BEAD_BLOWS_UP */
         bead_blows_up(a);
+}
+
+/* The last round's, which comes after either episode's ending: an orb that bounces off the walls,
+   and parts in two after enough of them, until there are four. They're the first of the round's
+   objects, and share the blows they've had. Once they're beaten, each goes to the next middle line
+   of the screen, counterclockwise, and spirals in from there. In the middle they're one again,
+   which blinks, breaks up and flies off. */
+#define ORB_COUNT 4u
+#define ORB_MIDDLE 0x80
+#define ORB_TILES 0x058ED4u
+#define ORB_BLOWS 0x0F5CCCu   /* 2 for each */
+#define ORBS_PARTED 0x0F5E5Au /* how many times */
+/* A word an orb: */
+#define ORB_STUCK 0x0F5E5Cu  /* ticks left after a blow, while no other counts */
+#define ORB_BLINKS 0x0F5E64u /* ticks left after it has parted */
+
+/* What they do, by O_STEP. While one bounces, O_N and O_TICKS count the walls, and O_WHO is the
+   ticks left in the blow's colours. Then O_WHO is its way to the line. In the spiral O_N is the
+   angle, O_DX how far off it is, and O_DY how fast it turns, both 16.16. */
+#define ORB_BOUNCES 0x058E0Au
+#define ORB_LEAVES 0x059394u
+#define ORB_LINES_UP 0x059436u
+#define ORB_SPIRALS 0x05958Eu
+#define ORB_WAITS 0x059708u
+#define ORB_ENDS 0x059820u
+
+enum orb_way { GOES_DOWN, GOES_LEFT, GOES_RIGHT = 0x10, GOES_UP };
+
+static uint32_t orb_index(uint32_t a) { return (a - OBJECTS) / 0x20; }
+
+/* The original's tests for which one it is, from blk and then from next. */
+static void orb_tests(uint32_t blk, unsigned blk_c, uint32_t next, uint32_t a)
+{
+    charge(blk, blk_c);
+    for (uint32_t i = 0; i < orb_index(a); i++)
+        charge(next + 0x0A * i, 2 + 24);
+}
+
+/* $58D8C: the first orb comes in, 80 ticks into the round. */
+void orbs_step(void)
+{
+    uint16_t on = rd16(BOSS_ON);
+    charge(0x058D8C, 126);
+    if (on != 0xFFFF) {
+        charge(0x058D9C, 2 + 30);
+        if ((int16_t)on < 0x50) {
+            charge(0x058DA8, 2 + 26);
+            if (!on) {
+                charge(0x058DB2, 2 + 20);
+                objects_hide_1();
+                charge(0x058DB8, 20);
+                objects_hide_2();
+                charge(0x058DBE, 20);
+                wr16(0x0F5D56, 0); /* nothing in this round reads it */
+            }
+            charge(0x058DC4, 30);
+            add16(BOSS_ON, 1);
+        } else {
+            uint32_t a = object(0);
+            charge(0x058DCE, 148);
+            wr16(a, 0xFFFF);
+            wr32(a + O_STEP, ORB_BOUNCES);
+            wr32(a + O_DX, 0u - 0x10000);
+            wr32(a + O_DY, 0x28000);
+            wr16(a + O_X, ORB_MIDDLE);
+            wr16(a + O_Y, 0x20);
+            wr16(BOSS_ON, 0xFFFF);
+        }
+    }
+    charge(0x058E04, 116);
+}
+
+/* $58FE6: the blow's colours, those it blinks in, or its own. */
+static void orb_colours(uint32_t a, uint32_t s)
+{
+    static const struct {
+        uint32_t blk, blinks, own;
+    } Orb[ORB_COUNT] = {{0x05903A, 0x059058, 0x059060},
+                        {0x059068, 0x059086, 0x05908E},
+                        {0x059096, 0x0590B4, 0x0590BC},
+                        {0x0590C4, 0x0590E0, 0x0590E8}};
+    uint32_t i = orb_index(a), n = i, blinks = ORB_BLINKS + 2 * i;
+    charge(0x058FE6, 34);
+    if (rd32(a + O_STEP) == ORB_BOUNCES) {
+        charge(0x058FF2, 2 + 22);
+        if (rd16(a + O_WHO)) {
+            charge(0x058FFA, 2 + 46);
+            add16(a + O_WHO, 0xFFFF);
+            if (rd16(a + O_WHO) & 8) {
+                charge(0x05900A, 2 + 32);
+                wr16(s + FLAGS, 0xC);
+                return;
+            }
+        }
+    }
+    orb_tests(0x059012, 24, 0x05901C, a);
+    charge(Orb[i].blk, 26);
+    if (rd16(blinks)) {
+        charge(Orb[i].blk + 0x0A, 2 + 54);
+        add16(blinks, 0xFFFF);
+        if (!(rd16(blinks) & 8)) {
+            charge(Orb[i].blinks, (i == 3 ? -2 : 2) + 32);
+            wr16(s + FLAGS, 0xD);
+            return;
+        }
+        if (i == 3) /* a slip of the original's: it has the first one's here */
+            n = 0;
+    }
+    charge(Orb[n].own, 32);
+    wr16(s + FLAGS, (uint16_t)(8 + n));
+}
+
+/* $59142: ORB_STUCK goes down. False once it's over. */
+static bool orb_stuck(uint32_t a)
+{
+    static const uint32_t Blk[ORB_COUNT] = {0x05916E, 0x059182, 0x059196, 0x0591AA};
+    uint32_t i = orb_index(a), stuck = ORB_STUCK + 2 * i;
+    orb_tests(0x059142, 28, 0x05914E, a);
+    charge(Blk[i], 26);
+    if (!rd16(stuck)) {
+        charge(0x05916C, 16);
+        return false;
+    }
+    charge(Blk[i] + 0x08, -2 + 44);
+    add16(stuck, 0xFFFF);
+    return true;
+}
+
+/* $591BE: the newest one parts after enough walls, and the other half goes back the way it came. */
+static void orb_parts(uint32_t a)
+{
+    static const struct {
+        uint32_t newest, blk, parts;
+        uint16_t walls;
+        int extra;
+    } Part[ORB_COUNT - 1] = {{0, 0x0591EC, 0x0591F8, 0x18, 0},
+                             {0x059246, 0x05924E, 0x05925A, 8, -2},
+                             {0x0592AA, 0x0592B4, 0x0592C2, 8, 2}};
+    uint32_t n = rd16(ORBS_PARTED);
+    charge(0x0591BE, 54);
+    for (uint32_t i = 0; i < 2 && i < n; i++)
+        charge(0x0591CE + 0x0C * i, 2 + 30);
+    if (n < ORB_COUNT - 1) {
+        if (n) /* the first is alone, and isn't tested for */
+            charge(Part[n].newest, 24);
+        if (!n || a == object(n)) {
+            charge(Part[n].blk, (unsigned)(Part[n].extra + 26));
+            if ((int16_t)rd16(a + O_N) >= Part[n].walls) {
+                uint32_t b = object(n + 1);
+                charge(Part[n].parts, 250);
+                wr16(b, 0xFFFF);
+                wr32(b + O_STEP, ORB_BOUNCES);
+                wr32(b + O_DX, 0u - rd32(a + O_DX));
+                wr32(b + O_DY, 0u - rd32(a + O_DY));
+                wr16(b + O_X, rd16(a + O_X));
+                wr16(b + O_Y, rd16(a + O_Y));
+                wr16(b + O_N, 0);
+                wr16(ORB_BLINKS + 2 * n, 0x20);
+                wr16(ORB_BLINKS + 2 * n + 2, 0x20);
+                add16(ORBS_PARTED, 1);
+            } else
+                charge(Part[n].blk + 0x0A, 2 + 10);
+        }
+    }
+    charge(0x0591E6, (n < ORB_COUNT - 1 ? 0 : 2) + 44);
+}
+
+/* It turns, with the frame's step at blk. */
+static void orb_turns(uint32_t blk, unsigned tile_c, uint32_t a, uint32_t s)
+{
+    animate(blk, a, 2, 6);
+    charge(blk + 0x1A, tile_c);
+    wr16(s + TILE, frame_tile(ORB_TILES, a));
+}
+
+/* $58EE0, off a wall. Every twelfth one swaps how fast it goes along and how fast up or down. */
+static void orb_off_wall(uint32_t a)
+{
+    uint16_t at = rd16(TOUCHED);
+    charge(0x058EF0, 2 + 50);
+    add16(a + O_N, 1);
+    add16(a + O_TICKS, 1);
+    charge(0x059312, 26);
+    if (rd16(a + O_TICKS) == 12) {
+        uint32_t dx = rd32(a + O_DX);
+        charge(0x05931C, 2 + 26);
+        wr16(a + O_TICKS, 0);
+        charge(0x059382, 80);
+        wr32(a + O_DX, rd32(a + O_DY));
+        wr32(a + O_DY, dx);
+    } else
+        charge(0x05933C, 16);
+    charge(0x058EFC, 38);
+    if (at & 1) {
+        charge(0x058F0C, 2 + 24);
+        wr32(a + O_DX, 0u - rd32(a + O_DX));
+    }
+    charge(0x058F10, 18);
+    if (at & 2) {
+        charge(0x058F18, 2 + 68);
+        wr32(a + O_DY, 0u - rd32(a + O_DY));
+    }
+    charge(0x058F32, 16);
+}
+
+/* And after a blow, which sends it back. */
+static void orb_struck(uint32_t a)
+{
+    uint32_t i = orb_index(a);
+    charge(0x058F44, -2 + 42);
+    wr32(a + O_DX, 0u - rd32(a + O_DX));
+    orb_tests(0x0590F0, 24, 0x0590FA, a);
+    charge(0x05911A + 0x0A * i, 36);
+    wr16(ORB_STUCK + 2 * i, 0x30);
+    charge(0x058F4C, 120);
+    wr16(a + O_WHO, 0x10);
+    add16(ORB_BLOWS, 2);
+    wr16(SPECIAL_HIT, 0);
+    wr16(BLOW_LANDED, 0);
+    uint16_t limit = boss_limit();
+    charge(0x058F74, 26);
+    if ((int16_t)limit <= (int16_t)rd16(ORB_BLOWS)) {
+        charge(0x058F7C, -2 + 310);
+        for (uint32_t k = 0; k < ORB_COUNT; k++) {
+            wr32(object(k) + O_STEP, ORB_LEAVES);
+            wr16(OBJECT_SPRITES + 16 * k + TYPE, 0);
+        }
+        wr16(SOUND_REQUEST, 0xFF);
+    }
+    charge(0x058F32, 16);
+}
+
+/* $58E0A: it bounces off the walls till the blows have beaten it. */
+static void orb_bounces(uint32_t a, uint32_t s)
+{
+    charge(0x058E0A, 46);
+    add16(OBJECTS_DRAWN, 1);
+    if (!rd16(a + O_WHO)) {
+        charge(0x058E1A, 2 + 18);
+        rock_touched(a);
+        charge(0x058E1E, 26);
+        if (rd16(ROCK_HIT)) {
+            charge(0x058E28, 2 + 20);
+            charge(0x04D882, 22);
+            object_points(a, 0x100);
+        }
+    }
+    charge(0x058E2E, 54);
+    wr16(s + TYPE, 0x8071);
+    wr32(s + BOXES, 0x020916);
+    orb_colours(a, s);
+    charge(0x058E3E, 166);
+    add32(a + O_X, rd32(a + O_DX));
+    add32(a + O_Y, rd32(a + O_DY));
+    place(a, s);
+    orb_turns(0x058E6A, 116, a, s);
+    wr16(s + FLAGS, rd16(s + FLAGS) | 0x10);
+    wr16(a, rd16(OBJECTS_DRAWN));
+    orb_parts(a);
+    charge(0x058EA6, 10);
+    charge(0x058EE0, 20);
+    touch_sides(a);
+    charge(0x058EE6, 26);
+    if (rd16(TOUCHED)) {
+        orb_off_wall(a);
+        return;
+    }
+    charge(0x058F34, 18);
+    bool stuck = orb_stuck(a);
+    charge(0x058F38, 14);
+    if (!stuck) {
+        charge(0x058F3C, -2 + 26);
+        if (rd16(ROCK_HIT)) {
+            orb_struck(a);
+            return;
+        }
+    }
+    charge(0x058ED2, 16);
+}
+
+/* $59394: beaten, it turns to where it has to go. It isn't drawn this once. */
+static void orb_leaves(uint32_t a)
+{
+    bool right = (int16_t)rd16(a + O_X) > ORB_MIDDLE, low = (int16_t)rd16(a + O_Y) > ORB_MIDDLE;
+    uint32_t dx = 0, dy = 0;
+    enum orb_way way;
+    charge(0x059394, 42);
+    charge(right ? 0x0593A2 : 0x0593EC, (right ? 2 : 0) + 26);
+    if (low) {
+        charge(right ? 0x0593AC : 0x0593F6, 2 + 104);
+        way = right ? GOES_UP : GOES_RIGHT;
+    } else {
+        charge(right ? 0x0593CC : 0x059416, 104);
+        way = right ? GOES_LEFT : GOES_DOWN;
+    }
+    if (way == GOES_RIGHT || way == GOES_LEFT)
+        dx = way == GOES_RIGHT ? 0x10000 : 0u - 0x10000;
+    else
+        dy = way == GOES_DOWN ? 0x10000 : 0u - 0x10000;
+    wr16(a + O_WHO, (uint16_t)way);
+    wr32(a + O_DX, dx);
+    wr32(a + O_DY, dy);
+    wr32(a + O_STEP, ORB_LINES_UP);
+}
+
+/* $594A4: whether it's on its line. The spiral starts there. */
+static bool orb_on_line(uint32_t a)
+{
+    static const struct {
+        uint16_t way, angle;
+        uint32_t blk, line, off; /* what's to be in the middle, and what says how far off it is */
+    } Way[4] = {{GOES_DOWN, 0x80, 0x0594CE, O_Y, O_X},
+                {GOES_LEFT, 0xC0, 0x05952E, O_X, O_Y},
+                {GOES_RIGHT, 0x40, 0x05955E, O_X, O_Y},
+                {GOES_UP, 0xFF, 0x0594FE, O_Y, O_X}};
+    uint32_t n = 0;
+    charge(0x0594A4, 26);
+    while (n < 3 && rd16(a + O_WHO) != Way[n].way)
+        charge(0x0594A4 + 0x0A * ++n, 2 + 26);
+    charge(Way[n].blk, 26);
+    bool there = rd16(a + Way[n].line) == ORB_MIDDLE;
+    if (there) {
+        bool before = n < 2; /* it's left of the middle, or above it */
+        uint32_t off = rd32(a + Way[n].off) - (ORB_MIDDLE << 16);
+        charge(Way[n].blk + 0x0A, 2 + (before ? 118 : 120));
+        wr32(a + O_STEP, ORB_SPIRALS);
+        wr16(a + O_N, Way[n].angle);
+        wr32(a + O_DX, before ? 0u - off : off);
+        wr32(a + O_DY, 0);
+    }
+    charge(Way[n].blk + 0x2E, 16);
+    return there;
+}
+
+/* $59436: beaten, it goes to a middle line of the screen. */
+static void orb_lines_up(uint32_t a, uint32_t s)
+{
+    charge(0x059436, 18);
+    orb_colours(a, s);
+    charge(0x05943A, 18);
+    bool there = orb_on_line(a);
+    charge(0x05943E, 18);
+    if (!there) {
+        charge(0x059446, 2 + 80);
+        add32(a + O_Y, rd32(a + O_DY));
+        add32(a + O_X, rd32(a + O_DX));
+    }
+    charge(0x059456, 86);
+    place(a, s);
+    orb_turns(0x059472, 82, a, s);
+}
+
+/* Where it is along one axis, by its angle's sine or cosine: the original has blk for one that's
+   below 0. */
+static uint32_t orb_at(uint32_t blk, uint32_t a, uint32_t d)
+{
+    bool below = d & 0xF0000000;
+    charge(below ? blk : blk + 0x12, below ? 2 + 38 : 32);
+    d = swing_times(d, rd16(a + O_DX));
+    if (below)
+        charge(blk + 0x0C, 16);
+    return d + (ORB_MIDDLE << 16);
+}
+
+/* $5958E: it spirals in to the middle, faster and faster. */
+static void orb_spirals(uint32_t a, uint32_t s)
+{
+    charge(0x05958E, 38);
+    wr16(SOUND_REQUEST, 0x33A);
+    orb_colours(a, s);
+    charge(0x05959A, 34);
+    uint16_t angle = rd16(a + O_N) & 0xFF;
+    if (!angle) {
+        charge(0x0595A8, 2 + 16);
+        wr16(a + O_N, 0xFF); /* already for the y, but not for the x */
+    }
+    charge(0x0595AE, 74);
+    if (angle >= 0x80) {
+        charge(0x0595C4, -2 + 16);
+        angle = 0x100 - angle;
+    }
+    charge(0x0595CC, 94);
+    wr32(a + O_X, orb_at(0x0595E2, a, cosine(angle)));
+    charge(0x0595FE, 66);
+    charge(0x05961C, 78);
+    uint32_t d = sine(0x059634, rd16(a + O_N));
+    charge(0x059644, 94);
+    wr32(a + O_Y, orb_at(0x05965A, a, d));
+    charge(0x059676, 90);
+    add32(a + O_DX, 0u - 0x4000);
+    if ((int16_t)rd16(a + O_DX) <= 0) {
+        charge(0x059692, 2 + 72);
+        wr32(a + O_STEP, ORB_WAITS);
+        wr32(a + O_X, ORB_MIDDLE << 16);
+        wr32(a + O_Y, ORB_MIDDLE << 16);
+    }
+    charge(0x0596AA, 146);
+    add32(a + O_DY, 0x2000);
+    wr16(a + O_N, rd16(a + O_N) - rd16(a + O_DY));
+    place(a, s);
+    orb_turns(0x0596D6, 82, a, s);
+}
+
+/* $59708: in the middle, till all four are. */
+static void orb_waits(uint32_t a, uint32_t s)
+{
+    uint16_t at = 0;
+    charge(0x059708, 18);
+    orb_colours(a, s);
+    charge(0x05970C, 86);
+    place(a, s);
+    orb_turns(0x059728, 228, a, s);
+    for (uint32_t i = 0; i < ORB_COUNT; i++)
+        at |= rd16(object(i) + O_X) | rd16(object(i) + O_Y);
+    if (at != ORB_MIDDLE) {
+        charge(0x059798, 2 + 16);
+        return;
+    }
+    /* whether each player is there, to no end */
+    charge(0x05979A, 34);
+    charge(0x0597A8, (rd16(PLAYER_SPRITES + TILE) ? 2 : 0) + 34);
+    charge(0x0597B6, (rd16(PLAYER_SPRITES + 16 + TILE) ? 2 : 0) + 416);
+    for (uint32_t i = 0; i < ORB_COUNT; i++) {
+        uint32_t b = object(i);
+        wr32(b + O_STEP, ORB_ENDS);
+        wr16(b + O_TICKS, 0);
+        wr32(b + O_DX, 0);
+        wr32(b + O_DY, 0);
+    }
+}
+
+/* $59820: it blinks, breaks up in six pictures, and flies off in two more. The first one ends the
+   round for all. */
+static void orb_ends(uint32_t a, uint32_t s)
+{
+    static const struct {
+        uint16_t until, colours;
+    } Turns[3] = {{0x40, 8}, {0x80, 0xD}, {0x90, 8}};
+    charge(0x059820, 178);
+    add32(a + O_Y, rd32(a + O_DY));
+    add32(a + O_X, rd32(a + O_DX));
+    place(a, s);
+    add16(a + O_TICKS, 1);
+    int16_t ticks = (int16_t)rd16(a + O_TICKS);
+    uint32_t n = 0, look = 0;
+    while (n < 3 && ticks >= Turns[n].until)
+        if (++n < 3)
+            charge(0x059844 + 0x0A * n, 2 + 26);
+    if (n == 3) {
+        charge(0x059862, 2 + 42);
+        wr16(s + FLAGS, 8);
+        while (look < 6 && ticks >= 0x94 + 4 * (int)look)
+            if (++look < 6)
+                charge(0x059868 + 0x0A * look, 2 + 26);
+        if (look == 6) {
+            charge(0x0598A4, 2 + 26);
+            if (ticks == 0xA8) {
+                charge(0x0598AE, 2 + 20);
+                wr16(SOUND_REQUEST, 0x224);
+            }
+            charge(0x0598B6, 50);
+            wr32(a + O_DY, 0u - 0x30000);
+            if (ticks >= 0xB0) {
+                look = 7;
+                charge(0x0598C8, 2 + 26);
+            }
+        }
+        if (ticks < 0xF0) {
+            charge(0x05991E + 0x0A * look, 26);
+            wr16(s + TILE, (uint16_t)(0xD00 + 4 * look));
+            add16(a + O_CLOCK, 1);
+            charge(0x0599A4, 32);
+            return;
+        }
+        charge(0x0598D2, 2 + 136);
+        for (uint32_t i = 0; i < ORB_COUNT; i++)
+            wr16(object(i), 0);
+        wr16(SPECIAL_OVER, 1);
+        wr16(BOSS_BEATEN_TOO, 1);
+        n = 0;
+    }
+    charge(n == 1 ? 0x059914 : 0x05990A, 26);
+    wr16(s + FLAGS, Turns[n].colours);
+    charge(0x05996E, 30);
+    orb_turns(0x05997A, 50, a, s);
+    charge(0x0599A4, 32);
+}
+
+/* The last round's objects are its orbs, and nothing else. Returns where the next sprite goes. */
+uint32_t orb_step(uint32_t step, uint32_t a, uint32_t s)
+{
+    switch (step) {
+    case ORB_BOUNCES:
+        orb_bounces(a, s);
+        break;
+    case ORB_LEAVES:
+        orb_leaves(a);
+        return s;
+    case ORB_LINES_UP:
+        orb_lines_up(a, s);
+        break;
+    case ORB_SPIRALS:
+        orb_spirals(a, s);
+        break;
+    case ORB_WAITS:
+        orb_waits(a, s);
+        break;
+    default: /* ORB_ENDS */
+        orb_ends(a, s);
+    }
+    return s + 16;
 }

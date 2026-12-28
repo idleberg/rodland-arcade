@@ -77,8 +77,8 @@ void player2_clear(void) { player_clear(0x00E5AA, 0x0F8450, 0x0F41A4, 0xFFFD); }
 
 /* The text scenes, through the table at $217F2: pages of text, typed a character at
    a time over a picture. Scene 0 is attract's story, 1 and 6 start a game, in episode
-   1 and 2, 5 is episode 1's ending, and the others come between its rounds. Episode 2's
-   ending and what comes after either, 12 on, are on the original. */
+   1 and 2, 5 and 12 are their endings, and those before each come between its rounds. If the
+   episode was chosen with the code, 13 comes before the last special round, and 14 after it. */
 #define STORY_SCENE 0x0F6382u /* the scene's offset in the tables */
 #define STORY_PAGES 0x0F6384u
 #define STORY_TICKS 0x0F6386u /* on this page */
@@ -93,15 +93,18 @@ void player2_clear(void) { player_clear(0x00E5AA, 0x0F8450, 0x0F41A4, 0xFFFD); }
 #define STORY_TYPE_SHIFT 0x0F6398u
 #define STORY_ANIM_MASK 0x0F639Au
 #define STORY_ANIM_SHIFT 0x0F639Cu
+#define ROLL_ON 0x0F639Eu /* the staff roll, in place of scene 14's last page */
+#define ROLL_TICKS 0x0F63A0u
 
 static const struct {
     uint32_t entry, colours;
     uint8_t pages;
-} Story[12] = {
+} Story[15] = {
     {0x021832, 0x023AD2, 4}, {0x02185C, 0x023AD2, 3}, {0x021886, 0x023AD2, 1},
     {0x0218B0, 0x023CD2, 3}, {0x0218EC, 0x023CD2, 2}, {0x021916, 0x023CD2, 4},
     {0x02196E, 0x023ED2, 4}, {0x021998, 0x023ED2, 1}, {0x0219C2, 0x023ED2, 2},
     {0x0219EC, 0x023ED2, 6}, {0x021A16, 0x023ED2, 2}, {0x021A40, 0x0240D2, 4},
+    {0x021A94, 0x0240D2, 6}, {0x021AEC, 0x0240D2, 4}, {0x021B40, 0x0240D2, 4},
 };
 
 /* The scene's and page's entry in the table of tables at table. */
@@ -184,19 +187,20 @@ static bool story_next_page(void)
     return done;
 }
 
-/* The rest of $21916, the ending: its last page is left out if the game goes on to the other
-   episode. Under that page's picture, the code that chooses the other episode comes up
-   after a while, if this build has that. Returns the page's colours. */
-static uint32_t story_ending(void)
+/* The rest of $21916 and $21A94, the two endings: the last page is left out if the episode was
+   chosen with the code, as the game goes on then. Under that page's picture, the code that chooses
+   the other episode comes up after a while, if this build has that. Returns the page's colours. */
+static uint32_t story_ending(bool one)
 {
+    uint16_t last = one ? 3 : 5;
     if (rd16(OTHER_EPISODE)) {
-        charge(0x02192E, -2 + 20);
-        wr16(STORY_PAGES, 3);
+        charge(one ? 0x02192E : 0x021AC2, -2 + 20);
+        wr16(STORY_PAGES, last);
     }
-    charge(0x021936, 82);
-    if (rd16(STORY_PAGE) != 3)
-        return Story[5].colours;
-    charge(0x021958, 2 + 42);
+    charge(one ? 0x021936 : 0x021ACA, one ? 82 : 30);
+    if (rd16(STORY_PAGE) != last)
+        return Story[one ? 5 : 12].colours;
+    charge(one ? 0x021958 : 0x021AD6, 2 + 42);
     if (rd16(STORY_HOLD) == 0x140) {
         charge(0x022136, 42);
         charge(0x022146, -2 + 8);
@@ -213,8 +217,118 @@ static uint32_t story_ending(void)
         }
         charge(0x022190, 4 + 10);
     } else
-        charge(0x02196A, 2 + 10);
+        charge(one ? 0x02196A : 0x021AE8, 2 + 10);
     return 0x0242D2;
+}
+
+/* The picture beside the names: 10 columns of 6 rows on layer 1. */
+static void roll_picture(uint32_t blk, uint32_t src)
+{
+    for (uint32_t c = 0; c < 10; c++) {
+        charge(blk, 142);
+        for (uint32_t r = 0; r < 6; r++, src += 2)
+            wr16(SCROLL1_RAM + 0x26 + 2 * c + 0x20 * r, rd16(src));
+    }
+}
+
+/* All of the names on layer 3, below the screen: a list for each column, with how far down it
+   starts and then its tiles. */
+static void roll_names(void)
+{
+    uint32_t col = 0x099400, src;
+    for (uint32_t list = 0x027E12;; list += 4) {
+        charge(0x022276, 36);
+        src = rd32(list);
+        if (src == 0xFFFFFFFF)
+            return;
+        charge(0x022280, -2 + 40);
+        col += 2;
+        if (col == 0x099440) {
+            charge(0x02228E, -2 + 12);
+            col = 0x09A400;
+        }
+        charge(0x022294, 12);
+        uint32_t dst = col + (uint32_t)(int16_t)rd16(src);
+        for (;; dst += 0x40) {
+            charge(0x022298, 26);
+            src += 2;
+            if (rd16(src) == 0xFFFF)
+                break;
+            charge(0x0222A0, -2 + 26);
+            wr16(dst, rd16(src));
+        }
+    }
+}
+
+/* $22194: a tick of the staff roll. The names go up a line every other tick, past four pictures,
+   and once they're through, the rest of the page's hold runs out. */
+static void staff_roll(void)
+{
+    unsigned extra = 0;
+    charge(0x022194, 30);
+    if (!rd16(ROLL_ON)) {
+        charge(0x0221A0, 2 + 44);
+        wr16(ROLL_ON, 1);
+        for (uint32_t i = 0; i < 0x200; i += 4) {
+            charge(0x0221B4, 22);
+            wr32(SCROLL2_RAM + i, 0);
+        }
+        charge(0x0221BA, 4 + 88);
+        queue_palette(0, 0x0244D2);
+        uint32_t src = 0x024AB2;
+        for (uint32_t c = 0; c < 16; c++) {
+            for (uint32_t r = 0; r < 16; r++, src += 2) {
+                if (r % 4 == 0)
+                    charge(0x0221E0, 90);
+                wr16(SCROLL1_RAM + 2 * c + 0x20 * r, rd16(src));
+            }
+            charge(0x0221FC, 4 + 26);
+        }
+        charge(0x022208, 4 + 36);
+        roll_picture(0x02221A, 0x0248D2);
+        charge(0x022248, 4 + 116);
+        wr16(ROLL_TICKS, 0);
+        queue_palette(2, 0x0246D2);
+        wr16(0x0F0016, 0x13); /* layer 3's flags, as in scroll_home */
+        roll_names();
+    }
+    charge(0x0222A8, 62);
+    add16(ROLL_TICKS, 1);
+    uint16_t ticks = rd16(ROLL_TICKS);
+    if (!(ticks & 1)) {
+        charge(0x0222BE, -2 + 50);
+        add16(0x0F002C, 1); /* and its y */
+        if (rd16(0x0F002C) >= 0x240) {
+            charge(0x02232A, 20);
+            add16(STORY_HOLD, 0xFFFF);
+            charge(0x022330, 16);
+            return;
+        }
+        extra = 2;
+    }
+    charge(0x0222D0, extra + 18);
+    bool shows = ticks & 0x1FF;
+    if (shows) {
+        charge(0x0222D8, 2 + 36);
+        shows = ticks < 0x400;
+    }
+    if (!shows) {
+        charge(0x022330, 16);
+        return;
+    }
+    charge(0x0222E0, -2 + 62);
+    roll_picture(0x0222FA, rd32(0x022332 + (ticks >> 6 & 0xC)));
+    charge(0x022328, 4 + 16);
+}
+
+/* The page has an animated picture. */
+static void story_animated(uint32_t blk, uint16_t mask, uint16_t shift)
+{
+    charge(blk, 2 + 90);
+    wr16(STORY_DRAWN, 0);
+    wr16(STORY_MOUTH, 1);
+    wr16(STORY_ANIM_MASK, mask);
+    wr16(STORY_ANIM_SHIFT, shift);
 }
 
 /* $217DC for scene 0, and each of the others where the original has it: starts scene
@@ -224,23 +338,36 @@ bool story_step(unsigned n, bool start)
 {
     if (!n)
         charge(0x0217DC, 64);
-    bool ending = n == 5;
-    charge(Story[n].entry, ending ? 66 : n == 3 || n == 11 ? 122 : 102);
+    bool one = n == 5, tests_page = n == 3 || n == 11 || n > 12;
+    charge(Story[n].entry, one ? 66 : n == 12 ? 118 : tests_page ? 122 : 102);
     wr16(STORY_SCENE, (uint16_t)(4 * n));
     wr16(STORY_PAGES, Story[n].pages);
-    wr16(STORY_TYPE_MASK, ending ? 15 : 7);
-    wr16(STORY_TYPE_SHIFT, ending ? 3 : 2);
-    uint32_t colours = ending ? story_ending() : Story[n].colours;
-    if (rd16(STORY_PAGE) == 1) { /* the second page of these two is different */
-        if (n == 3) {
-            charge(0x0218E2, 2 + 22);
-            colours = 0x023AD2;
-        } else if (n == 11) {
-            charge(0x021A72, 2 + 90);
-            wr16(STORY_DRAWN, 0);
-            wr16(STORY_MOUTH, 1);
-            wr16(STORY_ANIM_MASK, 6);
-            wr16(STORY_ANIM_SHIFT, 1);
+    wr16(STORY_TYPE_MASK, one ? 15 : 7);
+    wr16(STORY_TYPE_SHIFT, one ? 3 : 2);
+    uint32_t colours = one || n == 12 ? story_ending(one) : Story[n].colours;
+    uint16_t page = rd16(STORY_PAGE);
+    if (n == 3 && page == 1) {
+        charge(0x0218E2, 2 + 22);
+        colours = 0x023AD2;
+    } else if (n == 11 && page == 1)
+        story_animated(0x021A72, 6, 1);
+    else if (n == 13 && page < 3)
+        story_animated(0x021B1E, 0xC, 0);
+    else if (n == 14 && page < 2) {
+        charge(0x021B92, 70);
+        wr16(ROLL_ON, 0);
+        wr16(STORY_ANIM_MASK, 0xC); /* no page of this scene is animated */
+        wr16(STORY_ANIM_SHIFT, 0);
+    } else if (n == 14) {
+        charge(0x021B70, -2 + 30);
+        if (page >= 3) {
+            charge(0x021B7C, 2 + 42);
+            colours = 0x0242D2;
+            if (rd16(STORY_HOLD) == 0xC0) {
+                staff_roll();
+                return false;
+            }
+            charge(0x021B8E, 2 + 10);
         }
     }
     charge(0x021BAC, 26);
@@ -877,9 +1004,7 @@ void attract_demo(void)
     charge(0x002DC0, 20);
     objects_step();
     charge(0x002DC6, 20);
-    push_return(0x002DCC); /* some kinds' own frames are still on the original */
     enemies_step();
-    pop_return();
     charge(0x002DCC, 20);
     collisions_step();
     charge(0x002DD2, 20);
@@ -912,8 +1037,7 @@ static void attract_start(unsigned extra)
     wr32(MAP3, 0);
     wr16(ATTRACT_STATE, 0);
     wr16(ATTRACT_TICKS, 0);
-    /* left out: episode 2's ending, which game_session hands back to the original */
-    call_original(0x003D06, 0x0024B6);
+    game_session(GAME_START);
     charge(0x0024B6, 56);
     wr16(EPISODE, 1);
     if (!(rd16(IO_DSW) & 0x10)) {
@@ -995,9 +1119,7 @@ void attract_loop(void)
             attract_title();
             break;
         case 2:
-            push_return(0x0024FA);
             attract_demo();
-            pop_return();
             break;
         default:
             attract_hiscores();

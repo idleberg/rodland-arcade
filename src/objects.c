@@ -287,12 +287,47 @@ static uint16_t touch_out(int16_t x, int16_t y)
     return 0;
 }
 
+/* TOUCHED for the sides in special round $14, further in, where it's also put back on them. In a
+   corner it's both. */
+static uint16_t touch_walls(uint32_t a, int16_t x, int16_t y)
+{
+    uint16_t at = 0;
+    charge(0x04EF74, 26);
+    bool left = x < 8, right = false, top = y < 0x18;
+    if (!left) {
+        charge(0x04EF7E, 2 + 26);
+        right = x >= 0xF8;
+    }
+    if (left || right) {
+        charge(left ? 0x04EF9E : 0x04EFAE, 50);
+        wr16(a + O_X, left ? 8 : 0xF8);
+        at = 1;
+    }
+    charge(0x04EF88, (at ? 0 : 2) + 26);
+    if (!top) {
+        charge(0x04EF92, 2 + 26);
+        if (y < 0xD8) {
+            charge(0x04EF9C, 2 + 10);
+            charge(0x04EF56, 10);
+            return at;
+        }
+    }
+    charge(top ? 0x04EFBE : 0x04EFCE, 50);
+    wr16(a + O_Y, top ? 0x18 : 0xD8);
+    return at | 2;
+}
+
 /* $4EF0A: TOUCHED for the sides of the screen. */
 void touch_sides(uint32_t a)
 {
     int16_t x = (int16_t)rd16(a + O_X), y = (int16_t)rd16(a + O_Y);
     unsigned at = 0;
     charge(0x04EF0A, 114);
+    if (rd16(SPECIAL_ROUND) == 0x14) {
+        wr16(TOUCHED, touch_walls(a, x, y));
+        charge(0x04EF6E, 84);
+        return;
+    }
     charge(0x04EF22, 2 + 30);
     if (rd16(SPECIAL_ROUND) == 0x11) {
         wr16(TOUCHED, touch_out(x, y));
@@ -1153,13 +1188,12 @@ static uint32_t split_step(enum split k, uint32_t a, uint32_t s)
     return drawn(a, s, Split[k].count);
 }
 
-/* $4BDB2's call through O_STEP, for the i'th object: what it's doing. Returns where
-   the next sprite goes. Those of the bosses in episode 1 are in bosses.c, and of the others the
-   first's round has only the ball, the second's the ricochet, and the third's and the sixth's the
-   rocket. Of the other episode's, those in bosses2.c are the second round's and the fourth's. The
-   first and the third have none, and the last one's go to the original, whose branches for them
-   aren't here. */
-static uint32_t object_step(uint32_t i, uint32_t a, uint32_t s)
+/* $4BDB2's call through O_STEP: what the object is doing. Returns where the next sprite goes. The
+   bosses' own in episode 1 are in bosses.c, and of those here the first one's round has only the
+   ball, the second's the ricochet, and the third's and the sixth's the rocket: the others' branches
+   for a special round are left out. The other episode's are in bosses2.c: the first round and the
+   third have none. */
+static uint32_t object_step(uint32_t a, uint32_t s)
 {
     uint32_t step = rd32(a + O_STEP);
     uint16_t special = rd16(SPECIAL_ROUND);
@@ -1171,12 +1205,9 @@ static uint32_t object_step(uint32_t i, uint32_t a, uint32_t s)
         bead_step(step, a);
         return s;
     }
-    bool ball = step == 0x04C5A4 || step == 0x04C608 || step == 0x04CA54;
-    bool ricochet = step == 0x04CB16 || step == 0x04CC18 || step == 0x04CD7C;
-    bool rocket = step == 0x051B78 || step == 0x051BEA || step == 0x04C1B4;
-    bool own = (special == 1 && ball) || (special == 2 && ricochet) ||
-               ((special == 3 || special == 6) && rocket);
-    switch (!special || own ? step : 0) {
+    if (special == 0x14)
+        return orb_step(step, a, s);
+    switch (step) {
     case 0x04BDC4:
         return letter_step(a, s);
     case 0x04BFB4:
@@ -1237,9 +1268,8 @@ static uint32_t object_step(uint32_t i, uint32_t a, uint32_t s)
     case 0x04DB04:
     case 0x04DBB4:
         return points_step((step - 0x04D8F4) / 0xB0, a, s);
-    default:
-        /* left out: episode 2 */
-        return call_original_object(step, 0x04BDBC, (uint16_t)i, a, s);
+    default: /* there are no others */
+        return s;
     }
 }
 
@@ -1523,8 +1553,8 @@ static void copy_longs(uint32_t entry, uint32_t from, uint32_t to, uint32_t n)
     charge(entry + 0x18, -2 + 16);
 }
 
-/* What a special round has in place of the flowers: episode 1's bosses, and episode 2's tank,
-   alarms, robots and brain. The last one's is on the original. */
+/* What a special round has in place of the flowers: episode 1's bosses, episode 2's tank, alarms,
+   robots and brain, and in either the orbs of the last one. */
 static void special_step(uint16_t special)
 {
     charge(0x04B972, 2 + 54);
@@ -1539,15 +1569,14 @@ static void special_step(uint16_t special)
         else if (special == 0x13)
             brain_step();
         else
-            /* left out: episode 2 */
-            call_original_cleared(rd32(0x04B9EE + 4u * (special & 15)), 0x04B9CE);
+            orbs_step();
         charge(0x04B9CE, 10);
         return;
     }
     charge(0x04B98A, 2 + 46);
     if (special == 0x14) {
         charge(0x04B99E, 2 + 20);
-        call_original_cleared(0x058D8C, 0x04B9A4); /* left out: episode 2 */
+        orbs_step();
         charge(0x04B9A4, 10);
         return;
     }
@@ -1601,7 +1630,7 @@ void objects_step(void)
         charge(0x04BC42, 58);
         if (on) {
             charge(0x04BDB2, 88);
-            s = object_step(i, a, s);
+            s = object_step(a, s);
             charge(0x04BDBC, 70);
         }
         charge(0x04BC54, (on ? 0 : 2) + 34);

@@ -114,41 +114,14 @@ void screen_flag(uint16_t flags, int after)
 
 void snd_charge(uint32_t block, unsigned cycles) { soundcpu_charge(block, cycles); }
 
-/* There's no original here. Nothing the player can do gets to what's still on it: DSW is fixed,
-   and the start screen's code for the other episode is off (HasEpisode2). */
-static void left_out(uint32_t addr)
-{
-    SDL_Log("rodland: $%06X isn't in this build", (unsigned)addr);
-    abort();
-}
-
-/* One call is for the game too, not only for what's left out of it. */
-void call_original(uint32_t addr, uint32_t ret)
-{
-    (void)ret;
-    uint32_t on = addr == GAME_START ? game_session(addr) : addr;
-    if (on)
-        left_out(on);
-}
-
-void call_original_cleared(uint32_t addr, uint32_t ret) { call_original(addr, ret); }
-
-uint32_t call_original_object(uint32_t addr, uint32_t ret, uint16_t i, uint32_t a, uint32_t s)
-{
-    (void)i, (void)a;
-    call_original(addr, ret);
-    return s;
-}
-
+/* There's no original here. Nothing the player can do gets to what's still on it, the test mode:
+   DSW is fixed. */
 void jump_original(uint32_t addr, const uint32_t regs[15])
 {
     (void)regs;
-    left_out(addr);
+    SDL_Log("rodland: $%06X isn't in this build", (unsigned)addr);
+    abort();
 }
-
-/* No stack to keep for it either. */
-void push_return(uint32_t ret) { (void)ret; }
-void pop_return(void) {}
 
 void host_init(const romset *rs, uint16_t dsw)
 {

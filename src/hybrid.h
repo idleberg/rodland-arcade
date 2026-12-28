@@ -8,11 +8,11 @@
 #include "host.h"
 
 /* The hybrid dev build (ADR 0009): the original boots from reset on Musashi
-   over the port's mem, and each translated routine is trapped to its C by
-   address. It takes IRQs 1, 2 and 3 itself, times everything on the one
-   Clock (ADR 0008), and calls the frontend at each line 240. The sound program
-   runs beside it (soundcpu.h), caught up at each command, echo read and reset
-   and at each line 240 (ADR 0011). Never shipped. */
+   over the port's mem, and is trapped to its C there and at the interrupts,
+   so all that's left on Musashi is the test mode. It takes IRQs 1, 2 and 3 itself, times everything
+   on the one Clock (ADR 0008), and calls the frontend at each line 240. The sound program runs
+   beside it (soundcpu.h), caught up at each command, echo read and reset and at each line 240 (ADR
+   0011). Never shipped. */
 
 #define SYNC_WINDOW 256     /* how far sync may move line 240 from the model's */
 #define WAIT_SPIN 0x000724u /* wait_vblank's spin: IRQ 2 in it makes a settled frame */

@@ -2,7 +2,7 @@
 
 A native port of the arcade game *Rod-Land* (Jaleco, 1990) to macOS, Windows and Linux. The game code is translated to C, routine by routine, from the original 68000 program, and it runs on SDL3.
 
-It plays episode 1 through to its ending. Episode 2 isn't translated yet.
+It plays episode 1 through to its ending. Episode 2 is translated too, but switched off in the release build.
 
 > [!NOTE]
 > This is an unofficial fan project. It isn't affiliated with or endorsed by Jaleco or any other rights holder of *Rod-Land*, and it doesn't include any game data.
@@ -25,10 +25,10 @@ You need [mise](https://mise.jdx.dev) and a C and C++ compiler. mise provides CM
 ```sh
 mise run build      # builds build/Rod-Land.app on macOS, build/rodland elsewhere
 mise run play       # builds and starts the game
-mise run play-dev   # builds and starts the dev build, which has episode 2
+mise run play-dev   # builds and starts the dev build, with episode 2 switched on
 ```
 
-The dev build runs what isn't translated yet on a 68000 emulator. The release build is all translated code, so the code for episode 2 on the start screen does nothing there, and the ending doesn't show it.
+The dev build runs the original's test mode, which isn't translated, on a 68000 emulator. The release build is all translated code. As episode 2 is switched off there, the code for it on the start screen does nothing, and the ending doesn't show it.
 
 The release archives aren't signed. macOS blocks the app the first time: allow it in System Settings → Privacy & Security → Open Anyway. On Windows it's More info → Run anyway.
 

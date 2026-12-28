@@ -3,8 +3,7 @@
 #include "actors.h"
 #include "game.h"
 
-/* What the original has for every special round, or for several. The branches that
-   only the last round takes aren't here yet, only the tests on the way. */
+/* What the original has for every special round, or for several. */
 static bool first(void) { return rd16(SPECIAL_ROUND) == 1; }
 static bool second(void) { return rd16(SPECIAL_ROUND) == 2; }
 static bool sixth(void) { return rd16(SPECIAL_ROUND) == 6; }
@@ -18,7 +17,6 @@ static bool seventh(void) { return rd16(SPECIAL_ROUND) == 7; }
 #define BALL_ON 0x0F5D24u /* one of those that turn into a ball, or a ricochet, is out */
 #define WAY_OFF 0x0F5940u /* as TOUCHED for the sides, but out of sight */
 
-#define BOSS_BEATEN_TOO 0x0F3054u
 #define END_STEP 0x0F6012u  /* from 1 once it's beaten; 4 waits for one last spawn to go */
 #define END_TICKS 0x0F5926u /* a long, in BLAST_SPOTS */
 
@@ -1435,11 +1433,16 @@ void boss1_step(void)
 /* What there is to draw besides its spout. */
 enum boss2_doing { AT_REST, SPOUTS, STRUCK, DAZED, BEATEN, RECOVERS };
 
-/* $1AC34: how many blows it takes, by the difficulty. Round $14's test isn't here yet. */
+/* $1AC34: how many blows it takes, by the difficulty. */
 uint16_t boss_limit(void)
 {
     uint32_t round = rd16(SPECIAL_ROUND), limits = 0x01AC7E;
     charge(0x01AC34, 66);
+    if (round == 0x14) { /* the same in both episodes */
+        charge(0x01AC44, -2 + 26);
+        charge(0x01AC68, 106);
+        return rd16(0x01ACDE + 2u * rd16(DIFFICULTY));
+    }
     charge(0x01AC4E, 42);
     if (rd16(EPISODE) != 1) {
         charge(0x01AC5E, -2 + 20);
@@ -4507,7 +4510,6 @@ void boss6_step(void)
 #define FLAMES_UP 0x0F5E54u /* a word a player: 1 once the first one is below them, and goes up */
 #define FLAMES_FIRED 0x0F5E58u /* 1 to 4 and over again: how long they burn */
 #define TRAIL_LEN 60u
-#define ROCK_HIT 0x0F593Eu  /* a rod has touched this one */
 #define PIECE_HIT 0x0F5942u /* the boss has */
 #define BEATEN_STAGE 0x30u
 #define FORM_PICTURES 0x01B6E6u /* the four forms', $200 bytes each */
@@ -5399,7 +5401,7 @@ static uint32_t touched_was(uint32_t entry, uint32_t next, uint32_t sprites, uin
 }
 
 /* $580B4: ROCK_HIT for a rod, and O_WHO for whose. For a player it's only the sound. */
-static void rock_touched(uint32_t a)
+void rock_touched(uint32_t a)
 {
     uint32_t was = touched_was(0x0580B4, 0x0580D6, SPRITES_WERE, a);
     wr16(ROCK_HIT, 0);

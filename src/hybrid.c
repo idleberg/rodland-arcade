@@ -6,7 +6,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "actors.h"
 #include "cover.h"
 #include "game.h"
 #include "m68k.h"
@@ -40,147 +39,17 @@ static unsigned reg(int r) { return m68k_get_reg(NULL, (m68k_register_t)r); }
 static void set_reg(int r, unsigned v) { m68k_set_reg((m68k_register_t)r, v); }
 static bool Jumped; /* the C has gone on in the original: no rts for it */
 
-static void clear_data_regs(void)
-{
-    for (int r = 0; r < 8; r++)
-        set_reg(M68K_REG_D0 + r, 0);
-}
-
-/* Routines that take their arguments in registers, called from Musashi. */
-static void fill_words_regs(void)
-{
-    fill_words(reg(M68K_REG_A0), reg(M68K_REG_A1), (uint16_t)reg(M68K_REG_D0));
-}
-static void obj_ram_build_regs(void) { obj_ram_build(reg(M68K_REG_A0)); }
-static void match_input_code_regs(void) { match_input_code(reg(M68K_REG_A0)); }
-static void draw_text_regs(void)
-{
-    set_reg(M68K_REG_D7, draw_text(reg(M68K_REG_A0), (uint16_t)reg(M68K_REG_D0),
-                                   (uint16_t)reg(M68K_REG_D1), (uint16_t)reg(M68K_REG_D2)));
-}
-static void draw_text_wide_regs(void)
-{
-    set_reg(M68K_REG_D7, draw_text_wide(reg(M68K_REG_A0), (uint16_t)reg(M68K_REG_D0),
-                                        (uint16_t)reg(M68K_REG_D1), (uint16_t)reg(M68K_REG_D2)));
-}
-static void draw_number_regs(void)
-{
-    draw_number(reg(M68K_REG_A0), (uint16_t)reg(M68K_REG_D0), (uint16_t)reg(M68K_REG_D1),
-                (uint16_t)reg(M68K_REG_D2), reg(M68K_REG_D3) & 15);
-}
-static void draw_credits_regs(void) { draw_credits((uint16_t)reg(M68K_REG_D5)); }
-static void warp_find_regs(void) { set_reg(M68K_REG_D7, warp_find(reg(M68K_REG_D7))); }
-static void ground_find_regs(void)
-{
-    set_reg(M68K_REG_D7, ground_find(reg(M68K_REG_A1), reg(M68K_REG_D7) & 0xFFFF));
-}
-/* Its callers on the original go on to the enemies, there too, with the data
-   registers' high words clear. */
-static void objects_step_regs(void)
-{
-    objects_step();
-    clear_data_regs();
-}
-static void round_scroll_in_regs(void)
-{
-    set_reg(M68K_REG_D7, round_scroll_in(reg(M68K_REG_D7) & 0xFFFF));
-}
-
-/* A game, from the scene Musashi has come to: up to its end, or to where the original goes
-   on. The scenes there count on A5, as it stands, and on clear high words in the data
-   registers. */
-static void game_session_regs(void)
-{
-    uint32_t on = game_session(reg(M68K_REG_PC));
-    if (on) {
-        clear_data_regs();
-        set_reg(M68K_REG_PC, on);
-        Jumped = true;
-    }
-}
-
-/* Longs on the stack above the return address. */
-static uint32_t arg(unsigned n) { return rd32(reg(M68K_REG_A7) + 4 + 4 * n); }
-static void draw_map16_args(void) { draw_map16(arg(0), arg(1), (uint16_t)arg(2)); }
-static void draw_map32_args(void) { draw_map32(arg(0), arg(1), (uint16_t)arg(2)); }
-static void draw_map8_args(void) { draw_map8(arg(0), arg(1), (uint16_t)arg(2)); }
-static void save_map8_args(void) { save_map8(arg(0), arg(1)); }
-static void sprites_collide_args(void) { sprites_collide(arg(1), arg(0)); }
-
-/* Whole translations, which Musashi's calls and interrupts are trapped to.
-   Those only part translated or called from C alone aren't here. */
+/* Where Musashi goes on in C: at the reset, and at the interrupts that come in the test mode, which
+   is all that's still on it. C calls the rest itself. */
 static const struct {
     uint32_t addr;
     void (*fn)(void);
     bool rte; /* an interrupt handler */
 } Translated[] = {
     {0x000400, reset, false},
-    {0x000406, enter_user_mode, false},
     {0x000418, irq1_handler, true},
     {0x000420, irq2_handler, true},
     {0x000430, irq3_handler, true},
-    {0x00071E, wait_vblank, false},
-    {0x00085A, fill_words_regs, false},
-    {0x000D5A, obj_ram_build_regs, false},
-    {0x000E78, draw_text_regs, false},
-    {0x000EB2, draw_text_wide_regs, false},
-    {0x000EEC, draw_number_regs, false},
-    {0x00136E, bookkeeping_clear, false},
-    {0x0022FA, game_main, false},
-    {0x002B00, match_input_code_regs, false},
-    {0x0039EC, sound_update, false},
-    {0x003CBE, sound_reset, false},
-    {0x003D06, game_session_regs, false},
-    {0x004166, game_session_regs, false},
-    {0x0044D2, game_session_regs, false},
-    {0x004506, game_session_regs, false},
-    {0x0047E0, game_session_regs, false},
-    {0x007514, game_session_regs, false},
-    {0x00778C, game_session_regs, false},
-    {0x0078F2, draw_credits_regs, false},
-    {0x0079E4, draw_high_score, false},
-    {0x007A7E, high_score_load, false},
-    {0x007A8A, high_name_load, false},
-    {0x007ADE, draw_scene, false},
-    {0x007E24, ladders_step, false},
-    {0x007FAE, round_sprites_clear, false},
-    {0x00E3EC, player1_init, false},
-    {0x00E49E, player1_clear, false},
-    {0x00E4F8, player2_init, false},
-    {0x00E5AA, player2_clear, false},
-    {0x00E60C, players_step, false},
-    {0x010DE6, ground_find_regs, false},
-    {0x01129C, collisions_step, false},
-    {0x012DB0, enemies_init, false},
-    {0x012F84, enemies_clear, false},
-    {0x012FDC, enemies_step, false},
-    {0x01688C, shots_clear, false},
-    {0x016B20, clear_scroll1, false},
-    {0x016B40, clear_scroll2, false},
-    {0x016B60, clear_scroll3, false},
-    {0x016B80, draw_map16_args, false},
-    {0x016C98, draw_map32_args, false},
-    {0x016CFC, draw_map8_args, false},
-    {0x016D5C, save_map8_args, false},
-    {0x016E74, sprites_init, false},
-    {0x016ED2, clear_sprites, false},
-    {0x016F0A, palette_load_banks, false},
-    {0x017524, warps_init, false},
-    {0x0175A4, warp_find_regs, false},
-    {0x0177B8, risers_init, false},
-    {0x0177F4, risers_step, false},
-    {0x017A7A, drifters_init, false},
-    {0x017AB6, drifters_step, false},
-    {0x017E26, bobbers_init, false},
-    {0x017E6A, bobbers_step, false},
-    {0x01ECE6, sprites_collide_args, false},
-    {0x01EDC0, hiscore_init, false},
-    {0x01F830, hiscore_check, false},
-    {0x0215E2, power_on_test, false},
-    {0x029D2C, round_scroll_in_regs, false},
-    {0x04B968, objects_step_regs, false},
-    {0x04E228, objects_init, false},
-    {0x04E25E, objects_other, false},
 };
 
 static int64_t Line240;          /* when frame Frame's line 240 came; the next is a frame on */
@@ -600,47 +469,6 @@ void at_block(uint32_t block)
         line240(block, true);
     interrupts();
 }
-
-void call_original(uint32_t addr, uint32_t ret)
-{
-    unsigned pc = reg(M68K_REG_PC), sp = reg(M68K_REG_A7);
-    push(ret, 4);
-    set_reg(M68K_REG_PC, addr);
-    while (reg(M68K_REG_PC) != ret || reg(M68K_REG_A7) != sp)
-        step();
-    set_reg(M68K_REG_PC, pc);
-}
-
-void call_original_cleared(uint32_t addr, uint32_t ret)
-{
-    clear_data_regs();
-    call_original(addr, ret);
-}
-
-/* The data registers are 0, as the original's step clears them, but for those it
-   counts the objects in. In a special round A2 is where the blinks at its start left it,
-   at the end of the colours' second copy: strike_enemies takes the enemy's place from
-   there ($4F2AA). */
-uint32_t call_original_object(uint32_t addr, uint32_t ret, uint16_t i, uint32_t a, uint32_t s)
-{
-    unsigned sp = reg(M68K_REG_A7);
-    clear_data_regs();
-    set_reg(M68K_REG_D0, i);
-    set_reg(M68K_REG_D5, (uint16_t)(i << 5));
-    set_reg(M68K_REG_A0, a);
-    set_reg(M68K_REG_A1, addr);
-    if (rd16(SPECIAL_ROUND))
-        set_reg(M68K_REG_A2, 0x0F4D9A + 0x400);
-    set_reg(M68K_REG_A4, s);
-    for (int r = 6; r--;)
-        push(reg(M68K_REG_D0 + r), 4);
-    call_original(addr, ret);
-    set_reg(M68K_REG_A7, sp);
-    return reg(M68K_REG_A4);
-}
-
-void push_return(uint32_t ret) { push(ret, 4); }
-void pop_return(void) { pop32(); }
 
 /* Only from C that Musashi trapped to (step), which unwinds straight to it. */
 void jump_original(uint32_t addr, const uint32_t regs[15])

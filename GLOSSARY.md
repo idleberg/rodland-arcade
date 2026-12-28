@@ -81,7 +81,7 @@ _Avoid_: latch error, sound miss
 ### Shell
 
 **Host**:
-What the translated game runs on in place of the arcade board: the clock, the interrupts, the sound CPU, and an answer to each call the C makes to the original. There are two, and a program has one of them: the hybrid, which runs those calls on Musashi, and the release build's, which has nothing of the original.
+What the translated game runs on in place of the arcade board: the clock, the interrupts, the sound CPU, and what happens where the C goes on in the original, which is only for the test mode. There are two, and a program has one of them: the hybrid, which runs that on Musashi, and the release build's, which has nothing of the original.
 _Avoid_: platform, backend, runtime
 
 **Shell**:

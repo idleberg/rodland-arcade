@@ -315,8 +315,8 @@ void palette_fade_out_step(void)
 /* $172B6: a flash. Two blocks of the palette go white, a frame each, then come back
    from their copies in the same order. The original also leaves A2 at the copies' end,
    for the interrupted code (docs/research/frame-scheduling.md). What starts a blink only
-   waits for it, but a special round's objects still go by that A2: the hybrid hands it
-   to them. */
+   waits for it, but a special round's objects still go by that A2 (strike_boss, in
+   objects.c). */
 void palette_blink_step(void)
 {
     static const struct {

@@ -9,7 +9,7 @@
       one that did, so each is a side of a branch, or a call, that nothing has tried. Also any
       that a charge() in the sources names in full.
    3. dead: those the allowlist has as ones no input can reach, each with the reason.
-   4. left out: what would be in list 1, but milestone 1 does without (tickets 09 and 44).
+   4. left out: what would be in list 1, but milestone 1 does without: the test mode (ticket 09).
       It's a block whose reason starts with "left out:", or a call with a comment that does,
       on its line or the one before.
 
@@ -169,7 +169,6 @@ static void read_charges(program *p, const char *line)
    many. */
 static int read_source(const char *path, bool left_out)
 {
-    static const char *const Calls[] = {"call_original", "jump_original"};
     FILE *f = open_file(path, "r");
     char line[512];
     int found = 0;
@@ -179,12 +178,10 @@ static int read_source(const char *path, bool left_out)
         read_charges(&Main, line);
         read_charges(&Sound, line);
         const char *note = strstr(line, "/*");
-        for (int i = 0; line[0] == ' ' && i < 2; i++) { /* not where they're defined */
-            const char *call = strstr(line, Calls[i]);
-            if (call && !(note && note < call) && (noted || before) == left_out) {
-                printf("  %s:%d: %s", path, n, line + strspn(line, " "));
-                found++;
-            }
+        const char *call = line[0] == ' ' ? strstr(line, "jump_original") : NULL; /* not defined */
+        if (call && !(note && note < call) && (noted || before) == left_out) {
+            printf("  %s:%d: %s", path, n, line + strspn(line, " "));
+            found++;
         }
     }
     fclose(f);

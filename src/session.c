@@ -18,7 +18,7 @@ static void tile_columns(uint32_t blk, uint32_t dst, unsigned cols, unsigned row
 }
 
 /* $29D2, once a tick of the start screen: three inputs choose the other episode, and
-   put its number on the title. Without episode 2 they only start over. */
+   put its number on the title. With episode 2 switched off they only start over. */
 void episode_select(void)
 {
     charge(0x0029D2, 30);
@@ -44,8 +44,8 @@ void episode_select(void)
     charge(0x002AFE, 16);
 }
 
-/* The game's scenes, by where the original has them. Each returns the next, and
-   game_session runs them until one it doesn't have. The first is GAME_START. */
+/* The game's scenes, by where the original has them. Each returns the next, up to GAME_WON or the
+   end of ALL_OUT. The first is GAME_START. */
 #define ROUND_START 0x004166u
 #define ROUND_LOOP 0x004382u
 #define ROUND_OVER 0x0044D2u
@@ -58,7 +58,6 @@ void episode_select(void)
 #define EXTRA_P1 0x005818u
 #define EXTRA_P2 0x006694u
 #define GAME_WON 0x00778Cu
-/* Episode 2's ending and what comes after either, in STORY_SCENES, are still on the original. */
 
 #define SPECIALS_DONE 0x0F3066u   /* a bit for each special round there has been */
 #define ROUND_WAS 0x0F304Cu       /* the round a special one came after */
@@ -416,9 +415,7 @@ static uint32_t round_start(void)
     return ROUND_LOOP;
 }
 
-/* What a tick does with the round, in four copies: from the high score on. Some of the
-   objects' and the enemies' own steps are still on the original, at the original's
-   depth. */
+/* What a tick does with the round, in four copies: from the high score on. */
 static void round_parts(uint32_t blk)
 {
     charge(blk, 18);
@@ -426,21 +423,13 @@ static void round_parts(uint32_t blk)
     charge(blk + 0x04, 18);
     draw_scene();
     charge(blk + 0x08, 20);
-    push_return(blk + 0x0E);
     players_step();
-    pop_return();
     charge(blk + 0x0E, 20);
-    push_return(blk + 0x14);
     objects_step();
-    pop_return();
     charge(blk + 0x14, 20);
-    push_return(blk + 0x1A);
     enemies_step();
-    pop_return();
     charge(blk + 0x1A, 20);
-    push_return(blk + 0x20);
     collisions_step();
-    pop_return();
     charge(blk + 0x20, 18);
     ladders_step();
     charge(blk + 0x24, 20);
@@ -564,15 +553,15 @@ static uint32_t round_over(void)
     return STORY_SCENES;
 }
 
-/* $4506: the scene of the story that comes after some rounds. Past round 31 it's the ending.
-   Episode 2's, and what comes after either if the game goes on to the other episode, are on
-   the original from the first test for theirs on, so nothing is charged for that here. */
+/* $4506: the scene of the story that comes after some rounds. Past round 31 it's the ending. If
+   the episode was chosen with the code, there's more after either's: a scene that leads to the last
+   special round, and another with the staff roll. */
 static uint32_t story_scenes(void)
 {
     static const struct {
         uint32_t blk;
         uint16_t round, music;
-        uint8_t scene; /* 0: on the original */
+        uint8_t scene;
     } After[2][6] = {
         {{0x004512, 2, 2, 2}, {0x004532, 9, 3, 3}, {0x004552, 31, 4, 4}, {0x004572, 32, 0x12, 5}},
         {{0x0045AC, 2, 0x19, 7},
@@ -580,24 +569,21 @@ static uint32_t story_scenes(void)
          {0x0045F0, 12, 0x19, 9},
          {0x004610, 23, 0x19, 10},
          {0x004630, 31, 0x19, 11},
-         {0x004650, 32, 0, 0}}};
+         {0x004650, 32, 5, 12}}};
     bool one = rd16(EPISODE) == 1;
     uint16_t round = rd16(ROUND);
     unsigned scene = 0;
     charge(STORY_SCENES, 30);
     for (int i = 0; i < 6 && After[!one][i].blk; i++) {
         uint32_t blk = After[!one][i].blk;
-        bool now = round == After[!one][i].round;
-        if (now && !After[!one][i].scene)
-            return blk;
         charge(blk, (one && !i ? 2 : 0) + 30);
-        if (now) {
+        if (round == After[!one][i].round) {
             scene = After[!one][i].scene;
             if (round == 32) { /* the ending */
-                charge(0x00457E, 2 + 38);
-                charge(0x004592, 20);
+                charge(one ? 0x00457E : 0x00465C, 2 + 38);
+                charge(one ? 0x004592 : 0x004670, 20);
                 sound_reset();
-                charge(0x004598, 40);
+                charge(one ? 0x004598 : 0x004676, one ? 40 : 50);
                 wr16(ROUND, 33);
             } else {
                 charge(blk + 0x0A, -2 + 32);
@@ -605,19 +591,34 @@ static uint32_t story_scenes(void)
                 charge(blk + 0x16, 30);
             }
             wr16(SOUND_REQUEST, After[!one][i].music);
-            charge(one ? 0x0045A8 : 0x004686, 10);
+            if (one || round != 32)
+                charge(one ? 0x0045A8 : 0x004686, 10);
             break;
         }
     }
     if (!scene) {
-        if (rd16(OTHER_EPISODE) && (round == 33 || round == 35))
-            return 0x00468A;
         charge(0x00468A, 26);
-        if (rd16(OTHER_EPISODE)) {
-            charge(0x004694, 2 + 30);
+        if (!rd16(OTHER_EPISODE))
+            return SPECIAL_START;
+        charge(0x004694, 2 + 30);
+        if (round == 33) {
+            charge(0x0046A0, 2 + 32);
+            sound_reset();
+            charge(0x0046AC, 50);
+            wr16(SOUND_REQUEST, 0x43);
+            wr16(ROUND, 34);
+            scene = 13;
+        } else {
             charge(0x0046BE, 30);
+            if (round != 35)
+                return SPECIAL_START;
+            charge(0x0046CA, 2 + 38);
+            charge(0x0046DE, 20);
+            sound_reset();
+            charge(0x0046E4, 20);
+            wr16(SOUND_REQUEST, 0xF);
+            scene = 14;
         }
-        return SPECIAL_START;
     }
 
     charge(0x0046EC, 40);
@@ -652,8 +653,32 @@ static uint32_t story_scenes(void)
         return on ? STORY_SCENES : GAME_WON;
     }
     charge(0x004762, -2 + 30);
+    if (round == 33)
+        return SPECIAL_START;
     charge(0x00476C, -2 + 30);
-    return ROUND_START;
+    if (round != 35)
+        return ROUND_START;
+    charge(0x004778, 2 + 30);
+    wr16(OTHER_EPISODE, 0);
+    charge(0x00478C, 60);
+    wr16(FADE_PASSES, 0xF);
+    wr16(FADE_OUT, 1);
+    wr16(SOUND_REQUEST, 0xFF);
+    wait_off(0x0047A4, FADE_OUT);
+    charge(0x0047B8, -2 + 20);
+    clear_scroll1();
+    charge(0x0047BE, 20);
+    clear_scroll2();
+    charge(0x0047C4, 20);
+    clear_scroll3();
+    charge(0x0047CA, 20);
+    wait_vblank();
+    charge(0x0047D0, 20);
+    palette_load_banks();
+    charge(0x0047D6, 20);
+    wait_vblank();
+    charge(0x0047DC, 10);
+    return GAME_WON;
 }
 
 /* The special rounds: one before the end of each stretch of rounds, from the score that
@@ -859,13 +884,7 @@ static uint32_t special_start(void)
     charge(0x004D5C, 70);
     if (special != 0x10) {
         charge(0x004D70, -2 + 20);
-        push_return(music); /* the movem.l D6/A4 before the jsr: only the depth counts */
-        push_return(map);
-        push_return(0x004D76);
         objects_step();
-        pop_return();
-        pop_return();
-        pop_return();
     }
     charge(0x004D76, 58);
     if (special != 0x14)
@@ -929,22 +948,13 @@ static uint32_t special_bonus(void)
     return story == 3 ? 0x10000 : 0x100000;
 }
 
-/* What still moves once a special round is over. below: what the original has on the
-   stack there, in longs. */
-static void special_actors(uint32_t blk, unsigned below)
+/* What still moves once a special round is over. */
+static void special_actors(uint32_t blk)
 {
-    for (unsigned i = 0; i < below; i++)
-        push_return(0);
     charge(blk, 20);
-    push_return(blk + 6);
     players_step();
-    pop_return();
     charge(blk + 6, 20);
-    push_return(blk + 12);
     objects_step();
-    pop_return();
-    for (unsigned i = 0; i < below; i++)
-        pop_return();
 }
 
 /* $4E88: a special round's end: its bonus, and back to where it came from. */
@@ -965,7 +975,7 @@ static uint32_t special_over(void)
         wait_vblank();
         charge(0x004EBC, 20);
         sound_update();
-        special_actors(0x004EC2, 2);
+        special_actors(0x004EC2);
         charge(0x004ECE, 22);
     }
     charge(0x004ED4, 4 + 42);
@@ -987,7 +997,7 @@ static uint32_t special_over(void)
         charge(0x004FCA, 12);
         do {
             next_frame(0x004FCC);
-            special_actors(0x004FD8, 1);
+            special_actors(0x004FD8);
             charge(0x004FE4, 26);
         } while (rd16(FADE_OUT));
         charge(0x004FEC, -2 + 22);
@@ -1038,13 +1048,11 @@ static uint32_t special_loop(void)
     draw_high_score();
     charge(0x004E3C, 18);
     draw_scene();
-    special_actors(0x004E40, 0);
+    special_actors(0x004E40);
     charge(0x004E4C, 18);
     ladders_step();
     charge(0x004E50, 20);
-    push_return(0x004E56);
     collisions_step();
-    pop_return();
     charge(0x004E56, 26);
     if ((int16_t)rd16(SPECIAL_TIME) > 0) {
         charge(0x004E5E, -2 + 20);
@@ -1116,9 +1124,7 @@ static uint32_t flowers_start(void)
     do {
         next_frame(0x0054C4);
         charge(0x0054D0, 20);
-        push_return(0x0054D6);
         enemies_step();
-        pop_return();
         charge(0x0054D6, 26);
     } while (rd16(PALETTE_BANKS + 18));
     charge(0x0054DE, -2 + 20);
@@ -1980,10 +1986,8 @@ static uint32_t extra_bonus(uint32_t p)
     return ROUND_OVER;
 }
 
-/* $3D06: the game, from its scene at at. Returns 0 at its end, or where the original
-   goes on: episode 2's ending and what comes after either are still there. The hybrid is
-   called again where they lead back. */
-uint32_t game_session(uint32_t at)
+/* $3D06: the game, from its scene at at to its end. */
+void game_session(uint32_t at)
 {
     for (;;) {
         switch (at) {
@@ -2025,9 +2029,9 @@ uint32_t game_session(uint32_t at)
             break;
         case GAME_WON:
             game_won();
-            return 0;
-        default:
-            return at;
+            return;
+        default: /* 0, from ALL_OUT */
+            return;
         }
     }
 }

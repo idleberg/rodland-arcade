@@ -20,37 +20,16 @@ void charge(uint32_t block, unsigned cycles);
    interrupts that are. */
 void at_block(uint32_t block);
 
-/* Also the host's: the 68000's registers and modes, which translated code
-   leaves alone, and the code still on the original. The call sites of
-   call_original and jump_original are what milestone 1 leaves out, episode 2
-   and the test mode, as are the addresses game_session hands back. The release
-   build has no 68000 and no original: a call to it stops the program, but for
-   attract_loop's, which starts a game (release.c). */
-
-/* Also the host's: false where it hasn't got episode 2, so the start screen's code for the
+/* Also the host's: false where episode 2 is switched off, so the start screen's code for the
    other episode does nothing, and the ending doesn't show it. */
 extern const bool HasEpisode2;
 
-/* Runs the original routine at addr on the registers as they stand, as its
-   jsr would, and returns when it does. ret is that jsr's return address: it's
-   on the stack in the reference too, if the routine waits for a frame. */
-void call_original(uint32_t addr, uint32_t ret);
+/* Also the host's: the 68000's registers and modes, which translated code leaves alone, and the
+   code still on the original, which is the test mode. */
 
-/* The same with D0-D7 at 0, for routines that count on their high words being clear. */
-void call_original_cleared(uint32_t addr, uint32_t ret);
-
-/* The same for the i'th of the round's objects, by what its record at a says it's
-   doing, with D0-D5 saved around it: s is where its sprite goes. Returns where the
-   next one does. */
-uint32_t call_original_object(uint32_t addr, uint32_t ret, uint16_t i, uint32_t a, uint32_t s);
-
-/* Around a call from C to C whose callee still calls the original: the jsr's
-   return address on the stack, so that the original runs at its own depth. */
-void push_return(uint32_t ret);
-void pop_return(void);
-
-/* Goes on in the original at addr, never to come back, with D0-D7 and A0-A6
-   as the original has them there. The C returns straight up to the host. */
+/* Goes on in the original at addr, never to come back, with D0-D7 and A0-A6 as the original has
+   them there. The C returns straight up to the host. The release build has no 68000 and no
+   original, so there it stops the program. */
 void jump_original(uint32_t addr, const uint32_t regs[15]);
 
 /* enter_user_mode's switch: user mode on the stack at usp, every interrupt
@@ -143,7 +122,7 @@ void player1_init(void);
 void player2_init(void);
 void hiscore_check(void);
 #define GAME_START 0x003D06u /* where a game starts */
-uint32_t game_session(uint32_t at);
+void game_session(uint32_t at);
 void episode_select(void);
 void draw_credits(uint16_t ticks);
 void draw_high_score(void);
@@ -197,6 +176,9 @@ void alarms_step(void);
 void robots_step(void);
 void brain_step(void);
 void bead_step(uint32_t step, uint32_t a);
+void orbs_step(void);
+uint32_t orb_step(uint32_t step, uint32_t a, uint32_t s);
+void rock_touched(uint32_t a);
 void brain_tiles(uint32_t tiles);
 bool alarm_object_step(uint32_t step, uint32_t a, uint32_t *s);
 uint32_t swing_times(uint32_t d, uint32_t n);

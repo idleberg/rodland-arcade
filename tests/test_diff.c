@@ -98,31 +98,6 @@ void screen_flag(uint16_t flags, int after)
     wr16(VREG_SCREEN_FLAG, flags);
 }
 
-/* A test may put a bare rts where a routine still on the original starts. */
-void call_original(uint32_t addr, uint32_t ret)
-{
-    (void)ret;
-    if (rd16(addr) == 0x4E75) {
-        Clock += 16;
-        return;
-    }
-    fprintf(stderr, "diff: the port calls the original at $%06X\n", addr);
-    exit(1);
-}
-
-void call_original_cleared(uint32_t addr, uint32_t ret) { call_original(addr, ret); }
-uint32_t call_original_object(uint32_t addr, uint32_t ret, uint16_t i, uint32_t a, uint32_t s)
-{
-    (void)i, (void)a;
-    call_original(addr, ret);
-    return s;
-}
-void push_return(uint32_t ret)
-{
-    (void)ret;
-} /* no original below: the tests compare no live stack */
-void pop_return(void) {}
-
 void jump_original(uint32_t addr, const uint32_t regs[15])
 {
     Jumped = true;
@@ -592,8 +567,8 @@ static bool test_sound(void)
 
 /* The two screens that take start in D7, and return their end there. */
 static bool Done;
-static unsigned StoryScene; /* 0-11 */
-static bool GoesOn;         /* to the other episode, after the ending */
+static unsigned StoryScene; /* 0-14 */
+static bool GoesOn;         /* after the ending: the episode was chosen with the code */
 static void port_story_scene(void) { Done = story_step(StoryScene, In[7] != 0); }
 static void port_hiscore_screen_step(void) { Done = hiscore_screen_step(In[7] != 0); }
 
@@ -622,8 +597,9 @@ static bool story_case(const char *name, uint32_t start)
     /* 0 by its table, as attract has it */
     uint32_t entry = StoryScene ? rd32(0x0217F2 + 4 * StoryScene) : 0x0217DC;
     In[7] = start;
-    /* D0, D1, D6, D7, A0-A2 */
-    return run(name, entry, port_story_scene, 0xC3 | 7 << 8, false) && ends_alike(name);
+    /* D0, D1, D6, D7, A0-A2, and in the staff roll D2 and A3 */
+    uint16_t clobbers = StoryScene == 14 ? 0xC7 | 15 << 8 : 0xC3 | 7 << 8;
+    return run(name, entry, port_story_scene, clobbers, false) && ends_alike(name);
 }
 
 /* A page of the story, with nothing going on. */
@@ -641,20 +617,21 @@ static void setup_story(uint16_t page)
 static bool test_story(void)
 {
     bool ok = true;
-    static const uint16_t Pages[12] = {4, 3, 1, 3, 2, 4, 4, 1, 2, 6, 2, 4};
-    /* the hold's last two ticks, and those around the one that ends the ending */
-    static const uint16_t Hold[] = {1, 2, 0x13F, 0x140, 0x141};
-    for (int k = 0; k < 13; k++) { /* 5, the ending, both ways */
-        int s = k < 12 ? k : 5;
+    static const uint16_t Pages[15] = {4, 3, 1, 3, 2, 4, 4, 1, 2, 6, 2, 4, 6, 4, 4};
+    /* the hold's last two ticks, and those around the one that ends an ending, and the one that
+       the staff roll starts at */
+    static const uint16_t Hold[] = {1, 2, 0x13F, 0x140, 0x141, 0xBF, 0xC0, 0xC1};
+    for (int k = 0; k < 17; k++) { /* 5 and 12, the endings, both ways */
+        int s = k < 15 ? k : k == 15 ? 5 : 12;
         StoryScene = (unsigned)s;
-        GoesOn = k == 12;
+        GoesOn = k >= 15;
         setup_attract();
         ok &= story_case("story_step, start", 0xFFFF);
         for (uint16_t page = 0; page < Pages[s]; page++) {
             setup_story(page);
             wr16(0x0F638A, 0);
             ok &= story_case("story_step, new page", 0);
-            for (int i = 0; i < 5; i++) {
+            for (int i = 0; i < 8; i++) {
                 setup_story(page);
                 wr16(0x0F6390, Hold[i]);
                 ok &= story_case("story_step, hold", 0);
@@ -669,8 +646,20 @@ static bool test_story(void)
             }
         }
     }
-    StoryScene = 0;
     GoesOn = false;
+    /* the staff roll: on already or not, by its ticks and by how far up the names are */
+    static const uint16_t Ticks[] = {0, 1, 0x1FE, 0x1FF, 0x200, 0x3FE, 0x3FF, 0x400, 0x401};
+    static const uint16_t Up[] = {0, 0x23E, 0x23F, 0x240};
+    StoryScene = 14;
+    for (uint32_t k = 0; k < 2 * 9 * 4; k++) {
+        setup_story(3);
+        wr16(0x0F6390, 0xC0);
+        wr16(0x0F639E, k & 1);
+        wr16(0x0F63A0, Ticks[k / 2 % 9]);
+        wr16(0x0F002C, Up[k / 18]);
+        ok &= story_case("story_step, staff roll", 0);
+    }
+    StoryScene = 0;
     /* button 1, for each player, up to the tick that skips the page */
     for (uint16_t down = 0; down < 4; down++)
         for (int p = 0; p < 2; p++)
@@ -1262,9 +1251,6 @@ static void setup_touching(uint32_t seed)
     wr16(0x0F3050, 0);
 }
 
-/* The last special round's step is still on the original: a bare rts here. */
-static void stub_special(void) { wr16(0x058D8C, 0x4E75); }
-
 /* The same in a special round, with its enemy on layer 2, and with its own objects' sprites
    and the others' as the last tick left them. */
 static void setup_special_touching(uint32_t seed, uint16_t special)
@@ -1272,7 +1258,6 @@ static void setup_special_touching(uint32_t seed, uint16_t special)
     static const uint16_t Scroll[] = {0, 0x10, 0x30, 0x60, 0xFF0, 0xFD0, 0xFA0, 0xF70};
     static const uint16_t Tile[] = {0xCDC, 0xCDD, 0xCE1, 0xCE2};
     setup_touching(seed);
-    stub_special();
     wr16(0x0F3050, special);
     wr16(0x0F3052, dice(8) ? 0 : 1);
     wr16(0x0F4252, dice(4));
@@ -1612,20 +1597,7 @@ static void setup_objects(uint32_t seed)
     }
 }
 
-/* A special round's routines of its own leave where the sprites to clear start
-   past the last one. They're bare rts's here, so it's done for them. */
-static bool board_special(bool port, uint32_t at)
-{
-    if (at == 0x04BD02 && !Visits[port]++ && !(orig_read(0x0F5ECA, 2) & 1)) {
-        uint8_t *m = side(port);
-        m[0x0F5CBA] = 0x83, m[0x0F5CBB] = 0xB0;
-        m[0x0F6002] = 0x84, m[0x0F6003] = 0xA0;
-    }
-    return false;
-}
-
-/* The round's objects over a few ticks, in many layouts; then in the last special round, which
-   has no test of its own yet. What only that one has is a bare rts, and so is every object. */
+/* The round's objects over a few ticks, in many layouts. */
 static bool test_objects(void)
 {
     bool ok = true;
@@ -1641,20 +1613,6 @@ static bool test_objects(void)
             snprintf(name, sizeof name, "objects_step, layout %d, tick %d", (int)seed, t);
             ok &= run(name, 0x04B968, objects_step, OBJECTS_CLOBBER, false);
         }
-    }
-    for (uint32_t seed = 0; seed < 20 && ok; seed++) {
-        setup_objects(seed);
-        wr16(0x058D8C, 0x4E75);
-        wr16(0x04CD7C, 0x4E75);
-        for (uint32_t i = 0; i < 20; i++)
-            wr32(0x0F5654 + 0x20 * i, 0x04CD7C);
-        wr16(EPISODE, seed & 1 ? 2 : 1);
-        wr16(SPECIAL_ROUND, 0x14);
-        wr16(0x0F5ECA, dice(5));
-        wr16(0x0F591E, 0); /* what a drop would be isn't stubbed */
-        Board = board_special;
-        snprintf(name, sizeof name, "objects_step, special round $14, layout %d", (int)seed);
-        ok &= run(name, 0x04B968, objects_step, OBJECTS_CLOBBER, false);
     }
     return ok;
 }
@@ -2685,6 +2643,76 @@ static void setup_brain(uint32_t seed)
 
 static bool test_brain(void) { return test_last_boss("brain", setup_brain); }
 
+/* The last one in any state, in either episode: its orbs on their way in, bouncing off the walls,
+   parting and struck, then lining up, spiralling in, waiting and breaking up. */
+static void setup_orbs(uint32_t seed)
+{
+    static const uint16_t On[] = {0, 1, 0x4F, 0x50, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF};
+    static const uint32_t Step[] = {0x058E0A, 0x058E0A, 0x059394, 0x059436,
+                                    0x05958E, 0x059708, 0x059820};
+    static const uint16_t Hit[] = {0, 0, 0, 0, 0x8021, 0x8021, 0x8041, 0x8061};
+    static const uint16_t Wide[] = {6, 7, 8, 9, 0xF6, 0xF7, 0xF8, 0xF9};
+    static const uint16_t High[] = {0x16, 0x17, 0x18, 0x19, 0xD6, 0xD7, 0xD8, 0xD9};
+    static const uint16_t Middle[] = {0x7F, 0x80, 0x80, 0x81};
+    static const uint16_t Angle[] = {0, 1, 0x40, 0x7F, 0x80, 0x81, 0xC0, 0xFF};
+    static const uint16_t Way[] = {0, 1, 0x10, 0x11};
+    setup_objects(seed);
+    for (int r = 0; r < 8; r++) /* special_step clears them */
+        In[r] = 0;
+    memset(mem + OBJECTS, 0, 20 * 0x20);
+    wr16(SPECIAL_ROUND, 0x14);
+    wr16(DROP_BY, 0);
+    wr16(BOSS_ON, On[dice(8)]);
+    wr16(ROCK_HIT, dice(2)); /* the one before's, for one that isn't looked at */
+    uint16_t parted = dice(4), limit = rd16(0x01ACDE + 2u * rd16(0x0F3010)); /* $1AC68 */
+    wr16(0x0F5E5A, parted);
+    wr16(0x0F5CCC, dice(2) ? limit - dice(5) : dice(limit)); /* the blows it's had */
+    for (uint32_t p = 0; p < 2; p++)
+        wr16(PLAYER_SPRITES + 16 * p + TILE, dice(2) ? 0x42 : 0);
+    uint32_t all = Step[dice(7)];
+    for (uint32_t i = 0; i < 4; i++) {
+        uint32_t a = object(i), step = dice(8) ? all : Step[dice(7)];
+        wr16(0x0F5E5C + 2 * i, dice(2) ? 0 : dice(0x31)); /* stuck, and blinking */
+        wr16(0x0F5E64 + 2 * i, dice(2) ? 0 : dice(0x21));
+        wr16(SPRITES_WERE + 16 * i + HIT, Hit[dice(8)]);
+        if (step == 0x058E0A && i > parted)
+            continue;
+        wr16(a, dice(8) ? 1 + i : 0xFFFF);
+        wr32(a + O_STEP, step);
+        wr32(a + O_X, dice(0x100) << 16 | dice(0x10000));
+        wr32(a + O_Y, dice(0x100) << 16 | dice(0x10000));
+        wr32(a + O_DX, dice(2) ? 0x10000 : 0u - 0x10000);
+        wr32(a + O_DY, dice(2) ? 0x28000 : 0u - 0x28000);
+        wr16(a + O_N, dice(0x1A));
+        wr16(a + O_CLOCK, dice(3));
+        wr16(a + O_FRAME, dice(6));
+        wr16(a + O_TICKS, dice(12));
+        wr16(a + O_WHO, dice(2) ? 0 : dice(0x21));
+        if (step == 0x058E0A) {
+            if (dice(2))
+                wr16(a + O_X, Wide[dice(8)]);
+            if (dice(2))
+                wr16(a + O_Y, High[dice(8)]);
+        } else if (step == 0x059394 || step == 0x059436) {
+            if (dice(2))
+                wr16(a + O_X, Middle[dice(4)]);
+            if (dice(2))
+                wr16(a + O_Y, Middle[dice(4)]);
+            wr16(a + O_WHO, Way[dice(4)]);
+        } else if (step == 0x05958E) {
+            wr16(a + O_N, dice(2) ? Angle[dice(8)] : dice(0x100));
+            wr32(a + O_DX, dice(3) ? dice(0x780000) : dice(0x10000));
+            wr32(a + O_DY, dice(0x80000));
+        } else if (step == 0x059708) {
+            wr32(a + O_X, dice(16) ? 0x800000 : 0x810000);
+            wr32(a + O_Y, 0x800000);
+        } else
+            wr16(a + O_TICKS, dice(0xF2));
+    }
+}
+
+static bool test_orbs(void) { return test_last_boss("orbs", setup_orbs); }
+
 /* How many frames are in a list, up to the word that ends or turns it. */
 static uint16_t frame_count(uint32_t frames)
 {
@@ -3021,10 +3049,8 @@ static bool test_session_leaves(void)
     return ok;
 }
 
-/* A game's scenes, each from the original's address for it, up to one of StopAt or to
-   ExitAt, where the port hands over to the original. */
-static uint32_t SessionAt, SessionOn;
-static uint32_t StopAt[4], ExitAt;
+/* A game's scenes, each from the original's address for it, up to one of StopAt or to its end. */
+static uint32_t SessionAt, StopAt[4];
 static int64_t BlockBefore; /* the port's clock at its last block */
 static int StopVisit, FramesOf[2];
 static struct {
@@ -3033,7 +3059,7 @@ static struct {
     uint16_t v;
 } Poke; /* a word that changes at the nth frame, as an input would */
 
-static void port_session(void) { SessionOn = game_session(SessionAt); }
+static void port_session(void) { game_session(SessionAt); }
 
 /* Every frame comes as it's waited for, with what vblank would have done in the end:
    the palette's banks loaded, its fades and blinks over, at every third, and the last
@@ -3052,8 +3078,6 @@ static bool board_session(bool port, uint32_t at)
         if (FramesOf[port] % 3 == 0)
             memset(m + FADE_ON, 0, 2), memset(m + FADE_OUT, 0, 2), memset(m + BLINK_ON, 0, 2);
     }
-    if (!port && at == ExitAt)
-        return true;
     for (int i = 0; i < 4; i++)
         if (at == StopAt[i] && ++Visits[port] == StopVisit) {
             if (port) /* it has charged the block already, and the original hasn't */
@@ -3070,23 +3094,16 @@ static void session_stops(uint32_t a, uint32_t b, uint32_t c, uint32_t d, int vi
     /* no address is 1 */
     StopAt[0] = a, StopAt[1] = b ? b : 1, StopAt[2] = c ? c : 1, StopAt[3] = d ? d : 1;
     StopVisit = visit;
-    ExitAt = 0;
     Poke.frame = 0;
 }
 
 static bool session_case(const char *name, uint32_t at)
 {
     SessionAt = at;
-    SessionOn = 0;
     FramesOf[0] = FramesOf[1] = 0;
     Board = board_session;
     In[13] = WORK_RAM;
-    bool ok = run(name, at, port_session, ALL_REGS, false);
-    if (SessionOn != ExitAt) {
-        fprintf(stderr, "diff: %s: goes on at $%06X, not $%06X\n", name, SessionOn, ExitAt);
-        ok = false;
-    }
-    return ok;
+    return run(name, at, port_session, ALL_REGS, false);
 }
 
 /* Round 1 of each episode under way, as the start screen leads to it. */
@@ -3214,7 +3231,6 @@ static bool test_session_next(void)
         uint16_t round = 1 + k / 2 % 31;
         uint32_t score = Score[k / 62 % 6], kind = k / 372;
         setup_in_round(k);
-        stub_special();
         if (kind)
             player2_init();
         if (kind == 1)
@@ -3233,27 +3249,23 @@ static bool test_session_next(void)
 }
 
 /* A tick of each special round, and its end: the bonus for a boss or for the story, and
-   the round it came after put back. Past round 31 that leads to an ending, but for episode
-   1's on the original, as is what comes after either; and round 34, where only the other
-   episode's players get, to the last special round. */
+   the round it came after put back. Past round 31 that leads to an ending, or to what comes after
+   it once the episode was chosen with the code: a scene, then the last special round, then the last
+   scene. */
 static bool test_session_special(void)
 {
     static const uint16_t Special[2][5] = {{1, 2, 3, 7, 0x14}, {0x10, 0x11, 0x12, 0x13, 0x14}};
     static const uint16_t Time[] = {0xFFFF, 0, 1, 5};
     static const uint32_t Points[] = {0, 0x99999, 0x890000, 0x987654, 0x99990000};
     static const struct {
-        uint16_t was, other; /* the round, and whether the episode isn't the default one */
-        uint32_t exit[2];
-    } Ending[] = {{31, 0, {0, 0x004650}}, /* 0: into its scene */
-                  {32, 1, {0x00468A, 0x00468A}},
-                  {34, 1, {0x00468A, 0x00468A}}};
+        uint16_t was, other; /* the round, and whether the code was used */
+    } Ending[] = {{31, 0}, {32, 1}, {34, 1}};
     bool ok = true;
     char name[64];
     for (uint32_t k = 0; k < 2 * 5 * 4 * 6; k++) {
         uint32_t episode = k & 1, how = k / 40; /* 0 on, 1 all out, 2 over, 3-5 the endings */
         uint16_t special = Special[episode][k / 2 % 5], time = Time[k / 10 % 4];
         setup_in_round(k);
-        stub_special();
         bool two = dice(2);
         if (two)
             player2_init();
@@ -3281,15 +3293,12 @@ static bool test_session_special(void)
                       0x007514, how >= 3 ? 0x0046EC : 0, 0, how ? 1 : 2);
         if (how == 2) /* a fade out that the second wait has to see through */
             Poke.frame = 64, Poke.a = FADE_OUT, Poke.v = 1;
-        if (how >= 3)
-            ExitAt = Ending[how - 3].exit[episode];
         snprintf(name, sizeof name, "game_session, special round $%X, time $%X, way %d", special,
                  time, (int)how);
         ok &= session_case(name, 0x004E2C);
     }
     for (uint32_t episode = 0; episode < 2; episode++) {
         setup_in_round(episode);
-        stub_special();
         wr16(ROUND, 34);
         session_stops(0x004E2C, 0, 0, 0, 1);
         ok &= session_case("game_session, the last special round", 0x0047E0);
@@ -3297,26 +3306,25 @@ static bool test_session_special(void)
     return ok;
 }
 
-/* Episode 1's ending, with the button left alone or hurrying it along: it's the end of the
-   game, or leads on to the other episode, on the original. */
+/* Each episode's ending, with the button left alone or hurrying it along: it's the end of the game,
+   or leads on to the last special round. And the last scene after that, with the staff roll. */
 static bool test_session_ending(void)
 {
     bool ok = true;
     char name[64];
-    for (int k = 0; k < 4; k++) {
-        uint16_t other = k & 1;
-        setup_in_round(0);
-        wr16(ROUND, 32);
-        wr16(0x0F3044, other);
+    for (uint32_t k = 0; k < 2 * 2 * 3; k++) {
+        uint32_t way = k / 4; /* 0 the end, 1 on, 2 the last scene */
+        setup_in_round(k);
+        wr16(ROUND, way < 2 ? 32 : 35);
+        wr16(0x0F3044, way > 0);
         wr16(IO_P1, k & 2 ? 0xFFEF : 0xFFFF);
         wr32(HISCORE_BEST, 0);
         wr32(HISCORE_BEST + 4, 0);
         wr32(P1_SCORE, 0x100);
         wr32(P2_SCORE, 0x100);
         session_stops(0x004166, 0x0047E0, 0, 0, 1);
-        if (other)
-            ExitAt = 0x00468A;
-        snprintf(name, sizeof name, "game_session, the ending, other %d, button %d", other, k >> 1);
+        snprintf(name, sizeof name, "game_session, episode %d's ending, way %d, button %d",
+                 (int)(k & 1) + 1, (int)way, (int)(k >> 1 & 1));
         ok &= session_case(name, 0x004506);
     }
     return ok;
@@ -3504,8 +3512,28 @@ static bool board_tick(bool port, uint32_t at)
     return at == (port ? 0x0023ECu : 0x00071Eu) && ++Visits[port] == 2;
 }
 
-/* One tick of attract_loop, with the game and most of the demo bare rts's: the end of
-   each state and the round of demos, then each way to start a game. */
+/* The same with a game in between, as short as they come: START, the button past the story, and
+   nobody's left once round 1 is on. */
+static bool InGame[2];
+static bool board_start(bool port, uint32_t at)
+{
+    uint8_t *m = side(port);
+    if (at == 0x003D06)
+        InGame[port] = true;
+    if (at == 0x0024B6)
+        InGame[port] = false;
+    if (!InGame[port])
+        return board_tick(port, at);
+    if (at == 0x004382) {
+        memset(m + P1_STATE + P_IN, 0, 4);
+        memset(m + P1_STATE + 0x80 + P_IN, 0, 4);
+        memset(m + SYSTEM_HELD, 0, 2);
+    }
+    return board_session(port, at);
+}
+
+/* One tick of attract_loop: the end of each state and the round of demos, then each way to start a
+   game, and the game. */
 static bool test_attract_loop(void)
 {
     bool ok = true;
@@ -3542,13 +3570,23 @@ static bool test_attract_loop(void)
     /* DSW and SYSTEM_HELD: free play with each start, then a credit */
     for (int k = 0; k < 6; k++) {
         setup_attract();
+        memset(mem + WORK_RAM, 0, 0x7000);
+        wr16(0x0F0D7A, 1);
+        hiscore_init();
+        wr16(EPISODE, 1);
+        wr16(EPISODE_SELECT, 1);
         wr16(IO_DSW, (uint16_t)((k < 4 ? 0xB8FF : 0xBFFF) & (k & 1 ? 0xFFEF : 0xFFFF)));
         wr16(SYSTEM_HELD, k < 2 ? 1 : k < 4 ? 2 : 0);
         wr16(CREDITS, k < 4 ? 0x99 : 1);
         wr16(SOUND_REQUEST, 0);
         wr16(0x080008, 0);
-        wr16(0x003D06, 0x4E75);
-        Board = board_tick;
+        wr16(IO_P1, 0xFFEF);
+        session_stops(1, 0, 0, 0, 1);
+        Poke.frame = 11, Poke.a = SYSTEM_HELD, Poke.v = k < 4 ? 1 + k / 2 : 1;
+        In[13] = WORK_RAM;
+        InGame[0] = InGame[1] = false;
+        FramesOf[0] = FramesOf[1] = 0;
+        Board = board_start;
         ok &= run("attract_loop, start", 0x0023EC, attract_loop, ALL_REGS, false);
     }
     return ok;
@@ -3636,6 +3674,7 @@ static const struct {
     {"alarms", test_alarms},
     {"robots", test_robots},
     {"brain", test_brain},
+    {"orbs", test_orbs},
     {"enemies", test_enemies},
     {"round", test_demo},
     {"session", test_hiscore_place},
