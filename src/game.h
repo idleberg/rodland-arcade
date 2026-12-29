@@ -16,8 +16,12 @@ extern bool NoSlowdown;
    the time that passes is the point: in wait_vblank, and in the delay before an extra life. */
 extern bool InTick;
 
-/* The next round's map scrolls in twice as fast. Off, and turned on where NoSlowdown is. */
+/* Fades, and the scenes where nobody can play, are twice as fast. Off, and turned on where
+   NoSlowdown is. */
 extern bool FastTransition;
+/* Not 0 in one of those scenes, where every second wait_vblank returns at once with FastTransition,
+   so two ticks share a frame. It counts the waits from 1, so setting it starts afresh. */
+extern unsigned Unplayed;
 
 /* Enemies have one speed all through a round: they walk as the original's do in seconds 16 to 23,
    and climb and fall as in 12 to 15. Off, and turned on where NoSlowdown is. */

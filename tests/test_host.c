@@ -266,6 +266,130 @@ static void test_the_fast_transition_takes_half_the_time_to_the_same_place(void)
     }
 }
 
+#define FLOWERS_SECONDS 0x0F3076u /* what's left of the last flower's time */
+static long Picked, Started; /* the frame of the last flower, and the first that play goes on in */
+static int BackFrames;       /* of the fade once the time is up */
+
+/* The last flower of round 1 is picked, for a second. */
+static void last_flower(void)
+{
+    if (in_round_1() && !Picked) {
+        wr16(FLOWERS_DONE, 1);
+        Picked = Frame;
+    } else if (Picked && rd16(FLOWERS_SECONDS)) {
+        wr16(FLOWERS_SECONDS, 1);
+        if (!Started)
+            Started = Frame;
+    }
+    BackFrames += Started && rd16(FADE_ON);
+}
+
+static void test_the_last_flower_holds_play_up_for_half_as_long(void)
+{
+    for (int fast = 0; fast < 2; fast++) {
+        Picked = Started = BackFrames = 0;
+        run_with(true, fast, last_flower, FREE_PLAY, 2500);
+        assert(Started && !rd16(FLOWERS_DONE));
+        assert(BackFrames == (fast ? 32 : 64));
+        assert(Started - Picked == (fast ? 42 : 83));
+    }
+}
+
+/* The special round after round 10 of episode 2, whose boss is the tank. */
+#define HIT_BY_P1 0x108 /* a blow of 8 by player 1, in SPECIAL_HIT */
+typedef struct {
+    int flashes;     /* frames before it */
+    int comes, goes; /* frames of the tank's first two fades */
+    int over;        /* frames of the end */
+    uint32_t score;  /* when the end begins, and then what it adds */
+    bool struck, back;
+} tank_round;
+static tank_round Tank;
+
+static void beat_the_tank(void)
+{
+    bool on = in_round_1();
+    if (Frame < 200) /* the power-on test is checking the RAM */
+        return;
+    if (on) {
+        wr16(ROUND, 10);
+        wr16(ENEMIES_GONE, rd16(ENEMY_COUNT));
+    }
+    if (rd16(player(0) + P_LIVES))
+        wr16(player(0) + P_LIVES, 9);
+    uint16_t from = rd16(FADE_FROM);
+    Tank.flashes += rd16(BLINK_ON);
+    Tank.struck |= Tank.goes && !from;
+    if (Tank.over && !Tank.back && !rd16(SPECIAL_OVER)) {
+        Tank.back = true;
+        Tank.score = rd32(P1_SCORE) - Tank.score;
+    } else if (rd16(SPECIAL_OVER)) {
+        if (!Tank.over++)
+            Tank.score = rd32(P1_SCORE);
+    } else if (Tank.struck) {
+        if (rd16(SPECIAL_ROUND) && Frame % 16 == 0 && !rd16(SPECIAL_HIT))
+            wr16(SPECIAL_HIT, HIT_BY_P1);
+    } else {
+        Tank.comes += from == 8;
+        Tank.goes += from == 2;
+    }
+}
+
+static tank_round tank_with(bool fast)
+{
+    Tank = (tank_round){0};
+    run_with(true, fast, beat_the_tank, Dsw[1], 4000);
+    assert(Tank.back && rd16(ROUND) == 11);
+    return Tank;
+}
+
+/* 15 passes of a fade, over 8 blocks of the palette when it comes and 2 when it goes. */
+static void test_a_special_rounds_end_is_faster_but_not_the_tank(void)
+{
+    tank_round was = tank_with(false), now = tank_with(true);
+    assert(was.comes == 120 && was.goes == 30);
+    assert(now.comes == 120 && now.goes == 30);
+    assert(was.flashes && now.flashes == was.flashes);
+    assert(was.over == 2 * now.over);
+    assert(was.score == 0x10000 && now.score == 0x10000);
+}
+
+static long HalfWay; /* the frame at which round 2 is half way in */
+
+static void half_way_in(void)
+{
+    on_to_round_2();
+    if (ScrollFrames == 64 && !HalfWay)
+        HalfWay = Frame;
+}
+
+/* From the reset on, everything is as it was from power-on: in attract, before START, and at the
+   same place in the scroll. */
+static void test_a_reset_during_a_scroll_leaves_nothing_behind(void)
+{
+    static uint8_t from_power_on[MEM_SIZE];
+    ScrollFrames = 0;
+    run_with(true, true, half_way_in, FREE_PLAY, 2500);
+    assert(HalfWay);
+    const long to[2] = {250, HalfWay};
+    for (int i = 0; i < 2; i++) {
+        run_with(true, true, on_to_round_2, FREE_PLAY, to[i]);
+        memcpy(from_power_on, mem, MEM_SIZE);
+        int64_t clock = Clock;
+        run_with(true, true, on_to_round_2, FREE_PLAY, HalfWay);
+        assert(rd16(SCROLL_IN_ON));
+        NoSlowdown = FastTransition = true;
+        Frontend = on_to_round_2;
+        host_reset();
+        host_run(to[i]);
+        NoSlowdown = FastTransition = false;
+        Frontend = line240;
+        memcpy(from_power_on + STACK, mem + STACK, SPRITE_TABLE - STACK);
+        assert(!memcmp(from_power_on, mem, MEM_SIZE));
+        assert(Clock == clock);
+    }
+}
+
 /* An enemy's speeds in round 2, walking and climbing, at the end of these seconds. */
 static const uint16_t Second[4] = {1, 15, 20, 30};
 static uint32_t Speed[4][2];
@@ -349,6 +473,9 @@ int main(void)
     test_without_slowdown_nothing_changes_until_a_tick_is_too_long();
     test_without_slowdown_a_delay_is_as_long_as_before();
     test_the_fast_transition_takes_half_the_time_to_the_same_place();
+    test_the_last_flower_holds_play_up_for_half_as_long();
+    test_a_special_rounds_end_is_faster_but_not_the_tank();
+    test_a_reset_during_a_scroll_leaves_nothing_behind();
     test_steady_enemies_have_one_speed_all_through_a_round();
     test_steady_enemies_land_sooner();
     return 0;

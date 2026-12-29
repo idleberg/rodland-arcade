@@ -8,6 +8,7 @@
 void reset(void)
 {
     InTick = false;
+    Unplayed = 0;
     charge(0x000400, 12);
     power_on_test();
 }

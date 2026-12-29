@@ -1,6 +1,6 @@
 # 02: Faster fades and scenes
 
-Status: ready-for-agent
+Status: ready-for-human
 
 **What to build:** Fades take half as long, and so do the scenes where nobody can play: the scroll into a round, the pause after the last flower, and the end of a special round. This is rules 2 and 3 of the [spec](spec.md#2-fades-twice-as-fast), with two changes to rule 3, below. Both come under `FastTransition` and its build option, which are there already, so there's no new flag.
 
@@ -27,18 +27,26 @@ Status: ready-for-agent
 
 **Blocked by:** None (can start immediately).
 
-- [ ] From the last flower until play goes on takes 42 frames, not 83.
-- [ ] The fade back when the flowers' time is up takes 32 frames, not 64.
-- [ ] Round 2 still scrolls in in 128 frames, not 256, to the same place, in both episodes.
-- [ ] A special round's end takes half the frames it did, and gives the same bonus.
-- [ ] The tank's fades, in and out, take as long as before.
-- [ ] The white flashes before a special round take as long as before.
-- [ ] The rounds in attract's demos scroll in at the original's speed.
-- [ ] A reset during a scroll leaves nothing behind: after it, no wait is skipped until the next scene that skips them, and that one starts afresh.
-- [ ] With the flag off, nothing changes, and the differential tests pass unchanged.
-- [ ] The `played` game gets to the ending, the same on the release build and the hybrid.
-- [ ] Parity is untouched: `mise run parity` reports what it did before.
-- [ ] The README says what `FastTransition` covers now, under the differences from the original and at the build option, and so does the option's own description.
-- [ ] ADR 0014 still says what's true of the flags in the log.
-- [ ] `mise run test` passes.
+- [x] From the last flower until play goes on takes 42 frames, not 83.
+- [x] The fade back when the flowers' time is up takes 32 frames, not 64.
+- [x] Round 2 still scrolls in in 128 frames, not 256, to the same place, in both episodes.
+- [x] A special round's end takes half the frames it did, and gives the same bonus.
+- [x] The tank's fades, in and out, take as long as before.
+- [x] The white flashes before a special round take as long as before.
+- [x] The rounds in attract's demos scroll in at the original's speed.
+- [x] A reset during a scroll leaves nothing behind: after it, no wait is skipped until the next scene that skips them, and that one starts afresh.
+- [x] With the flag off, nothing changes, and the differential tests pass unchanged.
+- [x] The `played` game gets to the ending, the same on the release build and the hybrid.
+- [x] Parity is untouched: `mise run parity` reports what it did before.
+- [x] The README says what `FastTransition` covers now, under the differences from the original and at the build option, and so does the option's own description.
+- [x] ADR 0014 still says what's true of the flags in the log.
+- [x] `mise run test` passes.
 - [ ] Played by hand: rounds 1 and 2, a last flower, and a special round from its start to its end feel right.
+
+## Comments
+
+- **The demos never scrolled in twice as fast.** "What comes with it" is wrong there: their rounds (1, 3 and 10, or 1, 3 and 8 in episode 2) are among those that the original puts straight on the screen, in one tick. Measured in the first two demos, that's one frame with the flag on and off, so there's no test for it.
+- `Unplayed` is a count of the waits and not a flag, so setting it always starts afresh, and there's only one thing for `reset()` to clear.
+- A special round's end took 122 frames and takes 61, in the tank's round. Its fades still take 120 frames in and 30 out, and the flashes before it 40.
+- The frame counts are with `NoSlowdown` on. In a build without it, two ticks that don't fit in one frame take longer.
+- For the hand test: in these scenes the sound is also updated twice a frame, so listen for effects that are cut short.

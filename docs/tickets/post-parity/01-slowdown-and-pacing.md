@@ -20,7 +20,7 @@ Status: ready-for-human
 
 - **No slowdown** (`NoSlowdown`, `RODLAND_NO_SLOWDOWN`): a tick always ends in its frame, however much is on screen. Ticks that fit are the original's to the cycle ([ADR 0008](../../adr/0008-cpu-time-is-a-mame-matched-cycle-model-synced-to-the-trace-in-parity.md)).
 - **What waits on purpose keeps its time:** the boot with its RAM test, and the EXTRA bonus's letters.
-- **The next round scrolls in twice as fast** (`FastTransition`, `RODLAND_FAST_TRANSITION`), to the same place.
+- **The next round scrolls in twice as fast** (`FastTransition`, `RODLAND_FAST_TRANSITION`), to the same place. [Pacing ticket 02](../pacing/02-faster-fades-and-scenes.md) has the flag cover the fades and the other scenes where nobody can play, too.
 - **Network games:** two builds that differ in these can't play each other. The session's input log says which were on.
 
 It also changes this:

@@ -1049,10 +1049,8 @@ bool round_scroll_in(bool start)
     charge(one ? 0x029D5E : 0x02A036, 14);
     if (!start) {
         charge(one ? 0x029D62 : 0x02A03A, -2 + 26);
-        if (rd16(SCROLL_IN_ON)) {
-            bool (*step)(void) = one ? scroll_in_step1 : scroll_in_step2;
-            return step() || (FastTransition && step());
-        }
+        if (rd16(SCROLL_IN_ON))
+            return one ? scroll_in_step1() : scroll_in_step2();
     }
     charge(one ? 0x029D6C : 0x02A044, (start ? 0 : 2) + (one ? 182 : 208));
     if (one)

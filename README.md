@@ -21,7 +21,7 @@ The port finds the ROM's folder in this order:
 ## Differences from the original
 
 - **No slowdown.** The original drops to half speed when there's a lot on screen, mostly at the start of a round. The port keeps its full speed, which also makes those moments harder.
-- **Shorter transitions.** The next round scrolls in twice as fast.
+- **Shorter transitions.** Fades take half as long, and so do the scenes where nobody can play: the scroll into the next round, the pause after the last flower, and the end of a special round. Story pages and the other screens with something to read stay up as long as before. The tank, a boss, also fades as slowly as it did, because it can't be hit meanwhile.
 - **Steady enemies.** In the original, the round's clock changes how fast the enemies walk, climb and fall: they start slowly, and speed up and slow down from then on. In the port they have one speed from the start, close to the Amiga version's in the first rounds. Later rounds are still faster, and the bosses haven't changed.
 - **No credits.** The game is on free play, and the CONTINUE screen doesn't count them.
 
@@ -42,7 +42,7 @@ mise exec -- cmake -B build -G Ninja -DRODLAND_NO_SLOWDOWN=OFF
 ```
 
 - `RODLAND_NO_SLOWDOWN=OFF` slows down where the original does.
-- `RODLAND_FAST_TRANSITION=OFF` scrolls the rounds in at the original's speed.
+- `RODLAND_FAST_TRANSITION=OFF` runs the fades, and the scenes where nobody can play, at the original's speed.
 - `RODLAND_STEADY_ENEMIES=OFF` has the enemies change speed with the round's clock.
 
 A build with any of them off can play [network games](#netplay) only with one that has the same ones off.

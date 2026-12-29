@@ -12,6 +12,7 @@ int64_t Clock;
 bool NoSlowdown;
 bool InTick;
 bool FastTransition;
+unsigned Unplayed;
 bool SteadyEnemies;
 bool FreePlayContinue;
 

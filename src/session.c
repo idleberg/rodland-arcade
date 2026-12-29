@@ -962,6 +962,7 @@ static void special_actors(uint32_t blk)
 /* $4E88: a special round's end: its bonus, and back to where it came from. */
 static uint32_t special_over(void)
 {
+    Unplayed = 1; /* game_session has it off, as this is part of the round's loop */
     charge(0x004E88, 20);
     special_sprites_off();
     charge(0x004E8E, 18);
@@ -1995,6 +1996,7 @@ static uint32_t extra_bonus(uint32_t p)
 void game_session(uint32_t at)
 {
     for (;;) {
+        Unplayed = at == ROUND_START || at == FLOWERS_START;
         switch (at) {
         case GAME_START:
             at = game_start();

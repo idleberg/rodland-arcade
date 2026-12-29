@@ -49,9 +49,13 @@ void vblank(void)
     charge(0x00390E, 272);
     for (int i = 0; i < 9; i++)
         wr16(Shadow[i][1], rd16(Shadow[i][0]));
-    palette_fade_step();
+    /* Not the tank's, which can't be hit while it fades. The end of a fade clears FADE_FROM. */
+    int steps = FastTransition && !rd16(FADE_FROM) ? 2 : 1;
+    for (int i = 0; i < steps; i++)
+        palette_fade_step();
     charge(0x00396E, 20);
-    palette_fade_out_step();
+    for (int i = 0; i < steps; i++)
+        palette_fade_out_step();
     charge(0x003974, 20);
     palette_upload();
     charge(0x00397A, 20);
@@ -79,6 +83,8 @@ void vblank(void)
    then waits for IRQ 2 to set it. The service switch freezes the game here. */
 void wait_vblank(void)
 {
+    if (FastTransition && Unplayed && Unplayed++ % 2 == 0)
+        return;
     charge(0x00071E, 20);
     wr16(VBLANK_FLAG, 0);
     InTick = false; /* only now, or a tick that was held would drop the frame it was held for */
