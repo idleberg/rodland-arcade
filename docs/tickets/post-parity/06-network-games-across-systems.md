@@ -16,3 +16,33 @@ If the replays differ, the first line that does names the frame. File what's fou
 - [ ] `mise run test` passes with the ROM on Windows and Linux.
 - [ ] A network game between macOS and Windows goes through several rounds and a special round without a desync, and the two saved logs have the same inputs.
 - [ ] The delay, the ping and how it felt are noted here, on a local network and, if possible, over the internet.
+
+## Comments
+
+**2026-12-29, the replays on macOS and Linux, and a stand-in for Windows:** no difference anywhere, on `01d44ae`. The boxes stay open, as nothing has run on a real Windows machine or been built with MSVC, which the release uses.
+
+| Build | Compiler | `episode1`, 77,553 frames | The tests with the ROM |
+| --- | --- | --- | --- |
+| macOS arm64 | Apple clang 21 | the reference | 46 of 46 |
+| macOS x86-64, under Rosetta | Apple clang 21 | the same | not run |
+| Linux arm64, in Docker | GCC 13.3 | the same | 46 of 46 |
+| Linux x86-64, in Docker under Rosetta | GCC 13.3 | the same | 46 of 46 |
+| Windows x86-64, under Wine 9 | MinGW GCC 13 | the same | `net` and three replays, see below |
+
+- **The audio is the same too**, on every frame of all five.
+- **With everything on that the played programs have:** the whole games `played` and `played2` (50,000 and 70,000 frames) are the same on macOS and Linux, both arm64.
+- **The release build's host on the Windows build** is the same as its hybrid over `episode1`, `played` and `played2`.
+- **Undefined behaviour:** clang's address and undefined behaviour sanitizers report nothing, in the hybrid over `episode1`, in the release build's host over `episode1` and `played2`, and in the `net` test. That speaks for MSVC too, but doesn't replace running its build.
+
+**Still to do on Windows.** Start Git Bash from the "x64 Native Tools" prompt, so that CMake takes MSVC. These steps haven't been tried there:
+
+```sh
+export RODLAND_ROMSET=... # without it, the tests that need the ROM are skipped and it still says passed
+mise run test
+build/frames_hybrid.exe tests/fixtures/episode1.log > windows.txt
+tr -d '\r' < windows.txt | cut -d' ' -f1-7 | sha256sum
+```
+
+The sum is of the clock and the two RAM hashes, and has to be `648f94ec753e08ae1fad3b1fb67e3f96b3893de9dadaad9884654a4c6192ff4a`, as on the five builds above. If it isn't, compare `windows.txt` with the same file from macOS: the first line that differs names the frame.
+
+Then the game between macOS and Windows, by hand.
