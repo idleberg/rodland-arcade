@@ -455,7 +455,8 @@ static uint16_t plan_pick(uint32_t a)
 }
 
 /* The speeds, by the round's seconds: four steps in the first 24, then one of two by the
-   last digit. The table at $4192C has a speed for each step, and they don't only go up. */
+   last digit. The table at $4192C has a speed for each step, and they don't only go up.
+   Steady enemies always have the third step's, as in seconds 12 to 15. */
 static void speeds_pick(uint32_t a)
 {
     static const struct {
@@ -464,7 +465,7 @@ static void speeds_pick(uint32_t a)
         uint8_t c;
     } Step[4] = {
         {0x0132FA, 0x12, 22}, {0x013302, 0x16, 22}, {0x01330A, 0x24, 22}, {0x013312, 5, 30}};
-    int16_t seconds = (int16_t)rd16(ROUND_SECONDS_BCD);
+    int16_t seconds = SteadyEnemies ? 0x12 : (int16_t)rd16(ROUND_SECONDS_BCD);
     unsigned step = 0;
     if (seconds >= 8)
         for (step = 1; step < 5; step++) {

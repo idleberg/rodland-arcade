@@ -9,12 +9,14 @@ Status: ready-for-human
 - Movement speeds don't feel consistent overall.
 - The scroll transition between rounds (round 1 into round 2) is slow.
 
-**What it is.** MAME runs the board at its real speed, so this is the original game. Its trace of `episode1` tells the two causes apart:
+**What it is.** MAME runs the board at its real speed, so this is the original game. There are three causes:
 
-- **The first three are slowdown.** 1,814 of 34,266 round ticks take two frames, over 20% in the busiest rounds, and most of them are in a round's first 7 seconds.
-- **The transition isn't.** 3,686 of its 3,715 ticks take one frame. Rounds that scroll in from above take 128 ticks, 2.3 seconds. Round 2 comes in sideways and takes 256, 4.6 seconds.
+- **The slow enemies at the start of a round are the round's clock.** It sets how fast they walk, climb and fall: slowest in the first 8 seconds, then faster and slower in turn. Round 2 has no late frames at all with an idle player, so slowdown can't be the reason. [Pacing ticket 01](../pacing/01-steady-enemies.md) changes that.
+- **The slow fighting is slowdown.** In MAME's trace of `episode1`, 1,814 of 34,266 round ticks take two frames, over 20% in the busiest rounds, and most of them are in a round's first 7 seconds.
+- **The uneven speeds are both.**
+- **The transition is neither.** That's the pace the original scrolls at: 3,686 of its 3,715 ticks take one frame. Rounds that scroll in from above take 128 ticks, 2.3 seconds. Round 2 comes in sideways and takes 256, 4.6 seconds.
 
-**What to build:** Both go, in the release and dev builds, always and without a setting. Each has a flag in the game, off for parity and the tests against the original (ADR 0001), and an option in the build that leaves it out.
+**What to build:** The slowdown and the slow transition go, in the release and dev builds, always and without a setting. Each has a flag in the game, off for parity and the tests against the original (ADR 0001), and an option in the build that leaves it out.
 
 - **No slowdown** (`NoSlowdown`, `RODLAND_NO_SLOWDOWN`): a tick always ends in its frame, however much is on screen. Ticks that fit are the original's to the cycle ([ADR 0008](../../adr/0008-cpu-time-is-a-mame-matched-cycle-model-synced-to-the-trace-in-parity.md)).
 - **What waits on purpose keeps its time:** the boot with its RAM test, and the EXTRA bonus's letters.

@@ -17,6 +17,8 @@
    ponytail: builds that aren't releases are all version 0, so only the desync check tells two
    commits apart. Add the commit's hash if that gets in the way. */
 #define BUILD (HasEpisode2 ? RODLAND_VERSION " dev" : RODLAND_VERSION)
+/* The end is what tells two builds apart, so none of it may be cut off. */
+SDL_COMPILE_TIME_ASSERT(build, sizeof RODLAND_VERSION " dev" <= NET_BUILD_LEN);
 /* The work RAM two network games compare: what's after it holds the hybrid's dead stack, with
    registers from whatever ran before. */
 #define HASHED_LEN (0x0F7E00u - WORK_RAM)
@@ -995,9 +997,10 @@ static void net_log(void)
         SDL_free(file);
         SDL_IOprintf(NetLog,
                      "# rodland input log (ADR 0007): SYSTEM P1 P2 per frame, from frame 1\n"
-                     "run net-%s\ndsw %04X\n%s%s%s",
+                     "run net-%s\ndsw %04X\n%s%s%s%s",
                      role, rd16(IO_DSW), NoSlowdown ? "NoSlowdown\n" : "",
                      FastTransition ? "FastTransition\n" : "",
+                     SteadyEnemies ? "SteadyEnemies\n" : "",
                      FreePlayContinue ? "FreePlayContinue\n" : "");
     }
     SDL_IOprintf(NetLog, "%04X %04X %04X\n", rd16(IO_SYSTEM), rd16(IO_P1), rd16(IO_P2));

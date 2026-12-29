@@ -80,6 +80,7 @@ int main(int argc, char **argv)
         Frontend = shell_line240;
         NoSlowdown = RODLAND_NO_SLOWDOWN;
         FastTransition = RODLAND_FAST_TRANSITION;
+        SteadyEnemies = RODLAND_STEADY_ENEMIES;
         FreePlayContinue = true; /* fall through */
     case SHELL_RESET:
         host_reset(); /* at first it's done already */

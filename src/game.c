@@ -12,6 +12,7 @@ int64_t Clock;
 bool NoSlowdown;
 bool InTick;
 bool FastTransition;
+bool SteadyEnemies;
 bool FreePlayContinue;
 
 #define OBJ_LAYOUT 0x04B7DAu

@@ -49,7 +49,10 @@ static void headless(const char *audio_driver)
 }
 
 /* The game's changes, which main.c turns on. */
-static void as_played(bool on) { NoSlowdown = FastTransition = FreePlayContinue = on; }
+static void as_played(bool on)
+{
+    NoSlowdown = FastTransition = SteadyEnemies = FreePlayContinue = on;
+}
 
 /* A virtual gamepad, as if plugged in now. */
 static SDL_Joystick *plug_in(void)
@@ -2060,7 +2063,7 @@ static void test_a_session_leaves_an_input_log(void)
     static const uint8_t Holds[PEER_FRAMES] = {[1] = 0x11};
     static const char Head[] = "# rodland input log (ADR 0007): SYSTEM P1 P2 per frame, from "
                                "frame 1\nrun net-%s\ndsw B8FF\n"
-                               "NoSlowdown\nFastTransition\nFreePlayContinue\n",
+                               "NoSlowdown\nFastTransition\nSteadyEnemies\nFreePlayContinue\n",
                       *const Lines[2] = {"FFFF FFFF FFFF\nFFFF FFFF FFFF\nFFFE FFEE FFFF\n",
                                          "FFFF FFFF FFFF\nFFFF FFFF FFFF\nFFFD FFFF FFEE\n"};
     wr16(IO_DSW, 0xB8FF);

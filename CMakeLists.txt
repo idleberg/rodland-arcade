@@ -63,8 +63,10 @@ set(RODLAND_VERSION 0 CACHE STRING "The release's, for the macOS app and for net
 # What rodland and rodland_dev change in the game (ADR 0001). The tests set it for themselves.
 option(RODLAND_NO_SLOWDOWN "Give the game the time it needs in each frame, so it never slows down" ON)
 option(RODLAND_FAST_TRANSITION "Scroll the next round in twice as fast" ON)
+option(RODLAND_STEADY_ENEMIES "Give enemies one speed all through a round" ON)
 # Two builds that differ in them would drift apart, so what's off is in the version that netplay
-# compares: "1.2 slowdown" has the slowdown.
+# compares: "1.2 slowdown" has the slowdown. The words are short, as it has to fit in 31 characters
+# with all of them and " dev" (shell.c).
 set(NET_VERSION "${RODLAND_VERSION}")
 if(NOT RODLAND_NO_SLOWDOWN)
   string(APPEND NET_VERSION " slowdown")
@@ -72,11 +74,15 @@ endif()
 if(NOT RODLAND_FAST_TRANSITION)
   string(APPEND NET_VERSION " scroll")
 endif()
+if(NOT RODLAND_STEADY_ENEMIES)
+  string(APPEND NET_VERSION " pace")
+endif()
 add_library(shell STATIC src/shell.c src/config.c src/audio.c)
 target_include_directories(shell PUBLIC src)
 target_compile_definitions(shell PUBLIC RODLAND_VERSION="${NET_VERSION}"
   RODLAND_NO_SLOWDOWN=$<BOOL:${RODLAND_NO_SLOWDOWN}>
-  RODLAND_FAST_TRANSITION=$<BOOL:${RODLAND_FAST_TRANSITION}>)
+  RODLAND_FAST_TRANSITION=$<BOOL:${RODLAND_FAST_TRANSITION}>
+  RODLAND_STEADY_ENEMIES=$<BOOL:${RODLAND_STEADY_ENEMIES}>)
 target_link_libraries(shell PUBLIC game romset net PRIVATE chips)
 
 add_executable(extract tools/extract.c)

@@ -79,6 +79,8 @@ static uint16_t read_log(const char *path)
                 NoSlowdown = true;
             else if (!strncmp(line, "FastTransition", 14))
                 FastTransition = true;
+            else if (!strncmp(line, "SteadyEnemies", 13))
+                SteadyEnemies = true;
             else if (!strncmp(line, "FreePlayContinue", 16))
                 FreePlayContinue = true;
             else if (!strchr("#mrS", line[0])) /* a comment, mame, run or SHOT */
@@ -229,7 +231,7 @@ int main(int argc, char **argv)
     if (!romset_load(dir, &Rs, err, sizeof err))
         die(err, "");
     bool played = !strcmp(argv[1], "played"), game = played || !strcmp(argv[1], "game");
-    NoSlowdown = FastTransition = FreePlayContinue = played;
+    NoSlowdown = FastTransition = SteadyEnemies = FreePlayContinue = played;
     uint16_t dsw = game ? FREE_PLAY : read_log(argv[1]);
     if (game)
         Last = GAME_FRAMES;
