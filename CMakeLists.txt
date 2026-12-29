@@ -60,9 +60,23 @@ endif()
 
 # The shell (ADR 0012), around the game on either host.
 set(RODLAND_VERSION 0 CACHE STRING "The release's, for the macOS app and for netplay")
+# What rodland and rodland_dev change in the game (ADR 0001). The tests set it for themselves.
+option(RODLAND_NO_SLOWDOWN "Give the game the time it needs in each frame, so it never slows down" ON)
+option(RODLAND_FAST_TRANSITION "Scroll the next round in twice as fast" ON)
+# Two builds that differ in them would drift apart, so what's off is in the version that netplay
+# compares: "1.2 slowdown" has the slowdown.
+set(NET_VERSION "${RODLAND_VERSION}")
+if(NOT RODLAND_NO_SLOWDOWN)
+  string(APPEND NET_VERSION " slowdown")
+endif()
+if(NOT RODLAND_FAST_TRANSITION)
+  string(APPEND NET_VERSION " scroll")
+endif()
 add_library(shell STATIC src/shell.c src/config.c src/audio.c)
 target_include_directories(shell PUBLIC src)
-target_compile_definitions(shell PUBLIC RODLAND_VERSION="${RODLAND_VERSION}")
+target_compile_definitions(shell PUBLIC RODLAND_VERSION="${NET_VERSION}"
+  RODLAND_NO_SLOWDOWN=$<BOOL:${RODLAND_NO_SLOWDOWN}>
+  RODLAND_FAST_TRANSITION=$<BOOL:${RODLAND_FAST_TRANSITION}>)
 target_link_libraries(shell PUBLIC game romset net PRIVATE chips)
 
 add_executable(extract tools/extract.c)
@@ -209,10 +223,10 @@ add_executable(frames_hybrid tests/test_release.c)
 target_link_libraries(frames_hybrid PRIVATE hybrid)
 add_executable(test_release tests/test_release.c)
 target_link_libraries(test_release PRIVATE release)
-foreach(run attract smoke freeplay episode1 game)
+foreach(run attract smoke freeplay episode1 game played)
   set(log ${CMAKE_SOURCE_DIR}/tests/fixtures/${run}.log)
-  if(run STREQUAL game) # no log: one that goes on to the ending
-    set(log game)
+  if(run MATCHES "^(game|played)$") # no log: one that goes on to the ending
+    set(log ${run})
   endif()
   add_test(NAME release_${run} COMMAND test_release ${log} $<TARGET_FILE:frames_hybrid>)
   set_tests_properties(release_${run} PROPERTIES SKIP_RETURN_CODE 77 PROCESSORS 2)
@@ -230,7 +244,13 @@ set_tests_properties(shell_data PROPERTIES SKIP_RETURN_CODE 77)
 # two of them play each other, in a folder of their own for the logs
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/netplay)
 add_test(NAME netplay_data COMMAND test_shell host WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/netplay)
-set_tests_properties(netplay_data PROPERTIES SKIP_RETURN_CODE 77 PROCESSORS 2 TIMEOUT 120)
+# ...and the log is replayed, as after a desync
+set_tests_properties(netplay_data PROPERTIES SKIP_RETURN_CODE 77 PROCESSORS 2 TIMEOUT 120
+  FIXTURES_SETUP session)
+add_test(NAME release_netplay COMMAND test_release ${CMAKE_BINARY_DIR}/netplay/net-host.log
+  $<TARGET_FILE:frames_hybrid>)
+set_tests_properties(release_netplay PROPERTIES SKIP_RETURN_CODE 77 PROCESSORS 2
+  FIXTURES_REQUIRED session)
 # the dev build: on Windows the other one has no console to write to
 add_test(NAME usage COMMAND rodland_dev --host --delay 31)
 set_tests_properties(usage PROPERTIES PASS_REGULAR_EXPRESSION "usage: rodland" TIMEOUT 30)

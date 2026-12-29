@@ -56,7 +56,7 @@ Left out:
 
 - NAT traversal, and keeping the two clocks in step: a machine that runs a little fast just stalls now and then.
 - Dragging the window: where that stops the game, it stalls the other player, and past 5 seconds it ends the session.
-- Settings that change the game. The slowdown fix ([ticket 01](01-slowdown-and-pacing.md)) or a difficulty setting would have to come from the netplay host when a game starts.
+- Settings that change the game. A difficulty setting would have to come from the netplay host when a game starts. The slowdown fix ([ticket 01](01-slowdown-and-pacing.md)) isn't a setting but part of the build, and the version says so where it's left out.
 
 **Blocked by:** 02 (A launch screen before the game), where a session waits and ends.
 

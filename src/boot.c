@@ -7,6 +7,7 @@
    masked as reset leaves them, so its move to SR changes nothing. */
 void reset(void)
 {
+    InTick = false;
     charge(0x000400, 12);
     power_on_test();
 }

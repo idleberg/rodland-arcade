@@ -18,6 +18,12 @@ The port finds the ROM's folder in this order:
 3. the path it remembered from the last time you picked one
 4. a folder dialog that asks you for it
 
+## Differences from the original
+
+- **No slowdown.** The original drops to half speed when there's a lot on screen, mostly at the start of a round. The port keeps its full speed, which also makes those moments harder.
+- **Shorter transitions.** The next round scrolls in twice as fast.
+- **No credits.** The game is on free play, and the CONTINUE screen doesn't count them.
+
 ## Building
 
 You need [mise](https://mise.jdx.dev) and a C and C++ compiler. mise provides CMake and Ninja, and SDL3 and the other libraries are downloaded during the build. On Linux, SDL3 also needs the development packages that [ci.yml](.github/workflows/ci.yml) installs.
@@ -27,6 +33,17 @@ mise run build      # builds build/Rod-Land.app on macOS, build/rodland elsewher
 mise run play       # builds and starts the game
 mise run play-dev   # builds and starts the dev build, with episode 2 switched on
 ```
+
+Two CMake options bring back the original's pace. Set them once, and then build as above:
+
+```sh
+mise exec -- cmake -B build -G Ninja -DRODLAND_NO_SLOWDOWN=OFF
+```
+
+- `RODLAND_NO_SLOWDOWN=OFF` slows down where the original does.
+- `RODLAND_FAST_TRANSITION=OFF` scrolls the rounds in at the original's speed.
+
+A build with either of them off can play [network games](#netplay) only with one that has the same ones off.
 
 The dev build runs the original's test mode, which isn't translated, on a 68000 emulator. The release build is all translated code. As episode 2 is switched off there, the code for it on the start screen does nothing, and the ending doesn't show it.
 

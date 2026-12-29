@@ -29,6 +29,13 @@ static int YmLoud, OkiLoud; /* frames where the YM2151 and the first OKI are hea
 static long HoldAt;         /* the frame main puts the sound side in reset at, for good */
 static bool Playing;        /* a coin, then START, whose sound is the first OKI's */
 
+static void nothing_held(void)
+{
+    wr16(IO_SYSTEM, 0xFFFF);
+    wr16(IO_P1, 0x00FF); /* as MAME has it */
+    wr16(IO_P2, 0xFFFF);
+}
+
 static bool heard(const float *samples, int n)
 {
     while (n--)
@@ -49,11 +56,10 @@ static void line240(void)
         system &= (uint16_t)~COIN1;
     if (Playing && Frame >= 312 && Frame < 318)
         system &= (uint16_t)~START1;
+    nothing_held();
     wr16(IO_SYSTEM, system);
     if (Frame == HoldAt)
         screen_flag(0x10, 0);
-    wr16(IO_P1, 0x00FF);
-    wr16(IO_P2, 0xFFFF);
     Echo[Frame] = rd16(SOUND_ECHO);
 }
 
@@ -138,6 +144,127 @@ static void test_the_chips_are_silent_while_held_in_reset(void)
     assert(OkiLoud && OkiLoud <= 330 - 312 && OkiLoud < loud);
 }
 
+/* A new game or attract, to a frame, with what the shell changes in it or without. */
+static void run_with(bool no_slowdown, bool fast_transition, void (*frontend)(void), uint16_t dsw,
+                     long last)
+{
+    NoSlowdown = no_slowdown, FastTransition = fast_transition;
+    Playing = ChipsRender = false;
+    Frontend = frontend;
+    host_init(&Rs, dsw);
+    host_run(last);
+    NoSlowdown = FastTransition = false;
+    Frontend = line240;
+}
+
+/* The second demo, but for the tick that sets it up. */
+#define ATTRACT_STATE 0x0F2FE6u /* 2 in the demos */
+#define ATTRACT_TICKS 0x0F2FE8u /* the state's ticks left */
+#define ATTRACT_DEMO 0x0F2FEAu
+#define DEMO_TICKS 999
+static long DemoFrames;
+
+static void second_demo(void)
+{
+    uint16_t left = rd16(ATTRACT_TICKS);
+    nothing_held();
+    DemoFrames += rd16(ATTRACT_STATE) == 2 && rd16(ATTRACT_DEMO) == 1 && left && left <= DEMO_TICKS;
+}
+
+/* In MAME these ticks take about 1,440 frames. With no trace, a sound wait before them is a frame
+   off, and the demo plays out differently, but it slows down too. */
+static void test_without_slowdown_every_tick_is_a_frame(void)
+{
+    DemoFrames = 0;
+    run_with(false, false, second_demo, DSW, 7000);
+    assert(DemoFrames > DEMO_TICKS * 5 / 4);
+    DemoFrames = 0;
+    run_with(true, false, second_demo, DSW, 7000);
+    assert(DemoFrames == DEMO_TICKS);
+}
+
+/* The first is the one that clears the screen for the title, from frame 1415 on, as in MAME. */
+static void test_without_slowdown_nothing_changes_until_a_tick_is_too_long(void)
+{
+    static uint8_t as_the_original[MEM_SIZE];
+    run_with(false, false, nothing_held, DSW, 1415);
+    memcpy(as_the_original, mem, MEM_SIZE);
+    int64_t clock = Clock;
+    run_with(true, false, nothing_held, DSW, 1415);
+    memcpy(as_the_original + STACK, mem + STACK, SPRITE_TABLE - STACK);
+    assert(!memcmp(as_the_original, mem, MEM_SIZE));
+    assert(Clock == clock);
+}
+
+/* START until round 1 is on. True once that has gone on for 5 seconds. */
+static bool in_round_1(void)
+{
+    nothing_held();
+    if (Frame > 200 && Frame % 64 < 8 && !rd16(PLAYERS_ON))
+        wr16(IO_SYSTEM, (uint16_t)~START1);
+    return rd16(PLAYERS_ON) && rd16(ROUND) == 1 && rd16(ROUND_SECONDS) == 5;
+}
+
+static bool Lettered;     /* player 1 got their letters */
+static int Tick, Longest; /* the frames of the tick that is on, and of the longest since then */
+
+/* The last flower of round 1 is picked, and player 1 has all of EXTRA. */
+static void all_letters(void)
+{
+    if (in_round_1() && !Lettered) {
+        wr16(FLOWERS_DONE, 1);
+        wr16(EXTRA_LETTERS, 0x1F);
+        Lettered = true;
+    }
+    Tick = rd16(VBLANK_FLAG) ? Tick + 1 : 1; /* off while main waits for this line 240 */
+    if (Lettered && Tick > Longest)
+        Longest = Tick;
+}
+
+/* The letters light up one after the other in a single tick, which is all delays. In MAME it takes
+   102 frames (12108 to 12209 of episode1). */
+static void test_without_slowdown_a_delay_is_as_long_as_before(void)
+{
+    for (int no_slowdown = 0; no_slowdown < 2; no_slowdown++) {
+        Lettered = false, Tick = Longest = 0;
+        run_with(no_slowdown, false, all_letters, FREE_PLAY, 2500);
+        assert(Lettered && !rd16(EXTRA_LETTERS)); /* the bonus is over */
+        assert(Longest == 102);
+    }
+}
+
+#define SCROLLS 0x0F0018u      /* x and y of layers 1 and 2, a long each */
+#define SCROLL_IN_ON 0x0F63A2u /* 1 while the next round's map scrolls in */
+static int ScrollFrames;
+
+/* Round 1's enemies are gone, and round 2 comes. */
+static void on_to_round_2(void)
+{
+    if (in_round_1())
+        wr16(ENEMIES_GONE, rd16(ENEMY_COUNT));
+    if (rd16(ROUND) == 2)
+        ScrollFrames += rd16(SCROLL_IN_ON);
+}
+
+/* Round 2 comes in sideways, which takes 256 in MAME, in episode 1 (2559 to 2814 of its run) and in
+   episode 2 (3394 to 3649). Those that come from above or below take 128. */
+static void test_the_fast_transition_takes_half_the_time_to_the_same_place(void)
+{
+    static const uint16_t Dsw[2] = {FREE_PLAY, FREE_PLAY & ~0x10}; /* each episode's */
+    for (int e = 0; e < 2; e++) {
+        uint8_t to[16];
+        ScrollFrames = 0;
+        run_with(false, false, on_to_round_2, Dsw[e], 2500);
+        assert(rd16(EPISODE) == e + 1 && rd16(ROUND) == 2 && !rd16(SCROLL_IN_ON));
+        assert(ScrollFrames == 256);
+        memcpy(to, mem + SCROLLS, sizeof to);
+        ScrollFrames = 0;
+        run_with(false, true, on_to_round_2, Dsw[e], 2500);
+        assert(rd16(ROUND) == 2 && ScrollFrames == 128);
+        assert(!memcmp(to, mem + SCROLLS, sizeof to));
+    }
+}
+
 int main(void)
 {
     char err[1024];
@@ -158,5 +285,9 @@ int main(void)
     test_with_audio_or_without_both_programs_run_the_same();
     test_the_chips_are_silent_while_held_in_reset();
     test_the_code_for_episode_2_works_only_where_it_can_be_played();
+    test_without_slowdown_every_tick_is_a_frame();
+    test_without_slowdown_nothing_changes_until_a_tick_is_too_long();
+    test_without_slowdown_a_delay_is_as_long_as_before();
+    test_the_fast_transition_takes_half_the_time_to_the_same_place();
     return 0;
 }

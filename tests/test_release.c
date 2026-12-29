@@ -2,11 +2,12 @@
    memory, sound and clock at every line 240. The hybrid is checked against MAME (tools/parity.c).
    Neither has a trace here, so where the clock's model misses, the play may leave the recorded
    one; the two still have to agree. No log gets far like that, so there's also a game made to go
-   on to the ending: whatever milestone 1 leaves out, the release build would stop at. Built on
-   both hosts, since a program links only one:
+   on to the ending: whatever milestone 1 leaves out, the release build would stop at. "played" is
+   that game with everything that main.c turns on. Built on both hosts, since a program links only
+   one:
 
-     frames_hybrid <log>|game                 prints the hybrid's frames
-     test_release <log>|game <frames_hybrid>  compares its own with them
+     frames_hybrid <log>|game|played                 prints the hybrid's frames
+     test_release <log>|game|played <frames_hybrid>  compares its own with them
 
    Exits 0 if they're the same, 1 if not, 77 (skip) without the romset. */
 #include <stdio.h>
@@ -71,12 +72,19 @@ static uint16_t read_log(const char *path)
     char line[256];
     unsigned dsw = 0, a, b, c;
     while (fgets(line, sizeof line, f)) {
-        if (sscanf(line, "dsw %x", &a) == 1)
-            dsw = a;
-        if (!strncmp(line, "FreePlayContinue", 16)) /* a network game's, from the shell */
-            FreePlayContinue = true;
-        if (sscanf(line, "%4x %4x %4x", &a, &b, &c) != 3)
+        if (sscanf(line, "%4x %4x %4x", &a, &b, &c) != 3) {
+            if (sscanf(line, "dsw %x", &a) == 1)
+                dsw = a;
+            else if (!strncmp(line, "NoSlowdown", 10)) /* these are a network game's */
+                NoSlowdown = true;
+            else if (!strncmp(line, "FastTransition", 14))
+                FastTransition = true;
+            else if (!strncmp(line, "FreePlayContinue", 16))
+                FreePlayContinue = true;
+            else if (!strchr("#mrS", line[0])) /* a comment, mame, run or SHOT */
+                die("it can't replay a log with ", line);
             continue;
+        }
         if (!(Inputs = realloc(Inputs, (size_t)(Last + 2) * sizeof *Inputs)))
             die("out of memory", "");
         Last++;
@@ -207,7 +215,8 @@ static void frontend(void)
 int main(int argc, char **argv)
 {
     if (argc != 2 && argc != 3) {
-        fputs("usage: frames_hybrid <log>|game\n       test_release <log>|game <frames_hybrid>\n",
+        fputs("usage: frames_hybrid <log>|game|played\n"
+              "       test_release <log>|game|played <frames_hybrid>\n",
               stderr);
         return 2;
     }
@@ -219,7 +228,8 @@ int main(int argc, char **argv)
     char err[1024], cmd[4096];
     if (!romset_load(dir, &Rs, err, sizeof err))
         die(err, "");
-    bool game = !strcmp(argv[1], "game");
+    bool played = !strcmp(argv[1], "played"), game = played || !strcmp(argv[1], "game");
+    NoSlowdown = FastTransition = FreePlayContinue = played;
     uint16_t dsw = game ? FREE_PLAY : read_log(argv[1]);
     if (game)
         Last = GAME_FRAMES;

@@ -81,6 +81,7 @@ void wait_vblank(void)
 {
     charge(0x00071E, 20);
     wr16(VBLANK_FLAG, 0);
+    InTick = false; /* only now, or a tick that was held would drop the frame it was held for */
     for (;;) {
         charge(0x000724, 30);
         if (!(mem[IO_DSW] & 0x80))
@@ -90,6 +91,7 @@ void wait_vblank(void)
             break;
     }
     charge(0x000736, -2 + 16);
+    InTick = true;
 }
 
 /* $738: SYSTEM_HELD from SYSTEM once 6 reads in a row agree, active high,

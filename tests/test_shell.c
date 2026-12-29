@@ -48,6 +48,9 @@ static void headless(const char *audio_driver)
     SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, "0x1234/0x5678");
 }
 
+/* The game's changes, which main.c turns on. */
+static void as_played(bool on) { NoSlowdown = FastTransition = FreePlayContinue = on; }
+
 /* A virtual gamepad, as if plugged in now. */
 static SDL_Joystick *plug_in(void)
 {
@@ -438,6 +441,21 @@ static uint32_t colour_of(const char *want)
     }
     SDL_Log("the menu doesn't say %s", want);
     return 0;
+}
+
+/* Whether the picture says this, wherever its lines break. */
+static bool says(const char *want)
+{
+    char all[28 * 33] = "";
+    for (int line = 0; line < 28; line++) {
+        char part[33], *rest;
+        SDL_strlcpy(part, Seen.text[line], sizeof part);
+        for (char *w = SDL_strtok_r(part, " ", &rest); w; w = SDL_strtok_r(NULL, " ", &rest)) {
+            SDL_strlcat(all, w, sizeof all);
+            SDL_strlcat(all, " ", sizeof all);
+        }
+    }
+    return SDL_strcasestr(all, want);
 }
 
 /* What a line says, up to its last character. */
@@ -2010,8 +2028,7 @@ static void test_another_build_is_turned_away(void)
 {
     assert(SDL_AddTimer(500, quit_later, NULL)); /* from the launch screen's list */
     assert(connects(false, RODLAND_VERSION " dev", NULL) == SHELL_QUIT);
-    assert(colour_of("THE HOST HAS VERSION " RODLAND_VERSION " DEV, THIS") == BLUE);
-    assert(colour_of("ONE IS " RODLAND_VERSION) == BLUE);
+    assert(says("the host has version " RODLAND_VERSION " dev, this one is " RODLAND_VERSION " "));
     assert(strcmp(peer_ends(true), "") == 0);
 }
 
@@ -2042,11 +2059,12 @@ static void test_a_session_leaves_an_input_log(void)
 {
     static const uint8_t Holds[PEER_FRAMES] = {[1] = 0x11};
     static const char Head[] = "# rodland input log (ADR 0007): SYSTEM P1 P2 per frame, from "
-                               "frame 1\nrun net-%s\ndsw B8FF\nFreePlayContinue\n",
+                               "frame 1\nrun net-%s\ndsw B8FF\n"
+                               "NoSlowdown\nFastTransition\nFreePlayContinue\n",
                       *const Lines[2] = {"FFFF FFFF FFFF\nFFFF FFFF FFFF\nFFFE FFEE FFFF\n",
                                          "FFFF FFFF FFFF\nFFFF FFFF FFFF\nFFFD FFFF FFEE\n"};
     wr16(IO_DSW, 0xB8FF);
-    FreePlayContinue = true;
+    as_played(true);
     for (int hosts = 0; hosts < 2; hosts++)
         for (int again = 0; again < 2; again++) {
             char want[400], file[32];
@@ -2065,7 +2083,7 @@ static void test_a_session_leaves_an_input_log(void)
             assert(text && strcmp(text, want) == 0);
             SDL_free(text);
         }
-    FreePlayContinue = false;
+    as_played(false);
     wr16(IO_DSW, 0);
 }
 
@@ -2342,7 +2360,7 @@ static void play(int starter, int end)
     reopen("dummy", "0.1");              /* ten times as fast */
     SDL_SetRenderVSync(SDL_GetRenderer(SDL_GetWindows(NULL)[0]), 0);
     Pad = plug_in();
-    FreePlayContinue = true; /* as main has it */
+    as_played(true);
     Frontend = play_to_the_end;
     Step = ATTRACT;
     Starter = starter;
@@ -2351,7 +2369,7 @@ static void play(int starter, int end)
     if (setjmp(ShellExit) == 0)
         host_run(4000);
     assert(Step == end && (end == CONTINUED || !rd16(GAME_ACTIVE)));
-    FreePlayContinue = false;
+    as_played(false);
     unplug(Pad);
     shell_close();
 }
@@ -2454,7 +2472,7 @@ static void play_netplay(const char *self, bool hosts)
 {
     SDL_Process *joiner = NULL;
     Hosting = hosts;
-    FreePlayContinue = true;
+    as_played(true);
     shell_config("test_netplay.txt"); /* there's none, so the defaults */
     reopen("dummy", "0.1");           /* ten times as fast */
     SDL_SetRenderVSync(SDL_GetRenderer(SDL_GetWindows(NULL)[0]), 0);

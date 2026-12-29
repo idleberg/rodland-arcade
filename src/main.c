@@ -78,6 +78,8 @@ int main(int argc, char **argv)
         shell_launch();
         host_init(&rs, DSW);
         Frontend = shell_line240;
+        NoSlowdown = RODLAND_NO_SLOWDOWN;
+        FastTransition = RODLAND_FAST_TRANSITION;
         FreePlayContinue = true; /* fall through */
     case SHELL_RESET:
         host_reset(); /* at first it's done already */

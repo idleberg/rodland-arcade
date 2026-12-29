@@ -15,7 +15,7 @@ One pass of a scene loop: wait for the next frame, update the sound, run one ste
 _Avoid_: frame, step
 
 **Slowdown**:
-When a tick doesn't finish within its frame, so it takes two frames and the game runs at half speed until the load drops.
+When a tick doesn't finish within its frame, so it takes two frames and the game runs at half speed until the load drops. The original has it, and so do parity and the tests against it, but not the builds that are played, unless they're built with it.
 _Avoid_: lag, frame drop
 
 **Charge**:

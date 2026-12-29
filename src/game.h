@@ -7,9 +7,17 @@
 /* The one clock (ADR 0008): main-CPU cycles since power-on, 6 MHz. */
 extern int64_t Clock;
 
-/* The next milestone's switch that removes the slowdown. Off, and read only
-   in charge() and, once it's translated, wait_vblank. */
+/* Removes the slowdown: the clock stops just short of line 240 until the tick is over, however
+   long it takes. Off, which is the original's, but in the two programs that are played (main.c),
+   unless the build leaves it out, and where a network game's input log is replayed
+   (tests/test_release.c). */
 extern bool NoSlowdown;
+/* The game is working, which is what NoSlowdown gives it time for. Not so in the boot, and where
+   the time that passes is the point: in wait_vblank, and in the delay before an extra life. */
+extern bool InTick;
+
+/* The next round's map scrolls in twice as fast. Off, and turned on where NoSlowdown is. */
+extern bool FastTransition;
 
 /* The CONTINUE screen for free play: no credits, and button 2 hurries the countdown, as the
    shell has button 1 continue. Off, which is the original's, but in the two programs that are

@@ -1444,6 +1444,7 @@ static uint32_t all_out(void)
 /* $8E4: n lines or so, going nowhere. */
 static void delay(unsigned n)
 {
+    InTick = false; /* it keeps its time without slowdown too */
     charge(0x0008E4, 28);
     for (unsigned i = 0; i < n; i++) {
         charge(0x0008EA, 8);
@@ -1452,6 +1453,7 @@ static void delay(unsigned n)
         charge(0x0008F4, 4 + 10);
     }
     charge(0x0008F8, 4 + 44);
+    InTick = true;
 }
 
 static void trail_set(uint32_t i, uint16_t flags, uint16_t x, uint16_t y, uint16_t tile)

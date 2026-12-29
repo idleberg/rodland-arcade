@@ -995,8 +995,10 @@ static void net_log(void)
         SDL_free(file);
         SDL_IOprintf(NetLog,
                      "# rodland input log (ADR 0007): SYSTEM P1 P2 per frame, from frame 1\n"
-                     "run net-%s\ndsw %04X\n%s",
-                     role, rd16(IO_DSW), FreePlayContinue ? "FreePlayContinue\n" : "");
+                     "run net-%s\ndsw %04X\n%s%s%s",
+                     role, rd16(IO_DSW), NoSlowdown ? "NoSlowdown\n" : "",
+                     FastTransition ? "FastTransition\n" : "",
+                     FreePlayContinue ? "FreePlayContinue\n" : "");
     }
     SDL_IOprintf(NetLog, "%04X %04X %04X\n", rd16(IO_SYSTEM), rd16(IO_P1), rd16(IO_P2));
 }

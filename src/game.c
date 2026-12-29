@@ -3,20 +3,25 @@
    through, the block after it charges the difference (written first in its
    sum). */
 #include "game.h"
+#include "host.h"
 #include "mem.h"
 
 uint8_t mem[MEM_SIZE];
 
 int64_t Clock;
 bool NoSlowdown;
+bool InTick;
+bool FastTransition;
 bool FreePlayContinue;
 
 #define OBJ_LAYOUT 0x04B7DAu
 
 void charge(uint32_t block, unsigned cycles)
 {
-    if (!NoSlowdown)
-        Clock += cycles;
+    int64_t line240 = (Clock / FRAME_CYCLES + 1) * FRAME_CYCLES;
+    Clock += cycles;
+    if (NoSlowdown && InTick && Clock >= line240)
+        Clock = line240 - 1;
     at_block(block);
 }
 

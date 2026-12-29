@@ -1,22 +1,43 @@
-# 01: Slowdown and pacing seen while recording episode1
+# 01: No slowdown, and shorter transitions
 
-Status: needs-triage
+Status: ready-for-human
 
-Noted while recording `episode1` ([milestone 1 build, ticket 05](../milestone-1-build/05-record-episode1.md)) in MAME 0.289. Not for milestone 1: parity has to reproduce the original's slowdown (ADRs 0001 and 0008). Revisit once parity holds.
-
-**What was seen**
+**What was seen** while recording `episode1` ([milestone 1 build, ticket 05](../milestone-1-build/05-record-episode1.md)) in MAME 0.289:
 
 - At the start of a round (round 2, for one), the enemies fall in much slower than usual.
 - With all enemies on screen, the fighting (catching enemies and throwing them around) is noticeably slower.
 - Movement speeds don't feel consistent overall.
 - The scroll transition between rounds (round 1 into round 2) is slow.
 
-**What it likely is**
+**What it is.** MAME runs the board at its real speed, so this is the original game. Its trace of `episode1` tells the two causes apart:
 
-MAME runs the board at its real speed, so this is the original game, not the port. The first three fit slowdown: a tick that overruns its frame takes two, so the logic runs at half speed while the load lasts, while what IRQ 2 moves every frame (scroll registers, palette fades) keeps full speed ([frame-scheduling.md](../../research/frame-scheduling.md), section 3). That mix reads as uneven speed.
+- **The first three are slowdown.** 1,814 of 34,266 round ticks take two frames, over 20% in the busiest rounds, and most of them are in a round's first 7 seconds.
+- **The transition isn't.** 3,686 of its 3,715 ticks take one frame. Rounds that scroll in from above take 128 ticks, 2.3 seconds. Round 2 comes in sideways and takes 256, 4.6 seconds.
 
-The round transition may be slowdown too, or just the pace the original scrolls at. Counting frames per tick across one in `episode1`'s reference tells which.
+**What to build:** Both go, in the release and dev builds, always and without a setting. Each has a flag in the game, off for parity and the tests against the original (ADR 0001), and an option in the build that leaves it out.
 
-**Where a fix goes**
+- **No slowdown** (`NoSlowdown`, `RODLAND_NO_SLOWDOWN`): a tick always ends in its frame, however much is on screen. Ticks that fit are the original's to the cycle ([ADR 0008](../../adr/0008-cpu-time-is-a-mame-matched-cycle-model-synced-to-the-trace-in-parity.md)).
+- **What waits on purpose keeps its time:** the boot with its RAM test, and the EXTRA bonus's letters.
+- **The next round scrolls in twice as fast** (`FastTransition`, `RODLAND_FAST_TRANSITION`), to the same place.
+- **Network games:** two builds that differ in these can't play each other. The session's input log says which were on.
 
-Removing the slowdown is planned for the next milestone: one flag over milestone 1's CPU-time model, read only in `charge()` and the C `wait_vblank` ([ADR 0008](../../adr/0008-cpu-time-is-a-mame-matched-cycle-model-synced-to-the-trace-in-parity.md), [milestone 1 map](../milestone-1/map.md)). If the transition turns out to be the original's own pace, speeding it up changes the game rather than its performance, and needs its own flag.
+It also changes this:
+
+- Busy moments are harder, since the enemies and the round's clock no longer slow down with the rest.
+- The screens between attract's scenes, and before a game, come up to 5 frames sooner: clearing them took that long.
+- The demos can play out differently from the original's. They replay recorded inputs, but the random number moves on every frame.
+
+**Blocked by:** None.
+
+- [x] The second demo, which slows down the most, takes a frame a tick, on both hosts.
+- [x] Up to the first tick that's too long, RAM and clock are the same with and without.
+- [x] The EXTRA bonus's letters take 102 frames with and without, as in MAME.
+- [x] Round 2 scrolls in in 128 frames, not 256, to the same place, in both episodes.
+- [x] A game with all of the port's changes on plays to the ending, the same on the release build and the hybrid.
+- [x] With either option off, the program builds, the shell's tests pass, and its netplay version is another. Tried by hand: neither `mise run test` nor CI builds it that way.
+- [x] A network game's log has the flags, and replays with them. A replay stops at a line it doesn't know.
+- [x] The differential tests pass unchanged, with the flags off.
+- [x] Parity is untouched: `mise run parity` reports what it did before.
+- [x] The README says what's different from the original, and how to build without it.
+- [x] `mise run test` passes.
+- [ ] Played by hand: a busy round and a transition feel right.
