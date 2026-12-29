@@ -11,7 +11,9 @@
    around the game. */
 
 /* Reads the config at file, or if that's NULL, at its place in SDL's preferences
-   folder. The shell saves its changes there. Comes first. */
+   folder. The shell saves its changes there. The high scores are in hiscores.dat beside it: from
+   here on, each boot has them in place of the ROM's, and a new one is saved when its name entry
+   ends or the game is left during it. Not so in a network game. Comes first. */
 void shell_config(const char *file);
 
 /* Loads the ROM from dir if it's not NULL, else from RODLAND_ROMSET, else from the

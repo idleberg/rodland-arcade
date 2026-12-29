@@ -28,6 +28,7 @@ jmp_buf ShellExit;
 static const romset *Rs;
 static char *Folder; /* the settings', with its separator, or "" */
 static char *ConfigFile;
+static char *HiscoresFile; /* the high-score table, as it is in RAM */
 static config Config;
 static SDL_Window *Window;
 static SDL_Renderer *Renderer;
@@ -42,6 +43,71 @@ static char Why[NET_ERR_LEN]; /* why there's none, or none any more, for the lau
 static bool NetMenu;          /* the menu is open in the network game, which goes on */
 static bool Redraw;           /* what the window shows has changed since it was drawn */
 
+/* This boot has filled the high-score table, and it's the player's. Before that, what's there is
+   the last game's or the power-on test's pattern, and a network game's isn't the player's. */
+static bool HasTable;
+static bool Naming;                        /* the name entry was on at the last line 240 */
+static uint8_t Unsaved[HISCORE_TABLE_LEN]; /* the table that the file couldn't take... */
+static bool HasUnsaved;                    /* ...if there's one */
+
+/* The saved table over the ROM's. A network game keeps the ROM's: the table is in the RAM that the
+   two machines compare. */
+static void load_hiscores(void)
+{
+    if (Net)
+        return;
+    HasTable = true;
+    if (HasUnsaved) {
+        SDL_memcpy(mem + HISCORE_TABLE, Unsaved, sizeof Unsaved);
+        return;
+    }
+    size_t size;
+    void *saved = SDL_LoadFile(HiscoresFile, &size);
+    if (saved && size == HISCORE_TABLE_LEN)
+        SDL_memcpy(mem + HISCORE_TABLE, saved, size);
+    else if (SDL_GetPathInfo(HiscoresFile, NULL))
+        SDL_Log("rodland: %s: ignored, as it isn't a file of %d bytes that can be read",
+                HiscoresFile, HISCORE_TABLE_LEN);
+    SDL_free(saved);
+}
+
+/* Into a file of its own first, so that one that's cut short leaves the last one whole. */
+static void save_hiscores(void)
+{
+    char *part = NULL;
+    SDL_asprintf(&part, "%s.part", HiscoresFile);
+    SDL_IOStream *io = SDL_IOFromFile(part, "wb");
+    bool ok = io && SDL_WriteIO(io, mem + HISCORE_TABLE, HISCORE_TABLE_LEN) == HISCORE_TABLE_LEN &&
+              SDL_FlushIO(io);
+    ok = SDL_CloseIO(io) && ok;
+    HasUnsaved = !ok || !SDL_RenamePath(part, HiscoresFile);
+    if (HasUnsaved) {
+        SDL_Log("rodland: can't save %s: %s", HiscoresFile, SDL_GetError());
+        SDL_memcpy(Unsaved, mem + HISCORE_TABLE, sizeof Unsaved);
+        SDL_RemovePath(part);
+    }
+    SDL_free(part);
+}
+
+/* Saves the table as the name entry ends. While an entry is being put in, the table can be half
+   moved down, but the name entry isn't on yet then. */
+static void watch_hiscores(void)
+{
+    bool on = HasTable && rd16(HISCORE_STEP);
+    if (Naming && !on)
+        save_hiscores();
+    Naming = on;
+}
+
+/* Out of the game, to main. A name that's being typed is kept as far as it is. */
+static SDL_NORETURN void leave(int how)
+{
+    if (Naming)
+        save_hiscores();
+    HasTable = Naming = false;
+    longjmp(ShellExit, how);
+}
+
 void shell_config(const char *file)
 {
     SDL_SetAppMetadata("Rod-Land", NULL, NULL);
@@ -51,6 +117,9 @@ void shell_config(const char *file)
     SDL_free(Folder);
     Folder = pref ? pref : SDL_strdup("");
     config_load(ConfigFile, &Config);
+    SDL_asprintf(&HiscoresFile, "%shiscores.dat", Folder);
+    HiscoresFilled = load_hiscores;
+    HasTable = Naming = HasUnsaved = false;
 }
 
 static void save_config(void)
@@ -215,7 +284,7 @@ static bool shell_event(const SDL_Event *e)
         if (e->key.repeat)
             return true;
         if (e->key.scancode == SDL_SCANCODE_F3 && !Net)
-            longjmp(ShellExit, SHELL_RESET);
+            leave(SHELL_RESET);
         if (e->key.scancode == SDL_SCANCODE_F11 ||
             (e->key.scancode == SDL_SCANCODE_RETURN && e->key.mod & SDL_KMOD_ALT)) {
             toggle_fullscreen();
@@ -223,7 +292,7 @@ static bool shell_event(const SDL_Event *e)
         }
         return false;
     case SDL_EVENT_QUIT:
-        longjmp(ShellExit, SHELL_QUIT);
+        leave(SHELL_QUIT);
     }
     return false;
 }
@@ -449,13 +518,13 @@ static bool pick(int row)
         return false;
     case RESET:
         hold_back();
-        longjmp(ShellExit, SHELL_RESET);
+        leave(SHELL_RESET);
     case LEAVE:
         net_end();
-        longjmp(ShellExit, SHELL_LAUNCH);
+        leave(SHELL_LAUNCH);
     case LAUNCH_QUIT:
     case QUIT:
-        longjmp(ShellExit, SHELL_QUIT);
+        leave(SHELL_QUIT);
     case LAUNCH_OPTIONS:
     case OPTIONS:
     case NET_OPTIONS:
@@ -503,7 +572,7 @@ static bool pick(int row)
 static bool back(void)
 {
     if (Menu.page == LAUNCH)
-        longjmp(ShellExit, SHELL_QUIT);
+        leave(SHELL_QUIT);
     if (Menu.page == Menu.list)
         return false;
     if (Menu.page < OPTIONS_PAGE) /* a form's own */
@@ -968,7 +1037,7 @@ static void net_players(unsigned mine, unsigned players[2])
         net_pump(Net, SDL_GetTicks());
         if (net_stopped(Net)) {
             net_end();
-            longjmp(ShellExit, SHELL_LAUNCH);
+            leave(SHELL_LAUNCH);
         }
         if (net_inputs(Net, frame, in)) {
             if (stalled)
@@ -1030,6 +1099,7 @@ void shell_line240(void)
     audio_frame(); /* before show, which waits for VSync */
     show();
     pace(); /* before the inputs, so the next frame has the latest */
+    watch_hiscores();
     events();
     inputs();
 }

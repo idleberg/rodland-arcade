@@ -3,6 +3,8 @@
 #include "game.h"
 #include "mem.h"
 
+void (*HiscoresFilled)(void);
+
 /* $400, the reset vector's: the power-on test, which runs with interrupts
    masked as reset leaves them, so its move to SR changes nothing. */
 void reset(void)
@@ -234,6 +236,8 @@ void hiscore_init(void)
             mem[a + i] = mem[rec + i];
     }
     charge(0x01EDFE, 4 + 52);
+    if (HiscoresFilled)
+        HiscoresFilled();
 }
 
 /* $3CBE: no music or sound on any channel, and the sound CPU pulsed through

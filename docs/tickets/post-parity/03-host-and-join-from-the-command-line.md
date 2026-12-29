@@ -25,7 +25,7 @@ Status: ready-for-human
 
 - **Start from the Amiga port's transport and its test** rather than writing them again. It's the same author's CC0 code: UDP over IPv4 and IPv6, port 7777, no new dependency. What changes:
   - An input is one byte, the six controls, with no key codes. Lockstep counts frames.
-  - No high-score table is sent: the port doesn't keep one.
+  - No high-score table is sent: both machines start from the ROM's, also since the port [keeps the player's](07-high-scores-that-last.md).
   - The joiner sends the build's name in place of the game data's hash: the version, and whether it's the dev build. Another one is turned away with the reason. Both World ROM sets decrypt to the same program, so the ROM isn't compared.
   - It has a magic number of its own, so the two ports don't answer each other.
   - A frame is 17.8 ms, not 20, so the delay from the ping comes out differently.

@@ -24,6 +24,7 @@ The port finds the ROM's folder in this order:
 - **Shorter transitions.** Fades take half as long, and so do the scenes where nobody can play: the scroll into the next round, the pause after the last flower, and the end of a special round. Story pages and the other screens with something to read stay up as long as before, but button 1 also skips the picture of the EXTRA bonus, as it does a page of the story. The tank, a boss, also fades as slowly as it did, because it can't be hit meanwhile.
 - **Steady enemies.** In the original, the round's clock changes how fast the enemies walk, climb and fall: they start slowly, and speed up and slow down from then on. In the port they have one speed from the start, close to the Amiga version's in the first rounds. Later rounds are still faster, and the bosses haven't changed.
 - **No credits.** The game is on free play, and the CONTINUE screen doesn't count them.
+- **High scores that last.** The original forgets them at every reset. The port [keeps them](#high-scores), also after you quit.
 
 ## Building
 
@@ -112,6 +113,14 @@ The settings are kept in `config.txt`, in the game's settings folder:
 - Linux: `~/.local/share/rodland-arcade/`
 
 The menu rewrites the whole file, so comments added to it are lost.
+
+## High scores
+
+The high scores are kept in `hiscores.dat`, in the same folder as [`config.txt`](#menu). A score is saved once its name is in, and also if you reset or quit while you're still typing it, with the letters you have so far. A game that's still being played when you do isn't saved.
+
+To go back to the original's table, delete the file.
+
+[Network games](#netplay) always start from the original's table, and their scores aren't saved.
 
 ## Netplay
 

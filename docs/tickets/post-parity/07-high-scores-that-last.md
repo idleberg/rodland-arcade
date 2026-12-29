@@ -1,6 +1,6 @@
 # 07: High scores that last
 
-Status: ready-for-agent
+Status: done
 
 **What to build:** The high-score table outlives a reset and the program. Today every boot fills it with the ROM's default entries, as the original does, so F3, RESET and quitting all wipe it. After this, a score that got in is there again after any of them, on the attract mode's ranking and as the high score in a game.
 
@@ -29,16 +29,25 @@ Left out:
 
 **Blocked by:** None (can start immediately).
 
-- [ ] A score with a name is on the ranking after F3, after RESET, and after quitting and starting again.
-- [ ] It's also the high score shown in the next game, with its name.
-- [ ] With no file, the table is the ROM's, and nothing is written until a score gets in.
-- [ ] Leaving during the name entry keeps the score and the letters so far, by F3, RESET and quitting.
-- [ ] F3 at any frame of the power-on test leaves the file and the table as they were.
-- [ ] A file that's too short or too long is ignored and logged.
-- [ ] With a folder that can't be written to, the game goes on, logs it, and a reset still keeps the table.
-- [ ] A test with the ROM boots the game through the shell's load, changes the table, resets, and finds it again. The tests never touch the player's own file.
-- [ ] The existing test that a reset boots the game as from power-on passes unchanged.
-- [ ] Network games use the ROM's table and leave the file alone, or, if there are none yet, ticket 03 says so.
-- [ ] Parity is untouched: `mise run parity` reports what it did before.
-- [ ] The README says that high scores are kept, where the file is, and that deleting it brings the defaults back.
-- [ ] `mise run test` passes.
+- [x] A score with a name is on the ranking after F3, after RESET, and after quitting and starting again.
+- [x] It's also the high score shown in the next game, with its name.
+- [x] With no file, the table is the ROM's, and nothing is written until a score gets in.
+- [x] Leaving during the name entry keeps the score and the letters so far, by F3, RESET and quitting.
+- [x] F3 at any frame of the power-on test leaves the file and the table as they were.
+- [x] A file that's too short or too long is ignored and logged.
+- [x] With a folder that can't be written to, the game goes on, logs it, and a reset still keeps the table.
+- [x] A test with the ROM boots the game through the shell's load, changes the table, resets, and finds it again. The tests never touch the player's own file.
+- [x] The existing test that a reset boots the game as from power-on passes unchanged.
+- [x] Network games use the ROM's table and leave the file alone, or, if there are none yet, ticket 03 says so.
+- [x] Parity is untouched: `mise run parity` reports what it did before.
+- [x] The README says that high scores are kept, where the file is, and that deleting it brings the defaults back.
+- [x] `mise run test` passes.
+
+## Comments
+
+**2026-12-29:** Built. The game has one hook for it, `HiscoresFilled`, which is NULL unless the shell sets it. The rest is in `src/shell.c`.
+
+- `hiscores_data`, new, plays a short game with the ROM through the shell, types a name and ends it with END. It then leaves in each of the ways above, and also covers F3 at every frame of the power-on test, a file of the wrong size and a save that fails. `netplay_data` checks that both machines have the ROM's table, and that the file is left alone.
+- By a one-off: the ranking in the attract mode showed the score on top after a restart, and a settings folder without write permission was logged and the table outlasted F3.
+- Not tested by themselves: a full name of 8 letters and the time running out. They end the name entry in the same place as END.
+- In a build with the slowdown, line 240 can come while an entry is being put in. Leaving at just that frame loses the score, as the table isn't whole then.

@@ -81,6 +81,7 @@ extern uint8_t mem[MEM_SIZE];
 #define FLOWERS 0x0F6064u         /* where each is in tile RAM, up to 16 */
 #define DROP_TURNS 0x0F60A4u      /* how far each of the lists of drops is */
 #define HISCORE_TABLE 0x0F60FCu   /* 25 of 22 bytes: score, name, 2 more digits */
+#define HISCORE_TABLE_LEN 550     /* bytes */
 #define HISCORE_PLAYERS 0x0F6322u /* bit 0 player 1, bit 1 player 2 */
 #define HISCORE_DUE 0x0F6324u     /* start on the table's new entries */
 #define HISCORE_STEP 0x0F6328u    /* how far they are; 0 none on */

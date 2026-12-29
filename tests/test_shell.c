@@ -2385,6 +2385,278 @@ static void test_button_1_starts_joins_and_continues(void)
 
 static void test_button_2_hurries_the_countdown_to_game_over(void) { play(0, OVER); }
 
+static char Logged[4096];
+
+static void SDLCALL keep_log(void *userdata, int category, SDL_LogPriority priority,
+                             const char *message)
+{
+    (void)userdata, (void)category, (void)priority;
+    SDL_strlcat(Logged, message, sizeof Logged);
+    SDL_strlcat(Logged, "\n", sizeof Logged);
+}
+
+/* The high scores, in the program as main runs it, up to when it quits. They're beside the test's
+   config, so never the player's own. */
+#define HISCORES "hiscores.dat"
+#define TABLE_LEN (25 * 22)
+#define HIGH_SCORE 0x0F3030u      /* the game's, whose name... */
+#define HIGH_NAME_SHOWN 0x098304u /* ...is here in layer 3, a column for each letter */
+#define BOOTED 200                /* a frame when the power-on test is over */
+static int Boots;                 /* since the program started */
+static long Asked;                /* for the name at this frame, or 0 */
+
+static void run_program(void (*frontend)(void))
+{
+    shell_config("test_hiscores.txt"); /* there's none, so the defaults */
+    reopen("dummy", "0.01");           /* as fast as it goes */
+    SDL_SetRenderVSync(SDL_GetRenderer(SDL_GetWindows(NULL)[0]), 0);
+    as_played(true);
+    host_init(&Rs, 0xB8FF);
+    Frontend = frontend;
+    Boots = 0;
+    switch (setjmp(ShellExit)) {
+    case 0:
+    case SHELL_RESET:
+        /* what SDL_PollEvent left in the queue, as in leaves: the next events would wait a frame */
+        SDL_FlushEvent(SDL_EVENT_POLL_SENTINEL);
+        Boots++;
+        Asked = 0;
+        host_reset();
+        host_run(10000);
+        assert(!"it never quit");
+    }
+    as_played(false);
+    shell_close();
+}
+
+/* The table with a score of $123456 from round 1 on top, or with a NULL name, the ROM's. */
+static const uint8_t *table_with(const char *name)
+{
+    static uint8_t table[TABLE_LEN];
+    for (int i = 0; i < 25; i++)
+        memcpy(table + 22 * i, Rs.main + 0x1F81A, 22);
+    if (name) {
+        memcpy(table, "\x00\x12\x34\x56", 4);
+        for (int i = 0; i < 8; i++) {
+            table[4 + 2 * i] = 0;
+            table[5 + 2 * i] = (uint8_t)(*name ? *name++ + 0x80 : ' ');
+        }
+        memcpy(table + 20, "\x00\x01", 2);
+    }
+    return table;
+}
+
+static void expect_file(const char *name)
+{
+    size_t size;
+    void *file = SDL_LoadFile(HISCORES, &size);
+    assert(file && size == TABLE_LEN && memcmp(file, table_with(name), TABLE_LEN) == 0);
+    SDL_free(file);
+}
+
+/* Player 2's game: it starts, gets that score, and is soon over. */
+static void play_for_a_score(void)
+{
+    bool on = Frame > BOOTED && Frame % 16 < 5; /* before that, it's testing its RAM */
+    press_button(1, 1, on && !in(1) && !ON_CONTINUE && !Asked);
+    press_button(1, 2, on && ON_CONTINUE);
+    if (Frame > BOOTED && rd16(GAME_ACTIVE) && rd16(ROUND) == 1 && in(1)) {
+        wr16(LIVES(1), 1);
+        wr32(SCORE(1), 0x123456);
+    }
+    if (Frame > BOOTED && !Asked && rd16(HISCORE_STEP) == 3)
+        Asked = Frame;
+}
+
+/* Once the name is asked for: a letter's key every 8 frames. A is where the hand starts, and END is
+   left of it and up, round the edges. */
+static void type_ab_end(void)
+{
+    static const SDL_Scancode Keys[] = {SDL_SCANCODE_Z,    SDL_SCANCODE_RIGHT, SDL_SCANCODE_Z,
+                                        SDL_SCANCODE_LEFT, SDL_SCANCODE_LEFT,  SDL_SCANCODE_UP,
+                                        SDL_SCANCODE_Z};
+    long t = Frame - Asked - 8; /* the last press is over by then */
+    if (!Asked || t < 0)
+        return;
+    for (int i = 0; i < (int)SDL_arraysize(Keys); i++)
+        key(Keys[i], false);
+    if (t / 8 < (int)SDL_arraysize(Keys))
+        key(Keys[t / 8], t % 8 < 4);
+}
+
+static void close_window(void)
+{
+    SDL_Event quit = {.type = SDL_EVENT_QUIT};
+    assert(SDL_PushEvent(&quit));
+}
+
+/* Once the game has booted. */
+static void expect_table_and_quit(const char *name)
+{
+    if (Frame < 300)
+        return;
+    assert(memcmp(mem + HISCORE_TABLE, table_with(name), TABLE_LEN) == 0);
+    close_window();
+}
+
+static void wins_then_resets(void)
+{
+    if (Boots == 1) {
+        play_for_a_score();
+        type_ab_end();
+        if (Asked && !rd16(HISCORE_STEP))
+            push(false, (press){.key = SDL_SCANCODE_F3});
+    } else
+        expect_table_and_quit("ab");
+    shell_line240();
+}
+
+static void sees_the_high_score(void)
+{
+    press_button(1, 1, Frame > BOOTED && Frame % 16 < 5 && !in(1));
+    if (Frame > BOOTED && rd16(GAME_ACTIVE) && rd16(ROUND) == 1 && in(1)) {
+        assert(memcmp(mem + HISCORE_TABLE, table_with("ab"), TABLE_LEN) == 0);
+        assert(rd32(HIGH_SCORE) == 0x123456);
+        if (rd16(HIGH_NAME_SHOWN) == 'a' + 0x80 && rd16(HIGH_NAME_SHOWN + 0x40) == 'b' + 0x80)
+            close_window();
+    }
+    shell_line240();
+}
+
+static void test_a_score_is_there_after_a_reset_and_after_quitting(void)
+{
+    SDL_RemovePath(HISCORES);
+    run_program(wins_then_resets);
+    assert(Boots == 2);
+    expect_file("ab");
+    run_program(sees_the_high_score);
+}
+
+enum { BY_F3, BY_RESET, BY_CLOSING, BY_QUIT };
+static int LeavesBy;
+
+/* With both letters typed, but no END. */
+static void leaves_the_name_entry(void)
+{
+    if (Boots == 1) {
+        play_for_a_score();
+        type_ab_end();
+        if (Asked && Frame == Asked + 32) {
+            assert(rd16(HISCORE_STEP) == 3 && !SDL_GetPathInfo(HISCORES, NULL));
+            if (LeavesBy == BY_F3)
+                push(false, (press){.key = SDL_SCANCODE_F3});
+            else if (LeavesBy == BY_CLOSING)
+                close_window();
+            else {
+                push(false, Open);
+                push_pick(false, LeavesBy == BY_RESET ? 2 : 3);
+            }
+        }
+    } else
+        expect_table_and_quit("ab");
+    shell_line240();
+}
+
+static void has_ab(void)
+{
+    expect_table_and_quit("ab");
+    shell_line240();
+}
+
+static void test_leaving_during_the_name_entry_keeps_the_letters_so_far(void)
+{
+    for (LeavesBy = BY_F3; LeavesBy <= BY_QUIT; LeavesBy++) {
+        SDL_RemovePath(HISCORES);
+        run_program(leaves_the_name_entry);
+        assert(Boots == (LeavesBy <= BY_RESET ? 2 : 1));
+        expect_file("ab");
+        run_program(has_ab);
+    }
+}
+
+static void has_the_roms(void)
+{
+    expect_table_and_quit(NULL);
+    shell_line240();
+}
+
+/* Whether a run of the program logs this. */
+static bool logs(void (*frontend)(void), const char *want)
+{
+    SDL_LogOutputFunction log;
+    void *userdata;
+    SDL_GetLogOutputFunction(&log, &userdata);
+    SDL_SetLogOutputFunction(keep_log, NULL);
+    Logged[0] = 0;
+    run_program(frontend);
+    SDL_SetLogOutputFunction(log, userdata);
+    return strstr(Logged, want) != NULL;
+}
+
+static void test_without_a_file_the_table_is_the_roms(void)
+{
+    SDL_RemovePath(HISCORES);
+    assert(!logs(has_the_roms, HISCORES));
+    assert(!SDL_GetPathInfo(HISCORES, NULL));
+}
+
+static void test_a_file_of_another_size_is_ignored_and_logged(void)
+{
+    static const int Sizes[] = {0, TABLE_LEN - 1, TABLE_LEN + 1};
+    uint8_t file[TABLE_LEN + 1] = {0};
+    memcpy(file, table_with("ab"), TABLE_LEN);
+    for (int i = 0; i < (int)SDL_arraysize(Sizes); i++) {
+        assert(SDL_SaveFile(HISCORES, file, (size_t)Sizes[i]));
+        assert(logs(has_the_roms, HISCORES));
+    }
+}
+
+/* There's a folder in the file's place. The table is there for as long as the program is. */
+static void test_a_save_that_fails_is_logged_and_the_table_lasts_through_a_reset(void)
+{
+    SDL_RemovePath(HISCORES);
+    assert(SDL_CreateDirectory(HISCORES));
+    assert(logs(wins_then_resets, "can't save " HISCORES) && Boots == 2);
+    int left = 0;
+    SDL_free(SDL_GlobDirectory(".", HISCORES "*", 0, &left));
+    assert(left == 1); /* the folder alone */
+    assert(SDL_RemovePath(HISCORES));
+    run_program(has_the_roms);
+}
+
+/* F3 at this frame of the power-on test, which writes through the table and the name entry's state,
+   then at the next one, until the game has booted. */
+static void resets_at_every_frame(void)
+{
+    if (Frame < Boots) { /* the shell's frames take their time */
+        idle();
+        return;
+    }
+    if (Boots <= BOOTED)
+        push(false, (press){.key = SDL_SCANCODE_F3});
+    else
+        expect_table_and_quit("ab");
+    shell_line240();
+}
+
+/* ...and at none of them, with the shell there all the way. */
+static void boots(void)
+{
+    if (Frame == BOOTED)
+        close_window();
+    shell_line240();
+}
+
+static void test_f3_during_the_power_on_test_leaves_the_table(void)
+{
+    assert(SDL_SaveFile(HISCORES, table_with("ab"), TABLE_LEN));
+    run_program(boots);
+    expect_file("ab");
+    run_program(resets_at_every_frame);
+    assert(Boots == BOOTED + 1);
+    expect_file("ab");
+}
+
 /* The real game on two machines, each a process of its own: this program is the netplay host, and
    runs itself as the joiner. Each presses what it likes on its own gamepad. */
 #define NETPLAY_PORT 47780
@@ -2423,9 +2695,12 @@ static void on_one_of_two_machines(void)
         if (Frame - since > ROUND_FRAMES)
             wr16(ENEMIES_GONE, rd16(ENEMY_COUNT));
     }
+    if (Frame == 300) /* the player's would be a desync */
+        assert(memcmp(mem + HISCORE_TABLE, table_with(NULL), TABLE_LEN) == 0);
     if (Session == 1 && Frame == SPOILT_AT && !Hosting)
         mem[HISCORE_TABLE + 500] ^= 1;
     if (Session == 2 && Frame == LEAVE_AT && Hosting) {
+        wr16(HISCORE_STEP, 3); /* as if a name were being typed: it isn't saved */
         push(false, Open);
         push_pick(false, 2);
     }
@@ -2435,9 +2710,9 @@ static void on_one_of_two_machines(void)
 /* A local game's: over at the same frame on neither machine. */
 static void on_its_own(void)
 {
-    shell_line240();
     if (Frame == (Hosting ? 300 : 500))
-        longjmp(ShellExit, SHELL_LAUNCH);
+        expect_table_and_quit("ab");
+    shell_line240();
 }
 
 /* The launch screen and the game, as main has them. How it ends. */
@@ -2455,6 +2730,7 @@ static int launch_and_play(void (*frontend)(void))
     case SHELL_LAUNCH:
         return SHELL_LAUNCH;
     }
+    SDL_FlushEvent(SDL_EVENT_POLL_SENTINEL); /* as in run_program */
     return SHELL_QUIT;
 }
 
@@ -2470,11 +2746,13 @@ static char *logged_inputs(const char *file, const char **text)
 
 /* The first session ends as a desync, both play by themselves, and then there's a second one, with
    packets lost, from a different past on each machine, until the netplay host leaves. That
-   one is from the launch screen's forms. */
+   one is from the launch screen's forms. Only the local game has the saved high scores. */
 static void play_netplay(const char *self, bool hosts)
 {
     SDL_Process *joiner = NULL;
     Hosting = hosts;
+    if (hosts)
+        assert(SDL_SaveFile(HISCORES, table_with("ab"), TABLE_LEN));
     as_played(true);
     shell_config("test_netplay.txt"); /* there's none, so the defaults */
     reopen("dummy", "0.1");           /* ten times as fast */
@@ -2502,7 +2780,7 @@ static void play_netplay(const char *self, bool hosts)
         if (Session == 1) {
             assert(Frame > SPOILT_AT && Frame <= SPOILT_AT + 60);
             push_pick(false, 0); /* PLAY, under the reason */
-            assert(launch_and_play(on_its_own) == SHELL_LAUNCH);
+            assert(launch_and_play(on_its_own) == SHELL_QUIT);
         } else
             assert(LastRound >= 2);
     }
@@ -2511,6 +2789,7 @@ static void play_netplay(const char *self, bool hosts)
         return;
     int status = -1;
     assert(SDL_WaitProcess(joiner, true, &status) && status == 0);
+    expect_file("ab");
     const char *a, *b;
     char *host_log = logged_inputs("net-host.log", &a),
          *join_log = logged_inputs("net-join.log", &b);
@@ -2556,16 +2835,6 @@ static void test_the_config_round_trips(void)
             keys++;
         }
     assert(keys > 100);
-}
-
-static char Logged[4096];
-
-static void SDLCALL keep_log(void *userdata, int category, SDL_LogPriority priority,
-                             const char *message)
-{
-    (void)userdata, (void)category, (void)priority;
-    SDL_strlcat(Logged, message, sizeof Logged);
-    SDL_strlcat(Logged, "\n", sizeof Logged);
 }
 
 static void test_a_bad_config_line_is_skipped_and_logged(void)
@@ -2617,17 +2886,27 @@ static void test_a_bad_config_line_is_skipped_and_logged(void)
 
 int main(int argc, char **argv)
 {
-    if (argc > 1) { /* "data", "host" or "join": the tests that need the user's romset */
+    if (argc > 1) { /* the tests that need the user's romset: data, hiscores, host or join */
         char err[1024];
         const char *dir = SDL_getenv("RODLAND_ROMSET");
         if (!dir)
             return 77;
         assert(romset_load(dir, &Rs, err, sizeof err));
+        if (strcmp(argv[1], "hiscores") == 0) {
+            test_without_a_file_the_table_is_the_roms();
+            test_a_file_of_another_size_is_ignored_and_logged();
+            test_a_save_that_fails_is_logged_and_the_table_lasts_through_a_reset();
+            test_f3_during_the_power_on_test_leaves_the_table();
+            test_a_score_is_there_after_a_reset_and_after_quitting();
+            test_leaving_during_the_name_entry_keeps_the_letters_so_far();
+            return 0;
+        }
         if (strcmp(argv[1], "data") != 0) {
             play_netplay(argv[0], strcmp(argv[1], "host") == 0);
             return 0;
         }
         test_reset_boots_the_game_again();
+        SDL_RemovePath(HISCORES);
         test_button_1_starts_joins_and_continues();
         test_button_2_hurries_the_countdown_to_game_over();
         return 0;

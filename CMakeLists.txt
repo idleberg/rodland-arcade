@@ -249,6 +249,10 @@ add_test(NAME shell COMMAND test_shell)
 set_tests_properties(shell PROPERTIES TIMEOUT 120)
 add_test(NAME shell_data COMMAND test_shell data)
 set_tests_properties(shell_data PROPERTIES SKIP_RETURN_CODE 77)
+# in a folder of their own, so nothing else saves its scores there
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/hiscores)
+add_test(NAME hiscores_data COMMAND test_shell hiscores WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/hiscores)
+set_tests_properties(hiscores_data PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 # two of them play each other, in a folder of their own for the logs
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/netplay)
 add_test(NAME netplay_data COMMAND test_shell host WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/netplay)

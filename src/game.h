@@ -32,6 +32,10 @@ extern bool SteadyEnemies;
    played (main.c), and where a network game's input log is replayed (tests/test_release.c). */
 extern bool FreePlayContinue;
 
+/* Called once the boot has filled the high-score table with the ROM's entries, so that others can
+   go over them. NULL, which leaves the ROM's, but where the shell keeps the player's (shell.c). */
+extern void (*HiscoresFilled)(void);
+
 /* Translated code calls this at the top of each basic block, with the
    block's original address and the cycles tools/charges gives it. */
 void charge(uint32_t block, unsigned cycles);
