@@ -16,8 +16,8 @@ extern bool NoSlowdown;
    the time that passes is the point: in wait_vblank, and in the delay before an extra life. */
 extern bool InTick;
 
-/* Fades, and the scenes where nobody can play, are twice as fast. Off, and turned on where
-   NoSlowdown is. */
+/* Fades, and the scenes where nobody can play, are twice as fast, and button 1 skips the EXTRA
+   bonus's picture. Off, and turned on where NoSlowdown is. */
 extern bool FastTransition;
 /* Not 0 in one of those scenes, where every second wait_vblank returns at once with FastTransition,
    so two ticks share a frame. It counts the waits from 1, so setting it starts afresh. */
@@ -131,6 +131,8 @@ void insert_coin_text(void);
 void demo_load(void);
 void demo_input(void);
 bool story_step(unsigned n, bool start);
+void page_starts(void);
+bool page_skip_step(void);
 void match_input_code(uint32_t code);
 void title_code(void);
 bool hiscore_screen_step(bool start);

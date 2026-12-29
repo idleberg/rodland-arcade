@@ -62,7 +62,9 @@ endif()
 set(RODLAND_VERSION 0 CACHE STRING "The release's, for the macOS app and for netplay")
 # What rodland and rodland_dev change in the game (ADR 0001). The tests set it for themselves.
 option(RODLAND_NO_SLOWDOWN "Give the game the time it needs in each frame, so it never slows down" ON)
-option(RODLAND_FAST_TRANSITION "Run fades, and the scenes where nobody can play, twice as fast" ON)
+option(RODLAND_FAST_TRANSITION
+  "Run fades, and the scenes where nobody can play, twice as fast, and let button 1 skip the EXTRA bonus's picture"
+  ON)
 option(RODLAND_STEADY_ENEMIES "Give enemies one speed all through a round" ON)
 # Two builds that differ in them would drift apart, so what's off is in the version that netplay
 # compares: "1.2 slowdown" has the slowdown. The words are short, as it has to fit in 31 characters

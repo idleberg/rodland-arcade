@@ -1831,6 +1831,67 @@ static void letters_blink(int extra, uint32_t blk, uint32_t p, uint32_t n)
     }
 }
 
+/* With FastTransition, button 1 skips the picture as it does a page of the story. */
+static bool picture_skip_step(void) { return FastTransition && page_skip_step(); }
+
+/* The picture, from its fade in to the end of what's left of the letters. False if it's skipped. */
+static bool bonus_picture(uint32_t p)
+{
+    uint32_t d = 0xE7C * p;
+    bool more;
+    if (FastTransition)
+        page_starts();
+    do {
+        next_frame(0x005BB8 + d);
+        if (picture_skip_step())
+            return false;
+        charge(0x005BC4 + d, 18);
+        trail_circle(p);
+        charge(0x005BC8 + d, 26);
+    } while (rd16(FADE_ON));
+    charge(0x005BD0 + d, -2 + 28);
+    bonus_words(true);
+    do {
+        next_frame(0x005BDA + d);
+        if (picture_skip_step())
+            return false;
+        charge(0x005BE6 + d, 18);
+        trail_circle(p);
+        charge(0x005BEA + d, 24);
+        more = !bonus_words(false);
+        charge(0x005BF2 + d, 14);
+    } while (more);
+    for (int extra = -2;; extra = 0) { /* round to the top of the circle */
+        next_frame_after(extra, 0x005BF6 + d);
+        if (picture_skip_step())
+            return false;
+        charge(0x005C02 + d, 18);
+        trail_circle(p);
+        charge(0x005C06 + d, p ? 30 : 34);
+        if (!rd16(TRAILS + T_ANGLE))
+            break;
+    }
+
+    d = 0xE7A * p;
+    charge(0x005C12 + d, -2 + 20);
+    charge(0x025E3A, 28);
+    blank_text(0x025E48, 0x025E5A, 0x098014, 18);
+    charge(0x025E68, 4 + 16);
+    charge(0x005C18 + d, 18);
+    trail_centre(p);
+    charge(0x005C1C + d, 20);
+    wr16(SOUND_REQUEST, 0x27);
+    do {
+        next_frame(0x005C24 + d);
+        if (picture_skip_step())
+            return false;
+        charge(0x005C30 + d, 18);
+        more = trail_leave(p);
+        charge(0x005C34 + d, 14);
+    } while (more);
+    return true;
+}
+
 /* $5818, $6694 */
 static uint32_t extra_bonus(uint32_t p)
 {
@@ -1917,46 +1978,14 @@ static uint32_t extra_bonus(uint32_t p)
     wr32(FADE_TO, 0x0479BA);
     wr32(FADE_TO + 4, one ? 0x01E8E6 : 0x01EAE6);
     wr16(FADE_ON, 0xFFFF);
-    do {
-        next_frame(0x005BB8 + d);
-        charge(0x005BC4 + d, 18);
-        trail_circle(p);
-        charge(0x005BC8 + d, 26);
-    } while (rd16(FADE_ON));
-    charge(0x005BD0 + d, -2 + 28);
-    bonus_words(true);
-    do {
-        next_frame(0x005BDA + d);
-        charge(0x005BE6 + d, 18);
-        trail_circle(p);
-        charge(0x005BEA + d, 24);
-        more = !bonus_words(false);
-        charge(0x005BF2 + d, 14);
-    } while (more);
-    for (int extra = -2;; extra = 0) { /* round to the top of the circle */
-        next_frame_after(extra, 0x005BF6 + d);
-        charge(0x005C02 + d, 18);
-        trail_circle(p);
-        charge(0x005C06 + d, p ? 30 : 34);
-        if (!rd16(TRAILS + T_ANGLE))
-            break;
+    /* What a skip leaves out of what the picture's end does. Its fade in may still be on, but takes
+       120 ticks, and the one out comes after 64 and the 60 below. */
+    if (!bonus_picture(p)) {
+        blank_text(0x025E48, 0x025E5A, 0x098014, 18);
+        trail_set(0, 0, 0x180, 0x180, 0);
+        wr16(WORDS_TICKS, 0); /* a story's first tick still goes by the page it finds here */
     }
-
     d = 0xE7A * p;
-    charge(0x005C12 + d, -2 + 20);
-    charge(0x025E3A, 28);
-    blank_text(0x025E48, 0x025E5A, 0x098014, 18);
-    charge(0x025E68, 4 + 16);
-    charge(0x005C18 + d, 18);
-    trail_centre(p);
-    charge(0x005C1C + d, 20);
-    wr16(SOUND_REQUEST, 0x27);
-    do {
-        next_frame(0x005C24 + d);
-        charge(0x005C30 + d, 18);
-        more = trail_leave(p);
-        charge(0x005C34 + d, 14);
-    } while (more);
     bonus_life(p);
     charge(0x005C84 + d, 18);
     bonus_text(0x00652E, p, 0x00654A);

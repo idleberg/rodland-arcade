@@ -83,6 +83,7 @@ Each can be built and played by itself. None blocks another.
 
 1. **Steady enemies.** Rule 1, with its flag and option. Tests in `tests/test_host.c`: an enemy in round 2 has the same speed at second 1 and second 30, and the longest fall takes 3.6 s, not 8.6. With the flag off, nothing changes.
 2. **Faster fades and scenes.** Rules 2 and 3. Tests: the four numbers in the table above, the tank's fades take as long as before, and a reset during a scroll leaves nothing behind.
+3. **Skip the EXTRA bonus's picture.** Added later: the bonus keeps its pace, but button 1 skips its picture as it does a story page, under `FastTransition`.
 
 For both:
 

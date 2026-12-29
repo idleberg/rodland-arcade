@@ -166,6 +166,38 @@ static void story_clear(uint32_t blk, uint32_t layer)
     }
 }
 
+/* Where a page starts: how long button 1 doesn't count for. */
+void page_starts(void) { wr16(STORY_WAIT, 60); }
+
+/* $21E52: a tick of button 1, either player's, on a page. Once it counts, it skips the page after
+   being held for 4 ticks: true then. The EXTRA bonus's picture has it too, and its words use
+   STORY_HOLD, so clearing that is left to the story. */
+bool page_skip_step(void)
+{
+    charge(0x021E52, 26);
+    bool down = false;
+    if (rd16(STORY_WAIT)) {
+        charge(0x021E5A, -2 + 30);
+        wr16(STORY_WAIT, (uint16_t)(rd16(STORY_WAIT) - 1));
+    } else {
+        charge(0x021E64, 70);
+        down = (~rd16(IO_P1) | ~rd16(IO_P2)) & 0x10;
+    }
+    if (down) {
+        charge(0x021E80, -2 + 50);
+        wr16(STORY_BUTTON, (uint16_t)(rd16(STORY_BUTTON) + 1));
+        if (rd16(STORY_BUTTON) >= 4) {
+            charge(0x021E90, -2 + 50);
+            wr16(STORY_BUTTON, 0);
+            return true;
+        }
+    } else {
+        charge(0x021EA0, 20);
+        wr16(STORY_BUTTON, 0);
+    }
+    return false;
+}
+
 /* $21FB4: the text off, and the next page. True after the last. */
 static bool story_next_page(void)
 {
@@ -174,7 +206,7 @@ static bool story_next_page(void)
     charge(0x021FE2, 4 + 122);
     wr16(STORY_DRAWN, 0);
     wr16(STORY_TICKS, 0);
-    wr16(STORY_WAIT, 60);
+    page_starts();
     uint16_t page = (uint16_t)(rd16(STORY_PAGE) + 1);
     wr16(STORY_PAGE, page);
     bool done = page >= rd16(STORY_PAGES);
@@ -384,7 +416,7 @@ bool story_step(unsigned n, bool start)
         wr16(0x0F0024, 0);
         wr16(STORY_BUTTON, 0);
         wr16(STORY_HOLD, 0);
-        wr16(STORY_WAIT, 60);
+        page_starts();
         if (n) {
             charge(0x021C1A, -2 + 28);
             story_clear(0x021C28, SCROLL1_RAM);
@@ -394,27 +426,9 @@ bool story_step(unsigned n, bool start)
     }
     charge(0x021C4E, (start ? -2 : 0) + 34);
 
-    charge(0x021E52, 26);
-    bool down = false;
-    if (rd16(STORY_WAIT)) {
-        charge(0x021E5A, -2 + 30);
-        wr16(STORY_WAIT, (uint16_t)(rd16(STORY_WAIT) - 1));
-    } else {
-        charge(0x021E64, 70);
-        down = (~rd16(IO_P1) | ~rd16(IO_P2)) & 0x10;
-    }
-    if (down) {
-        charge(0x021E80, -2 + 50);
-        wr16(STORY_BUTTON, (uint16_t)(rd16(STORY_BUTTON) + 1));
-        if (rd16(STORY_BUTTON) >= 4) {
-            charge(0x021E90, -2 + 50);
-            wr16(STORY_HOLD, 0);
-            wr16(STORY_BUTTON, 0);
-            return story_next_page();
-        }
-    } else {
-        charge(0x021EA0, 20);
-        wr16(STORY_BUTTON, 0);
+    if (page_skip_step()) {
+        wr16(STORY_HOLD, 0);
+        return story_next_page();
     }
 
     charge(0x021EA6, 26);

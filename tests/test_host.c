@@ -23,6 +23,8 @@
 #define DSW 0xBFFF
 #define FREE_PLAY 0xB8FF
 
+static const uint16_t Dsw[2] = {FREE_PLAY, FREE_PLAY & ~0x10}; /* each episode's */
+
 static romset Rs;
 static uint16_t Echo[LAST + 1]; /* by line 240 of each frame */
 static long YmSamples, OkiSamples[2];
@@ -234,9 +236,111 @@ static void test_without_slowdown_a_delay_is_as_long_as_before(void)
     }
 }
 
+/* The same bonus, with button 1 held for some ticks of its picture. They count from 1, the first
+   after FADE_ON shows here. */
+#define BUTTON1 0x10
+#define PICTURE_TICKS 1101 /* until it gives the life */
+#define BACK 215           /* ticks from then on until what comes next is there, but hasn't moved */
+typedef struct {
+    int from, ticks;
+    uint32_t pad; /* IO_P1 or IO_P2 */
+} press;
+static press Press;
+static uint16_t RoundWas; /* the bonus is in this one, for the story that comes after it */
+static long Picture;      /* the frame before its first tick */
+static int Life;          /* the tick that gives the life */
+static uint16_t LivesWere;
+static uint8_t After[MEM_SIZE];
+
+static void hold_in_the_bonus(void)
+{
+    all_letters();
+    if (!Lettered)
+        return;
+    if (!Picture) {
+        LivesWere = rd16(player(0) + P_LIVES);
+        if (rd16(FADE_ON) != 0xFFFF)
+            return;
+        Picture = Frame;
+        wr16(ROUND, RoundWas);
+    }
+    assert(!rd16(FADE_ON) || !rd16(FADE_OUT)); /* they share their counters */
+    int tick = (int)(Frame - Picture) + 1;     /* the one that comes */
+    if (tick >= Press.from && tick < Press.from + Press.ticks)
+        wr16(Press.pad, (uint16_t)~BUTTON1);
+    if (!Life && rd16(player(0) + P_LIVES) != LivesWere) {
+        Life = tick - 1;
+        assert(rd16(PART_SPRITES + X) == 0x180); /* what's left of the letters is off the screen */
+    }
+    if (!Life || tick != Life + BACK)
+        return;
+    assert(rd16(player(0) + P_LIVES) == LivesWere + 1);
+    assert(rd32(P1_SCORE) == 0x10000 && !rd16(EXTRA_LETTERS));
+    memcpy(After, mem, MEM_SIZE);
+}
+
+/* Returns the tick that gives the life. */
+static int bonus_with(bool fast, int e, uint16_t round, press held)
+{
+    Lettered = false, Picture = Life = 0;
+    Press = held, RoundWas = round;
+    run_with(true, fast, hold_in_the_bonus, Dsw[e], 4000);
+    assert(Life && Frame > Picture + Life + BACK);
+    return Life;
+}
+
+static void leaves_the_same(const uint8_t *as)
+{
+    assert(!memcmp(After + SCROLL1_RAM, as + SCROLL1_RAM, 0xC000)); /* all three layers */
+    assert(!memcmp(After + PALETTE_RAM, as + PALETTE_RAM, 0x800));
+}
+
+/* While the picture fades in, in the words, in the circle and in the spiral. */
+static void test_button_1_skips_the_extra_bonuss_picture(void)
+{
+    static const struct {
+        press held;
+        int life;
+    } Case[] = {
+        {{1, 64, IO_P1}, 64},   {{61, 4, IO_P2}, 64},     {{300, 4, IO_P2}, 303},
+        {{880, 4, IO_P1}, 883}, {{1000, 4, IO_P2}, 1003}, {{1, 63, IO_P1}, PICTURE_TICKS},
+    };
+    static uint8_t unskipped[MEM_SIZE];
+    for (int e = 0; e < 2; e++) {
+        assert(bonus_with(true, e, 1, (press){0}) == PICTURE_TICKS);
+        memcpy(unskipped, After, MEM_SIZE);
+        for (size_t i = 0; i < sizeof Case / sizeof *Case; i++) {
+            assert(bonus_with(true, e, 1, Case[i].held) == Case[i].life);
+            leaves_the_same(unskipped);
+        }
+    }
+}
+
+/* The one after round 9 of episode 1. The words count their ticks where a story has its page, and
+   it would have its second page's colours after a skip at the first of them, 121. */
+static void test_a_story_after_a_skipped_bonus_has_its_own_colours(void)
+{
+    static uint8_t unskipped[MEM_SIZE];
+    assert(bonus_with(true, 0, 9, (press){0}) == PICTURE_TICKS);
+    memcpy(unskipped, After, MEM_SIZE);
+    assert(bonus_with(true, 0, 9, (press){118, 4, IO_P1}) == 121);
+    leaves_the_same(unskipped);
+}
+
+/* The fade in takes 120 ticks more then, and the circle 8 more to get to its top. */
+static void test_without_the_fast_transition_the_bonus_cant_be_skipped(void)
+{
+    static uint8_t left_alone[MEM_SIZE];
+    const int life = PICTURE_TICKS + 128;
+    assert(bonus_with(false, 0, 1, (press){0}) == life);
+    memcpy(left_alone, After, MEM_SIZE);
+    assert(bonus_with(false, 0, 1, (press){1, life, IO_P1}) == life);
+    memcpy(left_alone + STACK, After + STACK, SPRITE_TABLE - STACK);
+    assert(!memcmp(After, left_alone, MEM_SIZE));
+}
+
 #define SCROLLS 0x0F0018u      /* x and y of layers 1 and 2, a long each */
 #define SCROLL_IN_ON 0x0F63A2u /* 1 while the next round's map scrolls in */
-static const uint16_t Dsw[2] = {FREE_PLAY, FREE_PLAY & ~0x10}; /* each episode's */
 static int ScrollFrames;
 
 /* Round 1's enemies are gone, and round 2 comes. */
@@ -472,6 +576,9 @@ int main(void)
     test_without_slowdown_every_tick_is_a_frame();
     test_without_slowdown_nothing_changes_until_a_tick_is_too_long();
     test_without_slowdown_a_delay_is_as_long_as_before();
+    test_button_1_skips_the_extra_bonuss_picture();
+    test_a_story_after_a_skipped_bonus_has_its_own_colours();
+    test_without_the_fast_transition_the_bonus_cant_be_skipped();
     test_the_fast_transition_takes_half_the_time_to_the_same_place();
     test_the_last_flower_holds_play_up_for_half_as_long();
     test_a_special_rounds_end_is_faster_but_not_the_tank();
