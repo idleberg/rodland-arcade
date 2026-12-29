@@ -33,7 +33,7 @@ _Avoid_: ack, reply
 ### Game
 
 **Episode**:
-One of the game's two paths from round 1 to an ending: episode 1 or episode 2. It's chosen when a game starts, by a DIP switch's default or a code on the start screen, and stays the same until that game ends.
+One of the game's two paths from round 1 to an ending: episode 1 or episode 2. It's chosen when a game starts, by a DIP switch's default or a code on the start screen, and stays the same until that game ends. In the builds that are played, the switch is a setting on the launch screen, and there's no code.
 _Avoid_: chapter, campaign, mode
 
 ### Verification
@@ -89,7 +89,7 @@ The program around the game that the player sees: the window, input, audio, the 
 _Avoid_: frontend
 
 **Launch screen**:
-What the shell shows on black before the game boots: PLAY, NETPLAY, OPTIONS and QUIT. It looks and works like the menu and has the same settings pages, but there's no game behind it to pause or reset. A network game is hosted or joined here, waits for its other player here, and ends here with the reason.
+What the shell shows on black before the game boots: PLAY, NETPLAY, OPTIONS and QUIT. It looks and works like the menu and has the same settings pages, with the episode as one more setting, but there's no game behind it to pause or reset. A network game is hosted or joined here, waits for its other player here, and ends here with the reason.
 _Avoid_: launcher, launch menu, main menu, title screen (the game has its own)
 
 **Menu**:
@@ -111,7 +111,7 @@ _Avoid_: service button
 ### Netplay
 
 **Netplay host**:
-The machine that opens a network game and waits for the other one, the joiner. Its player is player 1, it sets the delay, and it turns away a joiner with another version.
+The machine that opens a network game and waits for the other one, the joiner. Its player is player 1, it sets the delay, both machines play the episode that's set on it, and it turns away a joiner with another version.
 _Avoid_: host alone (that's what the game runs on; only what players read says it, such as the launch screen and the README), server
 
 **Delay**:

@@ -15,6 +15,7 @@ bool FastTransition;
 unsigned Unplayed;
 bool SteadyEnemies;
 bool FreePlayContinue;
+bool EpisodeBySwitch;
 
 #define OBJ_LAYOUT 0x04B7DAu
 

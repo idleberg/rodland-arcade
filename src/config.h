@@ -15,6 +15,7 @@ typedef struct {
     bool fullscreen;
     int volume;                            /* in percent */
     int audio_frames;                      /* queued ahead of the audio device: 1 to 10 */
+    int episode;                           /* a local game's and a hosted one's: 1 or 2 */
     SDL_Scancode key[2][CONTROLS];         /* each player's, or SDL_SCANCODE_UNKNOWN */
     SDL_GamepadButton button[2][CONTROLS]; /* ...or SDL_GAMEPAD_BUTTON_INVALID */
 } config;

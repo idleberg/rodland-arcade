@@ -26,10 +26,10 @@ typedef int sock;
 #endif
 
 #define MAGIC 0x524F4441u /* "RODA"; the Amiga port's is RODL */
-#define VERSION 1
+#define VERSION 2
 enum { PKT_HELLO = 1, PKT_READY, PKT_INPUT, PKT_REJECT, PKT_BYE, PKT_PING, PKT_PONG };
 #define HELLO_HEAD 6
-#define READY_LEN 7
+#define READY_LEN 8
 #define INPUT_HEAD 18
 #define REJECT_HEAD 5
 #define NUMBER_LEN 5 /* BYE, PING and PONG */
@@ -55,7 +55,7 @@ struct net {
     socklen_t peer_len;
     bool has_peer;  /* netplay host: a valid HELLO came; joiner: always, the address given */
     bool connected; /* the handshake is done */
-    int delay;
+    int delay, episode;
     uint64_t probe_at, ping_at; /* netplay host: the first HELLO came, the last PING went */
     uint32_t rtt[MAX_PINGS];    /* the round trips the PONGs gave */
     int pings, pongs;
@@ -199,7 +199,7 @@ static void open_error(char err[NET_ERR_LEN], uint16_t port, int error)
 #endif
 }
 
-net *net_host(uint16_t port, int delay, const char *build, char err[NET_ERR_LEN])
+net *net_host(uint16_t port, int delay, int episode, const char *build, char err[NET_ERR_LEN])
 {
     if (delay != NET_AUTO_DELAY && (delay < 1 || delay > NET_MAX_DELAY)) {
         snprintf(err, NET_ERR_LEN, "the delay has to be 1 to %d frames", NET_MAX_DELAY);
@@ -210,7 +210,7 @@ net *net_host(uint16_t port, int delay, const char *build, char err[NET_ERR_LEN]
     if (!n && error != TAKEN) /* there's no IPv6 here */
         n = open_net(AF_INET, port, build, &error);
     if (n)
-        n->host = true, n->delay = delay;
+        n->host = true, n->delay = delay, n->episode = episode;
     else if (error == TAKEN)
         snprintf(err, NET_ERR_LEN, "UDP port %u is taken", port);
     else
@@ -381,7 +381,7 @@ static void send_ready(const net *n)
 {
     uint8_t p[READY_LEN] = {PKT_READY};
     put32(p + 1, MAGIC);
-    p[5] = VERSION, p[6] = (uint8_t)n->delay;
+    p[5] = VERSION, p[6] = (uint8_t)n->delay, p[7] = (uint8_t)n->episode;
     send_to_peer(n, p, sizeof p);
 }
 
@@ -448,9 +448,9 @@ static void probe(net *n, uint64_t ms)
 static void on_ready(net *n, const uint8_t *p, size_t len)
 {
     if (n->host || n->connected || len != READY_LEN || get32(p + 1) != MAGIC || p[5] != VERSION ||
-        p[6] < 1 || p[6] > NET_MAX_DELAY)
+        p[6] < 1 || p[6] > NET_MAX_DELAY || p[7] < 1 || p[7] > 2)
         return;
-    n->delay = p[6];
+    n->delay = p[6], n->episode = p[7];
     begin(n);
 }
 
@@ -594,6 +594,7 @@ void net_pump(net *n, uint64_t ms)
 bool net_connected(const net *n) { return n->connected; }
 const char *net_stopped(const net *n) { return n->why[0] ? n->why : NULL; }
 int net_delay(const net *n) { return n->delay; }
+int net_episode(const net *n) { return n->episode; }
 
 bool net_ping(const net *n, uint32_t *median, uint32_t *p95)
 {

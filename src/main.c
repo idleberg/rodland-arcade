@@ -13,8 +13,6 @@
 #include "net.h"
 #include "shell.h"
 
-#define DSW 0xB8FF /* MAME's defaults, but free play */
-
 typedef struct {
     const char *rom;
     const char *join; /* the netplay host's address */
@@ -75,13 +73,13 @@ int main(int argc, char **argv)
     switch (setjmp(ShellExit)) {
     case 0:
     case SHELL_LAUNCH: /* a network game is over */
-        shell_launch();
-        host_init(&rs, DSW);
+        host_init(&rs, shell_launch());
         Frontend = shell_line240;
         NoSlowdown = RODLAND_NO_SLOWDOWN;
         FastTransition = RODLAND_FAST_TRANSITION;
         SteadyEnemies = RODLAND_STEADY_ENEMIES;
-        FreePlayContinue = true; /* fall through */
+        FreePlayContinue = true;
+        EpisodeBySwitch = true; /* fall through */
     case SHELL_RESET:
         host_reset(); /* at first it's done already */
         host_run(LONG_MAX);

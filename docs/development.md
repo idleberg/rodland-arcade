@@ -16,9 +16,9 @@ These need MAME (`brew install mame`; set `MAME_BIN` if it's somewhere other tha
 
 `mise run parity <run>` replays the input log on the hybrid dev build, from reset, and compares it with the reference (`tools/parity.c`). At each `SHOT` frame it also draws the picture and compares it with MAME's screenshot, pixel for pixel.
 
-`mise run test` runs parity on `attract` when that reference is there. It also plays every input log, and a whole game of episode 1 to the ending, once like the original and once with the port's changes to it, on the release build and the hybrid, and checks that they're the same at every frame (`tests/test_release.c`).
+`mise run test` runs parity on `attract` when that reference is there. It also plays every input log, and whole games to the ending, on the release build and the hybrid, and checks that they're the same at every frame (`tests/test_release.c`). There are three such games: episode 1 like the original, and each episode with the port's changes.
 
-With the ROM, `mise run test` also has two copies play each other over loopback (`netplay_data`): one session that's made to desync, then a longer one with a fifth of the packets lost. The input log of the longer one is then replayed on both hosts (`release_netplay`). `RODLAND_NET_DROP=<percent>` drops that share of a copy's outgoing packets in any network game.
+With the ROM, `mise run test` also has two copies play each other over loopback (`netplay_data`): one session in episode 1 that's made to desync, then a longer one in episode 2 with a fifth of the packets lost. The input log of the longer one is then replayed on both hosts (`release_netplay`). `RODLAND_NET_DROP=<percent>` drops that share of a copy's outgoing packets in any network game.
 
 After a desync, compare the two machines' `net-host.log` and `net-join.log`, which are in the settings folder. If their inputs are the same, the games differ by themselves: `build/frames_hybrid <log>` replays one and prints a hash of the RAM at each frame, and the first line that differs between the two machines is where they parted. `build/test_release <log> build/frames_hybrid` checks the release build against the hybrid on it.
 

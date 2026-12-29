@@ -114,7 +114,7 @@ void screen_flag(uint16_t flags, int after)
 void snd_charge(uint32_t block, unsigned cycles) { soundcpu_charge(block, cycles); }
 
 /* There's no original here. Nothing the player can do gets to what's still on it, the test mode:
-   DSW is fixed. */
+   the service switch is always off. */
 void jump_original(uint32_t addr, const uint32_t regs[15])
 {
     (void)regs;

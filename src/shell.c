@@ -11,7 +11,9 @@
 #include "net.h"
 #include "video.h"
 
-#define DEAD_ZONE 16384 /* of 32767: how far the left stick goes before it's a direction */
+#define DSW 0xB8FF       /* MAME's defaults, but free play */
+#define DSW_EPISODE 0x10 /* on for episode 1 */
+#define DEAD_ZONE 16384  /* of 32767: how far the left stick goes before it's a direction */
 #define FRAME_NS (106778 * SDL_NS_PER_SECOND / 6000000) /* 56.19 Hz (ADR 0013) */
 /* RODLAND_VERSION is what two machines have to have in common. Its end tells builds with other
    pacing options apart, so none of it may be cut off.
@@ -391,11 +393,11 @@ enum { LAUNCH, PAUSED, NET_GAME, NETPLAY_PAGE, HOST_PAGE, JOIN_PAGE, OPTIONS_PAG
 enum { PLAY, NETPLAY, LAUNCH_OPTIONS, LAUNCH_QUIT, RESUME, OPTIONS, RESET, QUIT };
 enum { NET_RESUME = QUIT + 1, NET_OPTIONS, LEAVE, HOST, JOIN };
 enum { HOST_PORT = JOIN + 1, DELAY, HOST_START, ADDRESS, JOIN_PORT, JOIN_START };
-enum { FULLSCREEN = JOIN_START + 1, VOLUME, TO_CONTROLS };
+enum { SET_EPISODE = JOIN_START + 1, FULLSCREEN, VOLUME, TO_CONTROLS };
 enum { PLAYER = TO_CONTROLS + 1, CONTROL, DEFAULTS = CONTROL + CONTROLS, ROWS };
 static const int First[] = {/* each page's */
-                            PLAY,    RESUME,     NET_RESUME, HOST, HOST_PORT,
-                            ADDRESS, FULLSCREEN, PLAYER,     ROWS};
+                            PLAY,    RESUME,      NET_RESUME, HOST, HOST_PORT,
+                            ADDRESS, SET_EPISODE, PLAYER,     ROWS};
 
 static struct {
     int list; /* the main list it opened on */
@@ -405,6 +407,12 @@ static struct {
     int player;                  /* whose controls the Controls page shows */
     bool binding;                /* the next press is what the control at the row gets */
 } Menu;
+
+/* The first row of the page it's on. Options has the episode on the launch screen alone. */
+static int first_row(void)
+{
+    return First[Menu.page] + (Menu.page == OPTIONS_PAGE && Menu.list != LAUNCH);
+}
 
 #define TEXT_OF(number) SDL_STRINGIFY_ARG(number)
 
@@ -464,7 +472,10 @@ static void turn_volume(int by)
 /* Turns the row's value up or down, if it has one. */
 static void change(int row, int by)
 {
-    if (row == FULLSCREEN)
+    if (row == SET_EPISODE) {
+        Config.episode = 3 - Config.episode;
+        save_config();
+    } else if (row == FULLSCREEN)
         toggle_fullscreen();
     else if (row == VOLUME)
         turn_volume(10 * by);
@@ -550,6 +561,7 @@ static bool pick(int row)
     case JOIN_PORT:
     case JOIN_START:
         return !start();
+    case SET_EPISODE:
     case FULLSCREEN:
     case VOLUME:
     case PLAYER:
@@ -657,14 +669,14 @@ static void take_text(bool wanted)
 }
 
 /* The row it's at. */
-static int menu_row(void) { return First[Menu.page] + Menu.at[Menu.page]; }
+static int menu_row(void) { return first_row() + Menu.at[Menu.page]; }
 
 /* False once the menu closes. */
 static bool menu_event(const SDL_Event *e)
 {
     if (Menu.list == LAUNCH && e->type == SDL_EVENT_KEY_DOWN && e->key.scancode == SDL_SCANCODE_F3)
         return true; /* there's no game to reset yet */
-    int *at = &Menu.at[Menu.page], rows = First[Menu.page + 1] - First[Menu.page];
+    int *at = &Menu.at[Menu.page], rows = First[Menu.page + 1] - first_row();
     int row = menu_row();
     if (field_event(row, e) || shell_event(e))
         return true;
@@ -859,6 +871,10 @@ static void draw_row(int row, int line, bool selected)
     case LEAVE:
         text(13, line, colour, Main[row]); /* the longest, OPTIONS, is in the middle */
         break;
+    case SET_EPISODE:
+        SDL_snprintf(value, sizeof value, "Episode    <%3d>", Config.episode);
+        text(8, line, colour, value);
+        break;
     case FULLSCREEN:
         SDL_snprintf(value, sizeof value, "Fullscreen <%s>",
                      SDL_GetWindowFlags(Window) & SDL_WINDOW_FULLSCREEN ? "on " : "off");
@@ -885,7 +901,7 @@ static void draw_row(int row, int line, bool selected)
 
 static void draw_menu(void)
 {
-    int first = First[Menu.page], rows = First[Menu.page + 1] - first;
+    int first = first_row(), rows = First[Menu.page + 1] - first;
     picture();
     SDL_SetRenderDrawBlendMode(Renderer, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(Renderer, 0, 0, 0, Menu.list == LAUNCH ? 255 : 192);
@@ -928,7 +944,7 @@ void shell_net_host(uint16_t port, int delay)
 {
     Why[0] = 0;
     Joining = false;
-    Net = net_host(port, delay, RODLAND_VERSION, Why);
+    Net = net_host(port, delay, Config.episode, RODLAND_VERSION, Why);
 }
 
 static void draw_waiting(void)
@@ -984,12 +1000,14 @@ static bool wait_for_player(void)
     return true;
 }
 
-void shell_launch(void)
+uint16_t shell_launch(void)
 {
-    if (Net && wait_for_player())
-        return;
-    menu(LAUNCH);
-    Why[0] = 0;
+    if (!Net || !wait_for_player()) {
+        menu(LAUNCH);
+        Why[0] = 0;
+    }
+    int episode = Net ? net_episode(Net) : Config.episode;
+    return episode == 1 ? DSW : DSW & ~DSW_EPISODE;
 }
 
 static void events(void)
@@ -1065,11 +1083,12 @@ static void net_log(void)
         SDL_free(file);
         SDL_IOprintf(NetLog,
                      "# rodland input log (ADR 0007): SYSTEM P1 P2 per frame, from frame 1\n"
-                     "run net-%s\ndsw %04X\n%s%s%s%s",
+                     "run net-%s\ndsw %04X\n%s%s%s%s%s",
                      role, rd16(IO_DSW), NoSlowdown ? "NoSlowdown\n" : "",
                      FastTransition ? "FastTransition\n" : "",
                      SteadyEnemies ? "SteadyEnemies\n" : "",
-                     FreePlayContinue ? "FreePlayContinue\n" : "");
+                     FreePlayContinue ? "FreePlayContinue\n" : "",
+                     EpisodeBySwitch ? "EpisodeBySwitch\n" : "");
     }
     SDL_IOprintf(NetLog, "%04X %04X %04X\n", rd16(IO_SYSTEM), rd16(IO_P1), rd16(IO_P2));
 }

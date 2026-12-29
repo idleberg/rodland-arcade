@@ -112,6 +112,22 @@ static void test_the_code_on_the_start_screen_chooses_episode_2(void)
     Frontend = line240;
 }
 
+/* With EpisodeBySwitch, as in the two programs that are played. */
+static void test_with_the_switch_alone_the_code_does_nothing(void)
+{
+    EpisodeBySwitch = true;
+    for (int e = 0; e < 2; e++) {
+        Frontend = choose_episode;
+        host_init(&Rs, Dsw[e]);
+        host_run(400);
+        assert(rd16(GAME_ACTIVE));
+        assert(rd16(EPISODE) == e + 1);
+        assert(rd16(OTHER_EPISODE) == e); /* there's more after episode 2's ending alone */
+    }
+    EpisodeBySwitch = false;
+    Frontend = line240;
+}
+
 static void start_a_game(bool audio)
 {
     YmSamples = OkiSamples[0] = OkiSamples[1] = 0;
@@ -458,6 +474,97 @@ static void test_a_special_rounds_end_is_faster_but_not_the_tank(void)
     assert(was.score == 0x10000 && now.score == 0x10000);
 }
 
+#define TITLE_NUMBER 0x09821Au /* the episode's on the title, 2 columns of 16 in layer 3... */
+#define NUMBER_2 0x002950u     /* ...and episode 2's tiles for it in the ROM, down each in turn */
+static int Games;              /* that are over */
+static bool Lost;              /* the one that's on, in round 1 */
+
+static bool titled_2(void)
+{
+    for (uint32_t i = 0; i < 32; i++)
+        if (rd16(TITLE_NUMBER + 2 * (i / 16) + 0x40 * (i % 16)) != rd16(NUMBER_2 + 2 * i))
+            return false;
+    return true;
+}
+
+/* START from attract until round 1 is on, which is lost at once, and again. */
+static void lose_games(void)
+{
+    bool down = Frame > 200 && Frame % 64 < 8;
+    nothing_held();
+    if (Lost && !rd16(GAME_ACTIVE)) {
+        Lost = false;
+        Games++;
+    } else if (!Lost && down && !rd16(PLAYERS_ON))
+        wr16(IO_SYSTEM, (uint16_t)~START1);
+    else if (Lost && down) /* the countdown goes faster */
+        wr16(IO_P1, (uint16_t)~BUTTON1);
+    if (rd16(GAME_ACTIVE) && rd16(ROUND) == 1 && rd16(ROUND_SECONDS) == 1) {
+        assert(rd16(EPISODE) == 2 && rd16(OTHER_EPISODE) == 1);
+        wr16(player(0) + P_LIVES, 0);
+        Lost = true;
+    }
+}
+
+static void test_the_title_and_every_game_follow_the_switch(void)
+{
+    EpisodeBySwitch = true;
+    Games = 0, Lost = false;
+    run_with(true, true, nothing_held, Dsw[1], 1600);
+    assert(titled_2());
+    run_with(true, true, lose_games, Dsw[1], 6000);
+    assert(Games >= 2);
+    Frontend = nothing_held;
+    host_reset();
+    host_run(1600);
+    assert(rd16(EPISODE) == 2 && titled_2());
+    Frontend = line240;
+    EpisodeBySwitch = false;
+}
+
+#define ENDING 33               /* ROUND in it */
+#define CODE_SHOWN 0x094014u    /* the code in its last picture, 5 columns of 16 in layer 2... */
+#define CODE_PICTURE 0x02384Au  /* ...and where the ROM has them, for each episode */
+static int EndingFrames, Coded; /* the ending's, and those with the code in the picture */
+static bool Ended;              /* and the game with it */
+
+/* From round 1 to episode 1's ending. */
+static void to_the_ending(void)
+{
+    nothing_held();
+    if (Ended)
+        return;
+    if (in_round_1()) {
+        wr16(ROUND, ENDING - 1);
+        wr16(ENEMIES_GONE, rd16(ENEMY_COUNT));
+    }
+    Ended = EndingFrames && !rd16(GAME_ACTIVE);
+    if (rd16(ROUND) != ENDING)
+        return;
+    EndingFrames++;
+    uint32_t src = rd32(CODE_PICTURE);
+    bool code = true;
+    for (uint32_t i = 0; i < 5 * 16; i++)
+        code &= rd16(CODE_SHOWN + 2 * (i / 16) + 0x20 * (i % 16)) == rd16(src + 2 * i);
+    Coded += code;
+}
+
+/* The code comes up when 320 ticks are left. */
+static void test_with_the_switch_alone_the_ending_is_as_long_but_without_the_code(void)
+{
+    int frames[2];
+    for (int alone = 0; alone < 2; alone++) {
+        EndingFrames = Coded = 0, Ended = false;
+        EpisodeBySwitch = alone;
+        run_with(false, false, to_the_ending, FREE_PLAY, 12000);
+        EpisodeBySwitch = false;
+        assert(Ended);
+        assert(alone ? !Coded : Coded >= 0x140);
+        frames[alone] = EndingFrames;
+    }
+    assert(frames[0] == frames[1]);
+}
+
 static long HalfWay; /* the frame at which round 2 is half way in */
 
 static void half_way_in(void)
@@ -573,6 +680,7 @@ int main(void)
     test_with_audio_or_without_both_programs_run_the_same();
     test_the_chips_are_silent_while_held_in_reset();
     test_the_code_on_the_start_screen_chooses_episode_2();
+    test_with_the_switch_alone_the_code_does_nothing();
     test_without_slowdown_every_tick_is_a_frame();
     test_without_slowdown_nothing_changes_until_a_tick_is_too_long();
     test_without_slowdown_a_delay_is_as_long_as_before();
@@ -582,6 +690,8 @@ int main(void)
     test_the_fast_transition_takes_half_the_time_to_the_same_place();
     test_the_last_flower_holds_play_up_for_half_as_long();
     test_a_special_rounds_end_is_faster_but_not_the_tank();
+    test_the_title_and_every_game_follow_the_switch();
+    test_with_the_switch_alone_the_ending_is_as_long_but_without_the_code();
     test_a_reset_during_a_scroll_leaves_nothing_behind();
     test_steady_enemies_have_one_speed_all_through_a_round();
     test_steady_enemies_land_sooner();

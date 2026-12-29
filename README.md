@@ -23,6 +23,7 @@ The port finds the ROM's folder in this order:
 - **No slowdown.** The original drops to half speed when there's a lot on screen, mostly at the start of a round. The port keeps its full speed, which also makes those moments harder.
 - **Shorter transitions.** Fades take half as long, and so do the scenes where nobody can play: the scroll into the next round, the pause after the last flower, and the end of a special round. Story pages and the other screens with something to read stay up as long as before, but button 1 also skips the picture of the EXTRA bonus, as it does a page of the story. The tank, a boss, also fades as slowly as it did, because it can't be hit meanwhile.
 - **Steady enemies.** In the original, the round's clock changes how fast the enemies walk, climb and fall: they start slowly, and speed up and slow down from then on. In the port they have one speed from the start, close to the Amiga version's in the first rounds. Later rounds are still faster, and the bosses haven't changed.
+- **The episode is an option.** The original starts with episode 1, and a code on the start screen chooses the other one. In the port you set it on the [launch screen](#launch-screen). The code does nothing, and the last picture of episode 1's ending doesn't show it.
 - **No credits.** The game is on free play, and the CONTINUE screen doesn't count them.
 - **High scores that last.** The original forgets them at every reset. The port [keeps them](#high-scores), also after you quit.
 
@@ -79,7 +80,7 @@ The port opens on a launch screen, and no game starts until you pick one there. 
 
 - **Play** starts the game.
 - **Netplay** hosts or joins a game [over the network](#netplay).
-- **Options** has the menu's settings: fullscreen, volume and controls.
+- **Options** has **Episode**, 1 or 2, and the menu's settings: fullscreen, volume and controls. Every local game plays that episode, and so does a network game you host. It's remembered for the next run.
 - **Quit** ends the program, and so does going back from the first page.
 
 A [network game](#netplay) waits here for the other player, and comes back here when it's over, with the reason under the list.
@@ -96,7 +97,7 @@ Without a gamepad, press Z to play as player 2. To play as player 1, or with two
 
 The game is on free play, so it needs no coins and has no start button.
 
-For episode 2, press Down three times on the start screen, before button 1 starts the game. The last picture of episode 1's ending shows this code too.
+For episode 2, set **Episode** under Options on the [launch screen](#launch-screen). The menu during a game doesn't have it, so to change it then, quit and start the program again.
 
 ## Menu
 
@@ -156,6 +157,7 @@ Every keyboard and gamepad on a machine controls that machine's player: player 1
 - **Over the internet with IPv4,** the host has to forward the port in their router, or both use a VPN such as Tailscale.
 - **With IPv6** there's nothing to forward, but the host's firewall and router have to let the port in. On the command line, an address with a port goes in brackets: `--join '[2001:db8::20]:7800'`. A machine often has several addresses and may answer from another one than you typed, so if there's no answer, try the host's others.
 - **Both need the same version** of the port. The host turns away any other.
+- **The episode** is the one set on the host's machine, under Options on the [launch screen](#launch-screen). `--host` takes the one that was last set there. What the other machine has set doesn't matter, and stays as it is.
 
 Nothing pauses or resets a network game: it goes on behind the [menu](#menu). **Leave** in the menu ends it for both players, and so does closing the window. It also ends when nothing is heard from the other machine for 5 seconds, or if the two games are no longer the same.
 

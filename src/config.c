@@ -4,6 +4,7 @@
 const config ConfigDefaults = {
     .volume = 100,
     .audio_frames = 3,
+    .episode = 1,
     /* player 1 has the first gamepad, and no keys */
     .key = {[1] = {SDL_SCANCODE_RIGHT, SDL_SCANCODE_LEFT, SDL_SCANCODE_DOWN, SDL_SCANCODE_UP,
                    SDL_SCANCODE_Z, SDL_SCANCODE_X}},
@@ -76,6 +77,8 @@ static bool set(config *c, const char *name, const char *value)
         return number(&c->volume, value, 0, 100);
     if (SDL_strcmp(name, "audio_frames") == 0)
         return number(&c->audio_frames, value, 1, 10);
+    if (SDL_strcmp(name, "episode") == 0)
+        return number(&c->episode, value, 1, 2);
     for (int p = 0; p < 2; p++)
         for (int i = 0; i < CONTROLS; i++) {
             char key[32], pad[32];
@@ -131,6 +134,7 @@ bool config_save(const char *file, const config *c)
     ok = SDL_IOprintf(io, "fullscreen = %s\n", c->fullscreen ? "on" : "off") && ok;
     ok = SDL_IOprintf(io, "volume = %d\n", c->volume) && ok;
     ok = SDL_IOprintf(io, "audio_frames = %d\n", c->audio_frames) && ok;
+    ok = SDL_IOprintf(io, "episode = %d\n", c->episode) && ok;
     for (int p = 0; p < 2; p++)
         for (int i = 0; i < CONTROLS; i++) {
             const char *key = c->key[p][i] ? SDL_GetScancodeName(c->key[p][i]) : "none";

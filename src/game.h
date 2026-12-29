@@ -32,6 +32,12 @@ extern bool SteadyEnemies;
    played (main.c), and where a network game's input log is replayed (tests/test_release.c). */
 extern bool FreePlayContinue;
 
+/* The DIP switch alone chooses the episode, which the shell sets from the options: the code on the
+   start screen does nothing, and episode 1's ending doesn't show it. As the original goes on after
+   an ending only if the code chose the episode, starting a game of episode 2 counts as that. Off,
+   and turned on where FreePlayContinue is. */
+extern bool EpisodeBySwitch;
+
 /* Called once the boot has filled the high-score table with the ROM's entries, so that others can
    go over them. NULL, which leaves the ROM's, but where the shell keeps the player's (shell.c). */
 extern void (*HiscoresFilled)(void);

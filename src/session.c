@@ -244,7 +244,8 @@ static uint32_t game_start(void)
         charge(0x003F60, 18);
         draw_credits(ticks);
         charge(0x003F64, 20);
-        episode_select();
+        if (!EpisodeBySwitch)
+            episode_select();
         charge(0x003F6A, 34);
         ticks++;
         if (mem[SYSTEM_HELD + 1] & 1)
@@ -280,6 +281,8 @@ static uint32_t game_start(void)
         wr16(EPISODE, rd16(EPISODE_SELECT));
         wr16(OTHER_EPISODE, 1);
     }
+    if (EpisodeBySwitch && rd16(EPISODE) == 2)
+        wr16(OTHER_EPISODE, 1);
     charge(0x00406C, 252);
     wr16(PALETTE_CYCLE, 0);
     wr32(P1_SCORE, 0);

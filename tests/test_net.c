@@ -25,6 +25,7 @@ typedef int sock;
 #define PORT 47777 /* not the default, so a running rodland doesn't clash */
 #define LOCAL "127.0.0.1:47777"
 #define BUILD "1.2"
+#define EPISODE 2 /* what these netplay hosts have set */
 
 static uint64_t Ms;
 static char Err[NET_ERR_LEN];
@@ -40,7 +41,7 @@ static void set_drop(const char *percent)
 
 static net *host_a_game(int delay)
 {
-    net *h = net_host(PORT, delay, BUILD, Err);
+    net *h = net_host(PORT, delay, EPISODE, BUILD, Err);
     if (!h)
         fprintf(stderr, "%s\n", Err);
     assert(h);
@@ -56,14 +57,15 @@ static net *join_a_game(const char *address, const char *build)
     return j;
 }
 
-/* A bare UDP socket playing the joiner, so the tests see the wire format itself. Open it after the
-   netplay host: on Windows that starts Winsock. */
+/* A bare UDP socket playing the joiner, or the netplay host, so the tests see the wire format
+   itself. Open it after the other machine: on Windows that starts Winsock. */
 typedef struct {
     sock s;
-    struct sockaddr_in host;
+    struct sockaddr_in peer;
 } raw;
 
-static raw raw_open(void)
+/* port: 0 for any, as the joiner has. */
+static raw raw_open(uint16_t port)
 {
     raw r;
     memset(&r, 0, sizeof r);
@@ -71,6 +73,7 @@ static raw raw_open(void)
     struct sockaddr_in any;
     memset(&any, 0, sizeof any);
     any.sin_family = AF_INET;
+    any.sin_port = htons(port);
     assert(bind(r.s, (struct sockaddr *)&any, sizeof any) == 0);
 #ifdef _WIN32
     u_long on = 1;
@@ -78,15 +81,15 @@ static raw raw_open(void)
 #else
     assert(fcntl(r.s, F_SETFL, fcntl(r.s, F_GETFL) | O_NONBLOCK) == 0);
 #endif
-    r.host.sin_family = AF_INET;
-    r.host.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    r.host.sin_port = htons(PORT);
+    r.peer.sin_family = AF_INET;
+    r.peer.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    r.peer.sin_port = htons(PORT);
     return r;
 }
 
 static void raw_send(const raw *r, const void *p, int len)
 {
-    assert(sendto(r->s, p, len, 0, (const struct sockaddr *)&r->host, sizeof r->host) == len);
+    assert(sendto(r->s, p, len, 0, (const struct sockaddr *)&r->peer, sizeof r->peer) == len);
 }
 
 static int raw_recv(const raw *r, uint8_t *p, int len)
@@ -127,11 +130,11 @@ static const uint8_t *host_sends(net *h, const raw *r, const void *want, int hea
 
 static bool host_is_ready(net *h, const raw *r, int delay)
 {
-    uint8_t ready[7] = {2, 'R', 'O', 'D', 'A', 1, (uint8_t)delay};
+    uint8_t ready[8] = {2, 'R', 'O', 'D', 'A', 2, (uint8_t)delay, EPISODE};
     return host_sends(h, r, ready, sizeof ready, sizeof ready);
 }
 
-static void raw_hello(const raw *r) { raw_send(r, "\1RODA\1" BUILD, 9); }
+static void raw_hello(const raw *r) { raw_send(r, "\1RODA\2" BUILD, 9); }
 
 /* The reason the netplay host's REJECT gives for this HELLO, or NULL if it gives none. */
 static const char *host_rejects(net *h, const raw *r, const char *hello, int len)
@@ -186,7 +189,7 @@ static void raw_input(const raw *r, uint32_t next, uint32_t first, int n, uint8_
 static net *raw_pair(raw *r, int delay)
 {
     net *h = host_a_game(delay);
-    *r = raw_open();
+    *r = raw_open(0);
     raw_hello(r);
     assert(host_is_ready(h, r, delay));
     return h;
@@ -213,8 +216,8 @@ static int host_has(net *h, uint32_t frame)
     return net_inputs(h, frame, out) ? out[1] : -1;
 }
 
-/* Byte for byte: a HELLO gets READY with the delay, and INPUT carries the frame needed next, then
-   every unacked input from the first one. */
+/* Byte for byte: a HELLO gets READY with the delay and the episode, and INPUT carries the frame
+   needed next, then every unacked input from the first one. */
 static void test_the_wire_format(void)
 {
     raw r;
@@ -313,7 +316,7 @@ static void test_input_carries_the_latest_hash(void)
 static void test_the_auto_delay_handshake(void)
 {
     net *h = host_a_game(NET_AUTO_DELAY);
-    raw r = raw_open();
+    raw r = raw_open(0);
     raw_hello(&r);
     uint64_t from = Ms;
     int pings = 0;
@@ -330,8 +333,8 @@ static void test_the_auto_delay_handshake(void)
                 put32(pong + 1, sent - 260);
                 raw_send(&r, pong, sizeof pong);
                 pings++;
-            } else if (got == 7 && !memcmp(p, "\2RODA\1", 6)) {
-                assert(p[6] == 9 && Ms - from >= 2000);
+            } else if (got == 8 && !memcmp(p, "\2RODA\2", 6)) {
+                assert(p[6] == 9 && p[7] == EPISODE && Ms - from >= 2000);
                 ready = true;
             }
         }
@@ -353,7 +356,7 @@ static void test_drop_all_answers_nothing(void)
     set_drop("100");
     net *h = host_a_game(2);
     set_drop("0");
-    raw r = raw_open();
+    raw r = raw_open(0);
     raw_hello(&r);
     assert(!host_is_ready(h, &r, 2));
     raw_close(h, &r);
@@ -424,6 +427,80 @@ static void test_the_joiner_learns_a_set_delay(void)
     assert(net_delay(h) == 5 && net_delay(j) == 5);
     assert(!net_ping(h, &median, &p95) && !net_ping(j, &median, &p95)); /* not measured */
     close_both(h, j);
+}
+
+static void test_the_joiner_learns_the_episode(void)
+{
+    for (int episode = 1; episode <= 2; episode++) {
+        net *h = net_host(PORT, 2, episode, BUILD, Err);
+        assert(h);
+        net *j = join_a_game(LOCAL, BUILD);
+        assert(pump_until(h, j, both_connected));
+        assert(net_episode(h) == episode && net_episode(j) == episode);
+        close_both(h, j);
+    }
+}
+
+/* Pumps a joiner, 1 ms a round in real time too, until it has its answer or so many have passed. */
+static void pump_joiner(net *j, int ms)
+{
+    for (; ms && !net_connected(j) && !net_stopped(j); ms--, Ms++)
+        net_pump(j, Ms), nap();
+}
+
+/* A joiner with the raw socket as its netplay host, which has its HELLO. Before that, the last
+   test's goodbyes can still come in on the port. */
+static net *raw_joined(raw *r)
+{
+    uint8_t p[200];
+    net *j = join_a_game(LOCAL, BUILD);
+    *r = raw_open(PORT);
+    for (int i = 0; i < 500; i++) {
+        pump_joiner(j, 1);
+        socklen_t len = sizeof r->peer;
+        int got = (int)recvfrom(r->s, (char *)p, sizeof p, 0, (struct sockaddr *)&r->peer, &len);
+        if (got == 9 && !memcmp(p, "\1RODA\2" BUILD, 9))
+            return j;
+    }
+    assert(!"no HELLO came");
+    return NULL;
+}
+
+static void test_an_invalid_ready_connects_nothing(void)
+{
+    static const uint8_t Bad[][8] = {
+        {2, 'R', 'O', 'D', 'L', 2, 3, 2}, /* the magic */
+        {2, 'R', 'O', 'D', 'A', 1, 3, 2}, /* the version */
+        {2, 'R', 'O', 'D', 'A', 2, 0, 2},  {2, 'R', 'O', 'D', 'A', 2, 31, 2},
+        {2, 'R', 'O', 'D', 'A', 2, 3, 0},  {2, 'R', 'O', 'D', 'A', 2, 3, 3},
+        {2, 'R', 'O', 'D', 'A', 2, 3, 255}};
+    static const uint8_t Good[8] = {2, 'R', 'O', 'D', 'A', 2, 3, 2};
+    raw r;
+    net *j = raw_joined(&r);
+    for (size_t i = 0; i < sizeof Bad / sizeof *Bad; i++) {
+        raw_send(&r, Bad[i], sizeof Bad[i]);
+        pump_joiner(j, 10);
+        assert(!net_connected(j) && !net_stopped(j));
+    }
+    raw_send(&r, Good, 7); /* without the episode */
+    pump_joiner(j, 10);
+    assert(!net_connected(j) && !net_stopped(j));
+    raw_send(&r, Good, sizeof Good);
+    pump_joiner(j, 500);
+    assert(net_connected(j) && net_delay(j) == 3 && net_episode(j) == 2);
+    raw_close(j, &r);
+}
+
+/* REJECT has the same layout in every version, so this one can still say why. */
+static void test_an_older_netplay_host_turns_this_one_away(void)
+{
+    static const char Reject[] = "\4RODAthe host has netplay version 1, this one has 2";
+    raw r;
+    net *j = raw_joined(&r);
+    raw_send(&r, Reject, sizeof Reject - 1);
+    pump_joiner(j, 500);
+    assert(net_stopped(j) && !strcmp(net_stopped(j), Reject + 5));
+    raw_close(j, &r);
 }
 
 /* Measured on loopback, the delay is the least there is, on both. */
@@ -543,15 +620,17 @@ static void test_a_desync_reaches_the_other_one_in_the_goodbye(void)
 static void test_another_build_is_turned_away_with_the_reason(void)
 {
     net *h = host_a_game(2);
-    raw r = raw_open();
-    const char *why = host_rejects(h, &r, "\1RODA\2" BUILD, 9);
-    assert(why && !strcmp(why, "the host has netplay version 1, this one has 2"));
+    raw r = raw_open(0);
+    const char *why = host_rejects(h, &r, "\1RODA\1" BUILD, 9);
+    assert(why && !strcmp(why, "the host has netplay version 2, this one has 1"));
+    assert((why = host_rejects(h, &r, "\1RODA\3" BUILD, 9)));
+    assert(!strcmp(why, "the host has netplay version 2, this one has 3"));
     assert((why = host_rejects(h, &r,
-                               "\1RODA\1"
+                               "\1RODA\2"
                                "1.3",
                                9)));
     assert(!strcmp(why, "the host has version 1.2, this one is 1.3"));
-    assert((why = host_rejects(h, &r, "\1RODA\1" BUILD " pace", 14)));
+    assert((why = host_rejects(h, &r, "\1RODA\2" BUILD " pace", 14)));
     assert(!strcmp(why, "the host has version 1.2, this one is 1.2 pace"));
     assert(!net_connected(h) && !net_stopped(h));
     raw_hello(&r);
@@ -570,7 +649,7 @@ static void test_another_build_is_turned_away_with_the_reason(void)
 static void test_the_amiga_port_gets_no_answer(void)
 {
     net *h = host_a_game(2);
-    raw r = raw_open();
+    raw r = raw_open(0);
     char hello[38] = "\1RODL\4";
     assert(!host_rejects(h, &r, hello, sizeof hello));
     assert(!host_rejects(h, &r, "\1ROD", 4)); /* too short for a magic */
@@ -620,11 +699,11 @@ static void test_closing_says_goodbye(void)
 static void test_what_cannot_be_opened_says_why(void)
 {
     net *h = host_a_game(2);
-    assert(!net_host(PORT, 2, BUILD, Err));
+    assert(!net_host(PORT, 2, EPISODE, BUILD, Err));
     assert(!strcmp(Err, "UDP port 47777 is taken"));
     net_close(h);
     net_close(host_a_game(2)); /* it's free again */
-    assert(!net_host(PORT, 31, BUILD, Err));
+    assert(!net_host(PORT, 31, EPISODE, BUILD, Err));
     assert(!strcmp(Err, "the delay has to be 1 to 30 frames"));
     assert(!net_join("rodland.invalid", BUILD, Err)); /* RFC 6761: never there */
     assert(!strcmp(Err, "no address found for rodland.invalid"));
@@ -712,6 +791,9 @@ int main(void)
     test_a_port_is_1_to_65535();
     test_a_host_or_port_that_cannot_be_right_says_why();
     test_the_joiner_learns_a_set_delay();
+    test_the_joiner_learns_the_episode();
+    test_an_invalid_ready_connects_nothing();
+    test_an_older_netplay_host_turns_this_one_away();
     test_they_connect_over_ipv6();
     test_the_joiner_learns_the_measured_delay();
     test_both_play_the_same_inputs("0");

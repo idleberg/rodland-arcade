@@ -12,8 +12,8 @@
 
    Wire format, big-endian, one datagram each:
      HELLO  u8 1, u32 magic, u8 version, char build[]        joiner, every 100 ms
-     READY  u8 2, u32 magic, u8 version, u8 delay            netplay host, once the delay is set,
-                                                             and to each valid HELLO from then on
+     READY  u8 2, u32 magic, u8 version, u8 delay,           netplay host, once the delay is set,
+            u8 episode                                       and to each valid HELLO from then on
      INPUT  u8 3, u32 next, u32 first, u32 hash_frame, u32 hash, u8 n, n x u8 input
      REJECT u8 4, u32 magic, char reason[]                   netplay host, to each HELLO of another
                                                              build; this layout in every version
@@ -59,8 +59,8 @@ typedef struct net net;
    machine without IPv6. The joiner sends to address: a name or an IPv4 address, "host:port",
    "[ipv6]", "[ipv6]:port", or a bare IPv6 address such as "fe80::1%en0". Looking up a name can
    take seconds. build: the program's name for itself, which has to be the same on both.
-   delay: 1 to NET_MAX_DELAY frames, or NET_AUTO_DELAY. */
-net *net_host(uint16_t port, int delay, const char *build, char err[NET_ERR_LEN]);
+   delay: 1 to NET_MAX_DELAY frames, or NET_AUTO_DELAY. episode: 1 or 2, for both machines. */
+net *net_host(uint16_t port, int delay, int episode, const char *build, char err[NET_ERR_LEN]);
 net *net_join(const char *address, const char *build, char err[NET_ERR_LEN]);
 /* Leaves: a few BYEs, so the other machine stops at once, if this one was still in. n may be
    NULL. */
@@ -84,6 +84,8 @@ bool net_connected(const net *n);
    as it takes. Once ended, net_pump does nothing. */
 const char *net_stopped(const net *n);
 int net_delay(const net *n);
+/* The netplay host's, which both play. The joiner has it once they're connected. */
+int net_episode(const net *n);
 /* The ping's median and 95th percentile, in ms. False if this machine hasn't measured it. */
 bool net_ping(const net *n, uint32_t *median, uint32_t *p95);
 

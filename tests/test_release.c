@@ -3,11 +3,13 @@
    Neither has a trace here, so where the clock's model misses, the play may leave the recorded
    one; the two still have to agree. No log gets far like that, so there's also a game made to go
    on to the ending: whatever milestone 1 leaves out, the release build would stop at. "played" is
-   that game with everything that main.c turns on. Built on both hosts, since a program links only
-   one:
+   that game with everything that main.c turns on, and "played2" the same in episode 2. Built on
+   both hosts, since a program links only one:
 
-     frames_hybrid <log>|game|played                 prints the hybrid's frames
-     test_release <log>|game|played <frames_hybrid>  compares its own with them
+     frames_hybrid <run>                 prints the hybrid's frames
+     test_release <run> <frames_hybrid>  compares its own with them
+
+   where <run> is a log, game, played or played2.
 
    Exits 0 if they're the same, 1 if not, 77 (skip) without the romset. */
 #include <stdio.h>
@@ -35,12 +37,18 @@
 
 /* The game made to go on. */
 #define FREE_PLAY 0xB8FF
+#define DSW_EPISODE 0x10 /* on for episode 1 */
 #define GAME_FRAMES 50000
+#define GAME_2_FRAMES 70000
 #define ROUND_FRAMES 300   /* each round's, before its enemies are taken for gone, */
 #define LONG_ROUND 4000    /* but for two, long enough for the late ones to come */
 #define SPECIAL_FRAMES 400 /* a special round's, before the blows start */
 #define HIT_BY_P1 0x108    /* a blow of 8 by player 1, in SPECIAL_HIT */
-#define ENDING 33          /* ROUND in it */
+#define ENDING 33          /* ROUND in it... */
+#define STAFF_ROLL 35      /* ...and in what comes after episode 2's, past the last special round */
+#define ORBS 0x14          /* the last special round, whose orbs only take a rod's blows: */
+#define ORB_BLOWS 0x0F5CCCu
+#define ORBS_PARTED 0x0F5E5Au /* 3 once there are four */
 
 /* Main's RAM and registers, up to and from its two stacks. */
 static const uint32_t Ranges[][2] = {{0x080000, 0x09C000},
@@ -78,6 +86,8 @@ static uint16_t read_log(const char *path)
                 SteadyEnemies = true;
             else if (!strncmp(line, "FreePlayContinue", 16))
                 FreePlayContinue = true;
+            else if (!strncmp(line, "EpisodeBySwitch", 15))
+                EpisodeBySwitch = true;
             else if (!strchr("#mrS", line[0])) /* a comment, mame, run or SHOT */
                 die("it can't replay a log with ", line);
             continue;
@@ -109,7 +119,8 @@ static uint64_t hash(uint64_t h, const void *data, size_t n)
 
 /* The game's inputs: START for both players, then whatever comes, changed every 8 frames.
    They don't run out of lives, and each round's enemies are gone after a while. A boss takes
-   blows until it falls, through all of the last one's forms. */
+   blows until it falls, through all of the last one's forms, and the orbs have had enough by the
+   first one after they've parted. */
 static void go_on(long n)
 {
     static uint32_t rng = 1;
@@ -132,7 +143,7 @@ static void go_on(long n)
     wr16(IO_SYSTEM, system);
     if (n % 8 == 0)
         rng ^= rng << 13, rng ^= rng >> 17, rng ^= rng << 5;
-    bool playing = Rounds && Rounds < ENDING;
+    bool playing = (Rounds && Rounds < ENDING) || special;
     wr16(IO_P1, playing ? (uint16_t)~(rng & 0x3F) : 0xFFFF);
     wr16(IO_P2, playing ? (uint16_t)~(rng >> 8 & 0x3F) : 0xFFFF);
     if (!rd16(GAME_ACTIVE))
@@ -140,13 +151,17 @@ static void go_on(long n)
     if (round != was || special != was_special)
         since = n;
     was = round, was_special = special;
-    if (round > Rounds && round <= ENDING)
+    if (round > Rounds && round <= STAFF_ROLL)
         Rounds = round;
     for (uint32_t p = 0; p < 2; p++)
         if (rd16(player(p) + P_LIVES))
             wr16(player(p) + P_LIVES, 9);
-    if (special) {
+    if (special)
         Specials |= 1u << special;
+    if (special == ORBS) {
+        if (rd16(ORBS_PARTED) == 3)
+            wr16(ORB_BLOWS, 0x7000);
+    } else if (special) {
         for (uint32_t a = SPECIAL_HIT; a < SPECIAL_HIT + 12; a += 2)
             if (n - since > SPECIAL_FRAMES && n % 16 == 0 && !rd16(a))
                 wr16(a, HIT_BY_P1);
@@ -193,8 +208,8 @@ static void frontend(void)
 int main(int argc, char **argv)
 {
     if (argc != 2 && argc != 3) {
-        fputs("usage: frames_hybrid <log>|game|played\n"
-              "       test_release <log>|game|played <frames_hybrid>\n",
+        fputs("usage: frames_hybrid <log>|game|played|played2\n"
+              "       test_release <log>|game|played|played2 <frames_hybrid>\n",
               stderr);
         return 2;
     }
@@ -206,11 +221,12 @@ int main(int argc, char **argv)
     char err[1024], cmd[4096];
     if (!romset_load(dir, &Rs, err, sizeof err))
         die(err, "");
-    bool played = !strcmp(argv[1], "played"), game = played || !strcmp(argv[1], "game");
-    NoSlowdown = FastTransition = SteadyEnemies = FreePlayContinue = played;
-    uint16_t dsw = game ? FREE_PLAY : read_log(argv[1]);
+    bool two = !strcmp(argv[1], "played2"), played = two || !strcmp(argv[1], "played");
+    bool game = played || !strcmp(argv[1], "game");
+    NoSlowdown = FastTransition = SteadyEnemies = FreePlayContinue = EpisodeBySwitch = played;
+    uint16_t dsw = two ? FREE_PLAY & ~DSW_EPISODE : game ? FREE_PLAY : read_log(argv[1]);
     if (game)
-        Last = GAME_FRAMES;
+        Last = two ? GAME_2_FRAMES : GAME_FRAMES;
     if (argc == 3) {
         snprintf(cmd, sizeof cmd, COMMAND, argv[2], argv[1]);
         if (!(Hybrid = popen(cmd, "r")))
@@ -222,7 +238,9 @@ int main(int argc, char **argv)
     host_run(Last);
     if (Hybrid && pclose(Hybrid))
         die("the hybrid failed: ", cmd);
-    if (game && (Rounds != ENDING || Specials != 0xFE || rd16(GAME_ACTIVE))) {
+    /* episode 1 has the special rounds 1 to 7, and the other one $10 to $14 */
+    if (game && (Rounds != (two ? STAFF_ROLL : ENDING) || Specials != (two ? 0x1F0000 : 0xFE) ||
+                 rd16(GAME_ACTIVE))) {
         fprintf(stderr, "release: the game got to round %u, with special rounds $%02X, and is %s\n",
                 Rounds, Specials, rd16(GAME_ACTIVE) ? "still on" : "over");
         return 1;

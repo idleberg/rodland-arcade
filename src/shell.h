@@ -35,10 +35,11 @@ void shell_net_host(uint16_t port, int delay);
 void shell_net_join(const char *address);
 
 /* Shows the launch screen until PLAY, or until a network game has its other player, whether it was
-   opened with these or on the launch screen itself. Comes before the host is initialised, which
-   both machines need: a reset would keep the RAM. Quitting doesn't come back: it longjmps to
-   ShellExit with SHELL_QUIT. */
-void shell_launch(void);
+   opened with these or on the launch screen itself. Returns the DIP word, with the episode from
+   the options: in a network game, from the netplay host's. host_init comes next, which both
+   machines need: a reset would keep the RAM. Quitting doesn't come back: it longjmps to ShellExit
+   with SHELL_QUIT. */
+uint16_t shell_launch(void);
 
 /* The host's line-240 call: shows the frame, queues its audio, waits for the
    next one's time and reads the inputs into mem. In a network game it also waits for the other

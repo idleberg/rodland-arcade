@@ -231,9 +231,9 @@ add_executable(frames_hybrid tests/test_release.c)
 target_link_libraries(frames_hybrid PRIVATE hybrid)
 add_executable(test_release tests/test_release.c)
 target_link_libraries(test_release PRIVATE release)
-foreach(run attract smoke freeplay episode1 episode2 game played)
+foreach(run attract smoke freeplay episode1 episode2 game played played2)
   set(log ${CMAKE_SOURCE_DIR}/tests/fixtures/${run}.log)
-  if(run MATCHES "^(game|played)$") # no log: one that goes on to the ending
+  if(run MATCHES "^(game|played2?)$") # no log: one that goes on to the ending
     set(log ${run})
   endif()
   add_test(NAME release_${run} COMMAND test_release ${log} $<TARGET_FILE:frames_hybrid>)

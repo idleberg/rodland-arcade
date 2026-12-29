@@ -51,7 +51,7 @@ static void headless(const char *audio_driver)
 /* The game's changes, which main.c turns on. */
 static void as_played(bool on)
 {
-    NoSlowdown = FastTransition = SteadyEnemies = FreePlayContinue = on;
+    NoSlowdown = FastTransition = SteadyEnemies = FreePlayContinue = EpisodeBySwitch = on;
 }
 
 /* A virtual gamepad, as if plugged in now. */
@@ -583,12 +583,17 @@ static void test_values_are_in_brackets(void)
     }
 }
 
+/* The DIP switches, as MAME has them for rodlanda: free play, and SW2's bit 4 off for episode 2. */
+#define EPISODE_1 0xB8FF
+#define EPISODE_2 0xB8EF
+static uint16_t Dsw; /* what the launch screen gave the last game */
+
 /* Which way the launch screen ends: 0 if the game's to boot. Leaves its last picture in Seen. */
 static int launches(void)
 {
     switch (setjmp(ShellExit)) {
     case 0:
-        shell_launch();
+        Dsw = shell_launch();
         look();
         return 0;
     case SHELL_QUIT:
@@ -657,7 +662,8 @@ static void test_the_launch_screen_is_on_black(void)
     assert(colour_of("QUIT") == PINK);
     push_pick(false, 2);
     look_at_launch();
-    EXPECT_PAGE(12, "        FULLSCREEN <OFF>", "        VOLUME     <100>", "        CONTROLS");
+    EXPECT_PAGE(11, "        EPISODE    <  1>", "        FULLSCREEN <OFF>",
+                "        VOLUME     <100>", "        CONTROLS");
 
     push(false, Open); /* the menu is still over the game */
     push_close(false, MAIN);
@@ -675,7 +681,8 @@ static bool same(const config *a, const config *b)
 {
     return (a->rom && b->rom ? strcmp(a->rom, b->rom) == 0 : a->rom == b->rom) &&
            a->fullscreen == b->fullscreen && a->volume == b->volume &&
-           a->audio_frames == b->audio_frames && memcmp(a->key, b->key, sizeof a->key) == 0 &&
+           a->audio_frames == b->audio_frames && a->episode == b->episode &&
+           memcmp(a->key, b->key, sizeof a->key) == 0 &&
            memcmp(a->button, b->button, sizeof a->button) == 0;
 }
 
@@ -917,12 +924,12 @@ static void test_back_goes_to_the_launch_screens_list(void)
 {
     for (int pad = 0; pad < 2; pad++) {
         push_pick(pad, 2);
-        push_pick(pad, 2);
+        push_pick(pad, 3);
         push(pad, Back);
         look_at_launch();
         assert(colour_of("CONTROLS") == GREEN);
         push_pick(pad, 2);
-        push_pick(pad, 2);
+        push_pick(pad, 3);
         push(pad, Back);
         push(pad, Back);
         look_at_launch();
@@ -1215,9 +1222,49 @@ static void test_fullscreen_keys_work_on_the_launch_screen(void)
         assert(SDL_PushEvent(&keys[i]));
         push_pick(false, 2); /* Alt+Enter hasn't picked Play */
         look_at_launch();
-        assert(colour_of(i ? "FULLSCREEN <OFF>" : "FULLSCREEN <ON >") == GREEN);
+        assert(colour_of(i ? "FULLSCREEN <OFF>" : "FULLSCREEN <ON >") == PINK);
         assert(saved().fullscreen == !i);
     }
+}
+
+/* From the launch screen's list, and leaves there. */
+static void change_episode(void)
+{
+    push_pick(false, 2);
+    push(false, Pick);
+    look_at_launch();
+}
+
+/* Left, right and picking change it, from either device, for the next game and those after it. */
+static void test_the_episode_is_an_option_on_the_launch_screen(void)
+{
+    const press Ways[] = {Left, Right, Pick};
+    for (int pad = 0; pad < 2; pad++)
+        for (int i = 0; i < 3; i++)
+            for (int episode = 2; episode; episode--) {
+                push_pick(pad, 2);
+                push(pad, Ways[i]);
+                look_at_launch();
+                assert(colour_of(episode == 2 ? "EPISODE    <  2>" : "EPISODE    <  1>") == GREEN);
+                assert(saved().episode == episode);
+                for (int again = 0; again < 2; again++) {
+                    push_pick(pad, 0);
+                    assert(launches() == 0 && Dsw == (episode == 2 ? EPISODE_2 : EPISODE_1));
+                }
+            }
+}
+
+static void test_the_episode_is_still_set_at_the_next_start(void)
+{
+    change_episode();
+    shell_close();
+    shell_config("test_shell.txt");
+    headless("none");
+    assert(shell_open(&Rs));
+    push_pick(false, 0);
+    assert(launches() == 0 && Dsw == EPISODE_2);
+    change_episode();
+    assert(colour_of("EPISODE    <  1>") == GREEN);
 }
 
 /* Goes from the launch screen's Controls page back to its first list, and picks Play. */
@@ -1238,7 +1285,8 @@ static void test_settings_from_the_launch_screen_hold(void)
     expect(0xFFFF, 0xFF, 0xFF);
     for (int pad = 0; pad < 2; pad++) {
         push_pick(pad, 2);
-        push_pick(pad, 0); /* fullscreen */
+        push(pad, Right);  /* episode */
+        push_pick(pad, 1); /* fullscreen */
         push(pad, Down);
         push(pad, Left); /* volume */
         push_pick(pad, 1);
@@ -1250,7 +1298,7 @@ static void test_settings_from_the_launch_screen_hold(void)
         shell_line240(); /* past the end mark, as above; then the window says it's fullscreen */
         shell_line240();
         config c = saved();
-        assert(c.fullscreen && c.volume == 90);
+        assert(c.episode == 2 && c.fullscreen && c.volume == 90);
         assert(pad ? c.button[1][BUTTON1] == What.button : c.key[1][BUTTON1] == What.key);
         pad ? button(b, What.button, true) : key(What.key, true);
         expect(0xFFFD, 0xFF, 0xEF);
@@ -1258,7 +1306,8 @@ static void test_settings_from_the_launch_screen_hold(void)
         expect(0xFFFF, 0xFF, 0xFF);
 
         push_pick(pad, 2); /* and all of it back */
-        push_pick(pad, 0);
+        push(pad, Left);
+        push_pick(pad, 1);
         push(pad, Down);
         push(pad, Right);
         push_pick(pad, 1);
@@ -1386,13 +1435,16 @@ static int plays(net *n, const uint8_t *holds)
     return launches();
 }
 
+static int PeerEpisode = 1; /* what it has set, as the netplay host */
+
 /* Opens a network game as the flags do, with the shell on one side and the peer on the other. */
 static int connects(bool shell_hosts, const char *build, const uint8_t *holds)
 {
     char err[NET_ERR_LEN];
     if (shell_hosts)
         shell_net_host(PORT, 2);
-    net *n = shell_hosts ? net_join(ADDRESS, build, err) : net_host(PORT, 2, build, err);
+    net *n =
+        shell_hosts ? net_join(ADDRESS, build, err) : net_host(PORT, 2, PeerEpisode, build, err);
     if (!shell_hosts)
         shell_net_join(ADDRESS);
     return plays(n, holds);
@@ -1449,6 +1501,26 @@ static void test_a_network_game_has_both_players_inputs(void)
         peer_ends(true);
         expect_end("THE OTHER PLAYER LEFT");
     }
+}
+
+/* Whatever the joiner has set, which stays as it is and which its next local game plays. */
+static void test_a_network_game_plays_the_netplay_hosts_episode(void)
+{
+    static const uint16_t Dsws[] = {0, EPISODE_1, EPISODE_2};
+    for (int set = 2; set; set--) { /* back to 1 */
+        change_episode();
+        PeerEpisode = 3 - set;
+        for (int hosts = 0; hosts < 2; hosts++) {
+            assert(connects(hosts, RODLAND_VERSION, NULL) == 0);
+            assert(Dsw == Dsws[hosts ? set : PeerEpisode]);
+            peer_ends(true);
+            expect_end("THE OTHER PLAYER LEFT");
+            assert(saved().episode == set);
+            push_pick(false, 0);
+            assert(launches() == 0 && Dsw == Dsws[set]);
+        }
+    }
+    PeerEpisode = 1;
 }
 
 /* What this machine's player has 2 frames on. */
@@ -1808,7 +1880,7 @@ static void test_waiting_is_a_page_of_the_launch_screen(void)
 static void test_the_launch_screen_says_why_there_is_no_network_game(void)
 {
     char err[NET_ERR_LEN], address[250] = "[";
-    net *taken = net_host(PORT, 2, RODLAND_VERSION, err);
+    net *taken = net_host(PORT, 2, 1, RODLAND_VERSION, err);
     assert(taken);
     shell_net_host(PORT, 2);
     look_at_launch();
@@ -1881,7 +1953,7 @@ static void test_a_form_joins_a_game(void)
         push_join("old", "7777");
         paste(Addresses[i], SDL_KMOD_LGUI);
         push(false, (press){.key = SDL_SCANCODE_RETURN});
-        assert(plays(net_host(PORT, 2, RODLAND_VERSION, err), NULL) == 0);
+        assert(plays(net_host(PORT, 2, 1, RODLAND_VERSION, err), NULL) == 0);
         EXPECT_PAGE(14, "     CONNECTING TO THE HOST");
         assert(!SDL_TextInputActive(SDL_GetWindows(NULL)[0]));
         go_on();
@@ -1939,7 +2011,7 @@ static void test_a_form_that_cannot_be_right_starts_nothing(void)
 static void test_a_failed_connection_comes_back_to_its_form(void)
 {
     char err[NET_ERR_LEN], address[248];
-    net *taken = net_host(PORT, 2, RODLAND_VERSION, err);
+    net *taken = net_host(PORT, 2, 1, RODLAND_VERSION, err);
     assert(taken);
     push_host("47779", 0);
     push(false, Pick);
@@ -2063,7 +2135,8 @@ static void test_a_session_leaves_an_input_log(void)
     static const uint8_t Holds[PEER_FRAMES] = {[1] = 0x11};
     static const char Head[] = "# rodland input log (ADR 0007): SYSTEM P1 P2 per frame, from "
                                "frame 1\nrun net-%s\ndsw B8FF\n"
-                               "NoSlowdown\nFastTransition\nSteadyEnemies\nFreePlayContinue\n",
+                               "NoSlowdown\nFastTransition\nSteadyEnemies\nFreePlayContinue\n"
+                               "EpisodeBySwitch\n",
                       *const Lines[2] = {"FFFF FFFF FFFF\nFFFF FFFF FFFF\nFFFE FFEE FFFF\n",
                                          "FFFF FFFF FFFF\nFFFF FFFF FFFF\nFFFD FFFF FFEE\n"};
     wr16(IO_DSW, 0xB8FF);
@@ -2695,8 +2768,10 @@ static void on_one_of_two_machines(void)
         if (Frame - since > ROUND_FRAMES)
             wr16(ENEMIES_GONE, rd16(ENEMY_COUNT));
     }
-    if (Frame == 300) /* the player's would be a desync */
+    if (Frame == 300) { /* the player's would be a desync */
         assert(memcmp(mem + HISCORE_TABLE, table_with(NULL), TABLE_LEN) == 0);
+        assert(rd16(EPISODE) == Session); /* the netplay host's */
+    }
     if (Session == 1 && Frame == SPOILT_AT && !Hosting)
         mem[HISCORE_TABLE + 500] ^= 1;
     if (Session == 2 && Frame == LEAVE_AT && Hosting) {
@@ -2710,8 +2785,10 @@ static void on_one_of_two_machines(void)
 /* A local game's: over at the same frame on neither machine. */
 static void on_its_own(void)
 {
-    if (Frame == (Hosting ? 300 : 500))
+    if (Frame == (Hosting ? 300 : 500)) {
+        assert(rd16(EPISODE) == (Hosting ? 1 : 2));
         expect_table_and_quit("ab");
+    }
     shell_line240();
 }
 
@@ -2722,8 +2799,7 @@ static int launch_and_play(void (*frontend)(void))
     BothIn = false;
     switch (setjmp(ShellExit)) {
     case 0:
-        shell_launch();
-        host_init(&Rs, 0xB8FF);
+        host_init(&Rs, shell_launch());
         Frontend = frontend;
         host_run(LEAVE_AT + 1000);
         return 0;
@@ -2734,28 +2810,34 @@ static int launch_and_play(void (*frontend)(void))
     return SHELL_QUIT;
 }
 
-/* From frame 1 on. For SDL_free, with the start of it in *text. */
+/* The second session's, in episode 2. For SDL_free, and frame 1 is at *text. */
 static char *logged_inputs(const char *file, const char **text)
 {
-    static const char Last[] = "FreePlayContinue\n";
+    static const char Last[] = "EpisodeBySwitch\n";
     char *log = SDL_LoadFile(file, NULL);
-    assert(log && (*text = strstr(log, Last)));
+    assert(log && strstr(log, "\ndsw B8EF\n") && (*text = strstr(log, Last)));
     *text += strlen(Last);
     return log;
 }
 
 /* The first session ends as a desync, both play by themselves, and then there's a second one, with
    packets lost, from a different past on each machine, until the netplay host leaves. That
-   one is from the launch screen's forms. Only the local game has the saved high scores. */
+   one is from the launch screen's forms. The episode that's set is always another one on each
+   machine: a session has the netplay host's, 1 and then 2, and the local game its own machine's.
+   Only that one has the saved high scores. */
 static void play_netplay(const char *self, bool hosts)
 {
+    const char *file = hosts ? "test_netplay.txt" : "test_join.txt",
+               *settings = hosts ? "episode = 1" : "episode = 2";
     SDL_Process *joiner = NULL;
+    config c;
     Hosting = hosts;
     if (hosts)
         assert(SDL_SaveFile(HISCORES, table_with("ab"), TABLE_LEN));
+    assert(SDL_SaveFile(file, settings, strlen(settings)));
     as_played(true);
-    shell_config("test_netplay.txt"); /* there's none, so the defaults */
-    reopen("dummy", "0.1");           /* ten times as fast */
+    shell_config(file);
+    reopen("dummy", "0.1"); /* ten times as fast */
     SDL_SetRenderVSync(SDL_GetRenderer(SDL_GetWindows(NULL)[0]), 0);
     Pad = plug_in();
     for (Session = 1; Session <= 2; Session++) {
@@ -2781,9 +2863,12 @@ static void play_netplay(const char *self, bool hosts)
             assert(Frame > SPOILT_AT && Frame <= SPOILT_AT + 60);
             push_pick(false, 0); /* PLAY, under the reason */
             assert(launch_and_play(on_its_own) == SHELL_QUIT);
+            change_episode();
         } else
             assert(LastRound >= 2);
     }
+    config_load(file, &c);
+    assert(c.episode == (hosts ? 2 : 1));
     shell_close();
     if (!hosts)
         return;
@@ -2821,6 +2906,7 @@ static void test_the_config_round_trips(void)
     c.fullscreen = true;
     c.volume = 0;
     c.audio_frames = 10;
+    c.episode = 2;
     c.button[1][LEFT] = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER;
     c.button[0][BUTTON2] = SDL_GAMEPAD_BUTTON_INVALID;
     /* every key it takes, = and # among them */
@@ -2858,7 +2944,11 @@ static void test_a_bad_config_line_is_skipped_and_logged(void)
                                  "p1_key_start = none\n" /* from when START was a control */
                                  "p1_pad_start = start\n"
                                  "p2_key_start = 2\n"
-                                 "p2_pad_start = start\n" /* line 19 */
+                                 "p2_pad_start = start\n"
+                                 "episode = 0\n"
+                                 "episode = 3\n"
+                                 "episode = two\n" /* line 22 */
+                                 "episode = 2\n"
                                  "volume = 35\n"
                                  "p2_key_button2 = space\n"
                                  "p2_pad_button2 = none";
@@ -2873,14 +2963,15 @@ static void test_a_bad_config_line_is_skipped_and_logged(void)
 
     want.rom = "/this one";
     want.volume = 35;
+    want.episode = 2;
     want.key[1][BUTTON2] = SDL_SCANCODE_SPACE;
     want.button[1][BUTTON2] = SDL_GAMEPAD_BUTTON_INVALID;
     assert(same(&c, &want));
     SDL_free(c.rom);
-    for (int line = 1; line <= 22; line++) {
+    for (int line = 1; line <= 26; line++) {
         char text[16];
         SDL_snprintf(text, sizeof text, "line %d:", line);
-        assert(!!strstr(Logged, text) == (line >= 4 && line <= 19));
+        assert(!!strstr(Logged, text) == (line >= 4 && line <= 22));
     }
 }
 
@@ -2943,6 +3034,8 @@ int main(int argc, char **argv)
     test_text_is_only_for_the_fields();
     test_f3_and_losing_focus_do_nothing_on_the_launch_screen();
     test_fullscreen_keys_work_on_the_launch_screen();
+    test_the_episode_is_an_option_on_the_launch_screen();
+    test_the_episode_is_still_set_at_the_next_start();
     test_settings_from_the_launch_screen_hold();
     test_a_button_held_from_play_waits_for_its_release();
     test_remapping_keys();
@@ -2952,6 +3045,7 @@ int main(int argc, char **argv)
     test_the_longest_labels_fit();
     test_fullscreen_is_saved();
     test_a_network_game_has_both_players_inputs();
+    test_a_network_game_plays_the_netplay_hosts_episode();
     test_every_device_drives_this_machines_player();
     test_a_late_input_stalls_the_game_and_the_events_still_run();
     test_nothing_pauses_or_resets_a_network_game();
