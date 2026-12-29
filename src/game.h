@@ -45,10 +45,6 @@ void charge(uint32_t block, unsigned cycles);
    interrupts that are. */
 void at_block(uint32_t block);
 
-/* Also the host's: false where episode 2 is switched off, so the start screen's code for the
-   other episode does nothing, and the ending doesn't show it. */
-extern const bool HasEpisode2;
-
 /* Also the host's: the 68000's registers and modes, which translated code leaves alone, and the
    code still on the original, which is the test mode. */
 

@@ -111,7 +111,7 @@ _Avoid_: service button
 ### Netplay
 
 **Netplay host**:
-The machine that opens a network game and waits for the other one, the joiner. Its player is player 1, it sets the delay, and it turns away a joiner with another build.
+The machine that opens a network game and waits for the other one, the joiner. Its player is player 1, it sets the delay, and it turns away a joiner with another version.
 _Avoid_: host alone (that's what the game runs on; only what players read says it, such as the launch screen and the README), server
 
 **Delay**:

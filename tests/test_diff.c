@@ -69,8 +69,6 @@ static uint32_t JumpTo, JumpRegs[15], Usp;
 static uint8_t *side(bool port) { return port ? mem : Orig; }
 
 /* The port's host. */
-const bool HasEpisode2 = true;
-
 void at_block(uint32_t block)
 {
     bool ran = Ran[block / 2];

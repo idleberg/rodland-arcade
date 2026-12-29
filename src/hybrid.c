@@ -32,7 +32,6 @@ long Frame, Misses, Frontier;
 long SndMisses, SndSettled, SndFrontier, Handshakes, HandshakeMisses;
 bool SndPolling;
 bool Traps = true;
-const bool HasEpisode2 = true;
 void (*Frontend)(void);
 
 static unsigned reg(int r) { return m68k_get_reg(NULL, (m68k_register_t)r); }

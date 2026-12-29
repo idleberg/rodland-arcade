@@ -47,11 +47,6 @@ static const uint32_t Ranges[][2] = {{0x080000, 0x09C000},
                                      {WORK_RAM, SPRITE_TABLE - STACK_DEAD},
                                      {SPRITE_TABLE, 0x0FFFFE - STACK_DEAD}};
 
-/* In the ending's last picture, the password for episode 2: layer 2's tiles, 5 columns of 16.
-   The release build leaves it out. */
-#define HINT_TILES 80
-#define HINT_SOURCE 0x02384Au
-
 static romset Rs;
 static uint16_t (*Inputs)[3]; /* SYSTEM, P1 and P2, from frame 1, or NULL for the game */
 static long Last;
@@ -169,30 +164,11 @@ static void inputs(long n)
         wr16(IO_SYSTEM + 2 * i, Inputs[n][i]);
 }
 
-static uint32_t hint_tile(uint32_t i)
-{
-    return SCROLL2_RAM + 0x14 + 2 * (i / 16) + 0x20 * (i % 16);
-}
-
-static bool hint_shown(void)
-{
-    for (uint32_t i = 0; i < HINT_TILES; i++)
-        if (rd16(hint_tile(i)) != rd16(rd32(HINT_SOURCE) + 2 * i))
-            return false;
-    return true;
-}
-
 static void frontend(void)
 {
     uint64_t ram = 1, audio = 1;
-    /* The hybrid's password counts as blank, so the release build's tiles have to be. */
-    bool hint = HasEpisode2 && hint_shown();
-    for (uint32_t i = 0; hint && i < HINT_TILES; i++)
-        wr16(hint_tile(i), 0);
     for (int i = 0; i < 3; i++)
         ram = hash(ram, mem + Ranges[i][0], Ranges[i][1] - Ranges[i][0]);
-    for (uint32_t i = 0; hint && i < HINT_TILES; i++)
-        wr16(hint_tile(i), rd16(rd32(HINT_SOURCE) + 2 * i));
     uint64_t sound = hash(1, snd_mem + SND_RAM, SND_STACK_DEAD - SND_RAM);
     audio = hash(audio, ChipsAudio.ym, (size_t)ChipsAudio.ym_len * sizeof ChipsAudio.ym[0]);
     for (int i = 0; i < 2; i++)

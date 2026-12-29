@@ -2030,8 +2030,8 @@ static void test_the_forms_do_not_say_why_the_last_game_ended(void)
 static void test_another_build_is_turned_away(void)
 {
     assert(SDL_AddTimer(500, quit_later, NULL)); /* from the launch screen's list */
-    assert(connects(false, RODLAND_VERSION " dev", NULL) == SHELL_QUIT);
-    assert(says("the host has version " RODLAND_VERSION " dev, this one is " RODLAND_VERSION " "));
+    assert(connects(false, RODLAND_VERSION " pace", NULL) == SHELL_QUIT);
+    assert(says("the host has version " RODLAND_VERSION " pace, this one is " RODLAND_VERSION " "));
     assert(strcmp(peer_ends(true), "") == 0);
 }
 

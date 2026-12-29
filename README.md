@@ -2,7 +2,7 @@
 
 A native port of the arcade game *Rod-Land* (Jaleco, 1990) to macOS, Windows and Linux. The game code is translated to C, routine by routine, from the original 68000 program, and it runs on SDL3.
 
-It plays episode 1 through to its ending. Episode 2 is translated too, but switched off in the release build.
+It plays both episodes through to their endings.
 
 > [!NOTE]
 > This is an unofficial fan project. It isn't affiliated with or endorsed by Jaleco or any other rights holder of *Rod-Land*, and it doesn't include any game data.
@@ -33,7 +33,7 @@ You need [mise](https://mise.jdx.dev) and a C and C++ compiler. mise provides CM
 ```sh
 mise run build      # builds build/Rod-Land.app on macOS, build/rodland elsewhere
 mise run play       # builds and starts the game
-mise run play-dev   # builds and starts the dev build, with episode 2 switched on
+mise run play-dev   # builds and starts the dev build
 ```
 
 Three CMake options bring back the original's pace. Set them once, and then build as above:
@@ -48,7 +48,7 @@ mise exec -- cmake -B build -G Ninja -DRODLAND_NO_SLOWDOWN=OFF
 
 A build with any of them off can play [network games](#netplay) only with one that has the same ones off.
 
-The dev build runs the original's test mode, which isn't translated, on a 68000 emulator. The release build is all translated code. As episode 2 is switched off there, the code for it on the start screen does nothing, and the ending doesn't show it.
+The two builds play the same game. The dev build also runs the original's test mode, which isn't translated, on a 68000 emulator. The release build is all translated code.
 
 The release archives aren't signed. macOS blocks the app the first time: allow it in System Settings → Privacy & Security → Open Anyway. On Windows it's More info → Run anyway.
 
@@ -95,6 +95,8 @@ A [network game](#netplay) waits here for the other player, and comes back here 
 Without a gamepad, press Z to play as player 2. To play as player 1, or with two on the keyboard, set player 1's keys under Options, on the launch screen or in the [menu](#menu).
 
 The game is on free play, so it needs no coins and has no start button.
+
+For episode 2, press Down three times on the start screen, before button 1 starts the game. The last picture of episode 1's ending shows this code too.
 
 ## Menu
 
@@ -153,7 +155,7 @@ Every keyboard and gamepad on a machine controls that machine's player: player 1
 - **The port** is UDP 7777. For another one, set it on both machines, on the launch screen or with `--host 7800` and `--join 192.168.1.20:7800`.
 - **Over the internet with IPv4,** the host has to forward the port in their router, or both use a VPN such as Tailscale.
 - **With IPv6** there's nothing to forward, but the host's firewall and router have to let the port in. On the command line, an address with a port goes in brackets: `--join '[2001:db8::20]:7800'`. A machine often has several addresses and may answer from another one than you typed, so if there's no answer, try the host's others.
-- **Both need the same version** of the port. The host turns away any other, and the dev build and the release build can't play each other.
+- **Both need the same version** of the port. The host turns away any other.
 
 Nothing pauses or resets a network game: it goes on behind the [menu](#menu). **Leave** in the menu ends it for both players, and so does closing the window. It also ends when nothing is heard from the other machine for 5 seconds, or if the two games are no longer the same.
 

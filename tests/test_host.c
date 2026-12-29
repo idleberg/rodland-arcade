@@ -100,14 +100,14 @@ static void choose_episode(void)
     wr16(IO_P2, 0xFFFF);
 }
 
-static void test_the_code_for_episode_2_works_only_where_it_can_be_played(void)
+static void test_the_code_on_the_start_screen_chooses_episode_2(void)
 {
     Frontend = choose_episode;
     host_init(&Rs, FREE_PLAY);
     host_run(400);
-    assert(rd16(GAME_ACTIVE)); /* the second START was taken either way */
-    assert(rd16(EPISODE) == (HasEpisode2 ? 2 : 1));
-    assert(rd16(OTHER_EPISODE) == HasEpisode2);
+    assert(rd16(GAME_ACTIVE));
+    assert(rd16(EPISODE) == 2);
+    assert(rd16(OTHER_EPISODE) == 1);
     assert(rd16(INPUT_CODE_STEP) == 0);
     Frontend = line240;
 }
@@ -572,7 +572,7 @@ int main(void)
     test_every_frame_has_its_audio();
     test_with_audio_or_without_both_programs_run_the_same();
     test_the_chips_are_silent_while_held_in_reset();
-    test_the_code_for_episode_2_works_only_where_it_can_be_played();
+    test_the_code_on_the_start_screen_chooses_episode_2();
     test_without_slowdown_every_tick_is_a_frame();
     test_without_slowdown_nothing_changes_until_a_tick_is_too_long();
     test_without_slowdown_a_delay_is_as_long_as_before();

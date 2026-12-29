@@ -13,12 +13,11 @@
 
 #define DEAD_ZONE 16384 /* of 32767: how far the left stick goes before it's a direction */
 #define FRAME_NS (106778 * SDL_NS_PER_SECOND / 6000000) /* 56.19 Hz (ADR 0013) */
-/* What two machines have to have in common. The dev build has code of its own, and episode 2.
+/* RODLAND_VERSION is what two machines have to have in common. Its end tells builds with other
+   pacing options apart, so none of it may be cut off.
    ponytail: builds that aren't releases are all version 0, so only the desync check tells two
    commits apart. Add the commit's hash if that gets in the way. */
-#define BUILD (HasEpisode2 ? RODLAND_VERSION " dev" : RODLAND_VERSION)
-/* The end is what tells two builds apart, so none of it may be cut off. */
-SDL_COMPILE_TIME_ASSERT(build, sizeof RODLAND_VERSION " dev" <= NET_BUILD_LEN);
+SDL_COMPILE_TIME_ASSERT(version, sizeof RODLAND_VERSION <= NET_BUILD_LEN);
 /* The work RAM two network games compare: what's after it holds the hybrid's dead stack, with
    registers from whatever ran before. */
 #define HASHED_LEN (0x0F7E00u - WORK_RAM)
@@ -929,7 +928,7 @@ void shell_net_host(uint16_t port, int delay)
 {
     Why[0] = 0;
     Joining = false;
-    Net = net_host(port, delay, BUILD, Why);
+    Net = net_host(port, delay, RODLAND_VERSION, Why);
 }
 
 static void draw_waiting(void)
@@ -947,7 +946,7 @@ void shell_net_join(const char *address)
     /* ponytail: looking up a name blocks the window, for seconds if the DNS is slow, so this is
        drawn first. A thread for it if that gets in the way. */
     draw_waiting();
-    Net = net_join(address, BUILD, Why);
+    Net = net_join(address, RODLAND_VERSION, Why);
 }
 
 /* The launch screen's page while the other machine isn't there yet, whether a flag or a form opened

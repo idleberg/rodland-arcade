@@ -31,7 +31,7 @@ app=build/rodland
 "$app"'''
 
 [tasks.play-dev]
-description = "Play the hybrid dev build, with episode 2 switched on (ADR 0009): play-dev [the ROM's folder]"
+description = "Play the hybrid dev build (ADR 0009): play-dev [the ROM's folder]"
 depends = ["build"]
 run = "build/rodland_dev"
 

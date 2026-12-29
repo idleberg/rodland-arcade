@@ -17,7 +17,6 @@
 
 long Frame;
 void (*Frontend)(void);
-const bool HasEpisode2 = false;
 
 static int64_t Line240;  /* when frame Frame's line 240 came; the next is a frame on */
 static unsigned Pending; /* bit n: IRQ n raised and not yet taken */

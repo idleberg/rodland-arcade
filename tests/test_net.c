@@ -551,17 +551,17 @@ static void test_another_build_is_turned_away_with_the_reason(void)
                                "1.3",
                                9)));
     assert(!strcmp(why, "the host has version 1.2, this one is 1.3"));
-    assert((why = host_rejects(h, &r, "\1RODA\1" BUILD " dev", 13)));
-    assert(!strcmp(why, "the host has version 1.2, this one is 1.2 dev"));
+    assert((why = host_rejects(h, &r, "\1RODA\1" BUILD " pace", 14)));
+    assert(!strcmp(why, "the host has version 1.2, this one is 1.2 pace"));
     assert(!net_connected(h) && !net_stopped(h));
     raw_hello(&r);
     assert(host_is_ready(h, &r, 2));
     raw_close(h, &r);
 
     h = host_a_game(2);
-    net *j = join_a_game(LOCAL, BUILD " dev");
+    net *j = join_a_game(LOCAL, BUILD " pace");
     assert(pump_until(h, j, joiner_stopped));
-    assert(!strcmp(net_stopped(j), "the host has version 1.2, this one is 1.2 dev"));
+    assert(!strcmp(net_stopped(j), "the host has version 1.2, this one is 1.2 pace"));
     assert(!net_connected(j) && !net_connected(h) && !net_stopped(h));
     close_both(h, j);
 }

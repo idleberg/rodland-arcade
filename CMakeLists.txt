@@ -68,7 +68,7 @@ option(RODLAND_FAST_TRANSITION
 option(RODLAND_STEADY_ENEMIES "Give enemies one speed all through a round" ON)
 # Two builds that differ in them would drift apart, so what's off is in the version that netplay
 # compares: "1.2 slowdown" has the slowdown. The words are short, as it has to fit in 31 characters
-# with all of them and " dev" (shell.c).
+# with all of them (shell.c).
 set(NET_VERSION "${RODLAND_VERSION}")
 if(NOT RODLAND_NO_SLOWDOWN)
   string(APPEND NET_VERSION " slowdown")
@@ -231,7 +231,7 @@ add_executable(frames_hybrid tests/test_release.c)
 target_link_libraries(frames_hybrid PRIVATE hybrid)
 add_executable(test_release tests/test_release.c)
 target_link_libraries(test_release PRIVATE release)
-foreach(run attract smoke freeplay episode1 game played)
+foreach(run attract smoke freeplay episode1 episode2 game played)
   set(log ${CMAKE_SOURCE_DIR}/tests/fixtures/${run}.log)
   if(run MATCHES "^(game|played)$") # no log: one that goes on to the ending
     set(log ${run})

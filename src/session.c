@@ -18,7 +18,7 @@ static void tile_columns(uint32_t blk, uint32_t dst, unsigned cols, unsigned row
 }
 
 /* $29D2, once a tick of the start screen: three inputs choose the other episode, and
-   put its number on the title. With episode 2 switched off they only start over. */
+   put its number on the title. */
 void episode_select(void)
 {
     charge(0x0029D2, 30);
@@ -29,9 +29,7 @@ void episode_select(void)
     charge(blk + 0x16, 18);
     match_input_code(two ? 0x002B7E : 0x002B84);
     charge(blk + 0x1A, 34);
-    if (rd16(INPUT_CODE_STEP) >= 3 && !HasEpisode2)
-        wr16(INPUT_CODE_STEP, 0);
-    else if (rd16(INPUT_CODE_STEP) >= 3) {
+    if (rd16(INPUT_CODE_STEP) >= 3) {
         charge(blk + 0x28, 2 + 98);
         charge(blk + 0x40, -2 + 46);
         charge(blk + 0x52, -2 + 20);
