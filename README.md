@@ -22,7 +22,7 @@ The port finds the ROM's folder in this order:
 
 - **No slowdown.** The original drops to half speed when there's a lot on screen, mostly at the start of a round. The port keeps its full speed, which also makes those moments harder.
 - **Shorter transitions.** The next round scrolls in twice as fast.
-- **Steady enemies.** In the original, the round's clock changes how fast the enemies walk, climb and fall: they start slowly, and speed up and slow down from then on. In the port they have one speed from the start, the one the original has in seconds 12 to 15. Later rounds are still faster, and the bosses haven't changed.
+- **Steady enemies.** In the original, the round's clock changes how fast the enemies walk, climb and fall: they start slowly, and speed up and slow down from then on. In the port they have one speed from the start, close to the Amiga version's in the first rounds. Later rounds are still faster, and the bosses haven't changed.
 - **No credits.** The game is on free play, and the CONTINUE screen doesn't count them.
 
 ## Building

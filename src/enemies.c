@@ -456,7 +456,8 @@ static uint16_t plan_pick(uint32_t a)
 
 /* The speeds, by the round's seconds: four steps in the first 24, then one of two by the
    last digit. The table at $4192C has a speed for each step, and they don't only go up.
-   Steady enemies always have the third step's, as in seconds 12 to 15. */
+   Steady enemies always walk at the fourth step's, as in seconds 16 to 23, and climb and fall at
+   the third's, as in 12 to 15. In rounds 1 and 2 that's close to the Amiga version's. */
 static void speeds_pick(uint32_t a)
 {
     static const struct {
@@ -465,7 +466,7 @@ static void speeds_pick(uint32_t a)
         uint8_t c;
     } Step[4] = {
         {0x0132FA, 0x12, 22}, {0x013302, 0x16, 22}, {0x01330A, 0x24, 22}, {0x013312, 5, 30}};
-    int16_t seconds = SteadyEnemies ? 0x12 : (int16_t)rd16(ROUND_SECONDS_BCD);
+    int16_t seconds = SteadyEnemies ? 0x16 : (int16_t)rd16(ROUND_SECONDS_BCD);
     unsigned step = 0;
     if (seconds >= 8)
         for (step = 1; step < 5; step++) {
@@ -477,7 +478,8 @@ static void speeds_pick(uint32_t a)
         charge(0x01331E, -2 + 4);
     charge(0x013320, 150);
     uint32_t speeds = 0x0418DC;
-    uint16_t base = rd16(0x04192C + (uint32_t)(int16_t)((rd16(ROUND) << 4) + 2 * step));
+    uint32_t steps = 0x04192C + (uint32_t)(int16_t)(rd16(ROUND) << 4);
+    uint16_t base = rd16(steps + 2 * step);
     int16_t n = (int16_t)(base + (rd16(a + E_SPEED_N) & 15));
     if (n > 9) {
         charge(0x013356, -2 + 8);
@@ -486,6 +488,8 @@ static void speeds_pick(uint32_t a)
     charge(0x01335A, 134);
     wr32(a + E_SPEED, rd32(speeds + 8 * (uint32_t)n));
     wr32(a + E_PACES, rd32(speeds + 8 * (uint32_t)n + 4));
+    if (SteadyEnemies)
+        base = rd16(steps + 2 * 2);
     n = (int16_t)(base + (rd16(a + E_CLIMB_N) & 15));
     if (n > 9) {
         charge(0x01337C, -2 + 8);

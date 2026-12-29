@@ -19,8 +19,8 @@ extern bool InTick;
 /* The next round's map scrolls in twice as fast. Off, and turned on where NoSlowdown is. */
 extern bool FastTransition;
 
-/* Enemies have one speed all through a round, the one the original has in seconds 12 to 15. Off,
-   and turned on where NoSlowdown is. */
+/* Enemies have one speed all through a round: they walk as the original's do in seconds 16 to 23,
+   and climb and fall as in 12 to 15. Off, and turned on where NoSlowdown is. */
 extern bool SteadyEnemies;
 
 /* The CONTINUE screen for free play: no credits, and button 2 hurries the countdown, as the

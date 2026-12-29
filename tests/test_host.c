@@ -266,35 +266,34 @@ static void test_the_fast_transition_takes_half_the_time_to_the_same_place(void)
     }
 }
 
-/* An enemy's speeds in round 2, walking and climbing, at the end of these seconds. The original
-   has its slowest in the first, and another one in the last. */
-static const uint16_t Second[3] = {1, 15, 30};
-static uint32_t Speed[3][2];
+/* An enemy's speeds in round 2, walking and climbing, at the end of these seconds. */
+static const uint16_t Second[4] = {1, 15, 20, 30};
+static uint32_t Speed[4][2];
 
 static void speeds_in_round_2(void)
 {
     on_to_round_2();
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 4; i++)
         if (rd16(ROUND) == 2 && rd16(ROUND_SECONDS) == Second[i]) {
             Speed[i][0] = rd32(enemy(0) + E_SPEED);
             Speed[i][1] = rd32(enemy(0) + E_CLIMB);
         }
 }
 
-static void test_steady_enemies_always_have_the_speed_of_seconds_12_to_15(void)
+/* They walk as the original's do in seconds 16 to 23, and climb and fall as in 12 to 15. */
+static void test_steady_enemies_have_one_speed_all_through_a_round(void)
 {
     for (int e = 0; e < 2; e++) {
-        uint32_t want[2];
         run_with(false, false, speeds_in_round_2, Dsw[e], 4400);
         assert(rd16(ROUND) == 2 && rd16(ROUND_SECONDS) > 30);
-        memcpy(want, Speed[1], sizeof want);
-        assert(Speed[0][0] < want[0] && Speed[2][0] != want[0]);
-        assert(Speed[0][1] < want[1] && Speed[2][1] != want[1]);
+        uint32_t want[2] = {Speed[2][0], Speed[1][1]};
+        assert(Speed[0][0] < want[0] && Speed[1][0] > want[0]);
+        assert(Speed[0][1] < want[1] && Speed[2][1] < want[1]);
         SteadyEnemies = true;
         run_with(false, false, speeds_in_round_2, Dsw[e], 4400);
         SteadyEnemies = false;
         assert(rd16(ROUND) == 2 && rd16(ROUND_SECONDS) > 30);
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 4; i++)
             assert(!memcmp(Speed[i], want, sizeof want));
     }
 }
@@ -314,7 +313,7 @@ static void longest_fall(void)
         Falls = Frame;
 }
 
-/* 8.6 seconds after the round's start, and 3.6. */
+/* 8.6 seconds after the round's start, and 3.6, 178 frames of which are the fall itself. */
 static void test_steady_enemies_land_sooner(void)
 {
     for (int steady = 0; steady < 2; steady++) {
@@ -322,7 +321,7 @@ static void test_steady_enemies_land_sooner(void)
         SteadyEnemies = steady;
         run_with(false, false, longest_fall, FREE_PLAY, 2500);
         SteadyEnemies = false;
-        assert(Falls - Start == (steady ? 201 : 483));
+        assert(Falls - Start == (steady ? 205 : 483));
     }
 }
 
@@ -350,7 +349,7 @@ int main(void)
     test_without_slowdown_nothing_changes_until_a_tick_is_too_long();
     test_without_slowdown_a_delay_is_as_long_as_before();
     test_the_fast_transition_takes_half_the_time_to_the_same_place();
-    test_steady_enemies_always_have_the_speed_of_seconds_12_to_15();
+    test_steady_enemies_have_one_speed_all_through_a_round();
     test_steady_enemies_land_sooner();
     return 0;
 }

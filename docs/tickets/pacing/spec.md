@@ -26,7 +26,7 @@ Ticket 01 put the slow enemies down to slowdown. That's wrong: with an idle play
 
 ## Decided
 
-- Enemies have one steady speed from the first second, the one the original has in seconds 12 to 15: 45 px/s in rounds 1 and 2.
+- Enemies have one steady speed from the first second. In rounds 1 and 2 they walk at 36 px/s, as the original's do in seconds 16 to 23, and fall at 50, as in 12 to 15.
 - Fades, and the scenes where nobody can play, run twice as fast.
 - Story pages keep their pace, so there's time to read them.
 - As in ticket 01: always on in the release and dev builds, no setting, a build option for each flag, and off in parity and the differential tests (ADR 0001).
@@ -37,9 +37,9 @@ Each is in one place, so no scene or round needs its own fix.
 
 ### 1. Steady enemies
 
-In `speeds_pick`, with the new flag `SteadyEnemies`, `step` is always 2, the one for seconds 12 to 15. The speed still comes from the ROM's table.
+In `speeds_pick`, with the new flag `SteadyEnemies`, `step` is always 3 for walking, the one for seconds 16 to 23, and 2 for climbing and falling, the one for 12 to 15. The speed still comes from the ROM's table.
 
-- Later rounds stay harder: an enemy's own number goes from 1 in round 1 up to 5, which gives 45 to 81 px/s. The player walks at 56.
+- Later rounds stay harder: an enemy's own number goes from 1 in round 1 up to 5, which gives 36 to 72 px/s. The player walks at 56.
 - It also covers the enemies that come after a minute, and those turned by the last flower.
 - Bosses don't use this clock and don't change.
 
@@ -91,4 +91,4 @@ For both:
 - README (differences from the original, build options) and ADR 0014 (the log's lines) are updated. Ticket 1 also corrects ticket 01's "What it is", and ticket 2 what `FastTransition` covers.
 - Played by hand: rounds 1 and 2, a last flower, and a special round.
 
-If 45 px/s feels wrong, it's one number in `speeds_pick`: `step = 4` gives 54, `step = 3` gives 36.
+Walking was at 45 px/s first, `step` 2 as for the rest, and that felt too fast. The Amiga version walks and climbs at 0.625 pixels a frame and falls at 1, on the same scale and with the same speed for the player. These steps give 0.64, 0.6 and 0.9 a tick.
